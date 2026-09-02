@@ -1,0 +1,253 @@
+{
+  "schemaVersion": 2,
+  "generatedAt": "2026-09-02T05:18:51.010+01:00",
+  "title": "Design System: Latitude",
+  "extensions": {
+    "colorMeta": {
+      "blueprint-ink": {
+        "role": "neutral",
+        "displayName": "Blueprint Ink",
+        "canonical": "oklch(26.8% 0.047 244.7)",
+        "tonalRamp": ["oklch(15% 0.047 244.7)", "oklch(26% 0.047 244.7)", "oklch(38% 0.047 244.7)", "oklch(50% 0.047 244.7)", "oklch(62% 0.047 244.7)", "oklch(74% 0.047 244.7)", "oklch(86% 0.047 244.7)", "oklch(95% 0.047 244.7)"]
+      },
+      "survey-ink": {
+        "role": "neutral",
+        "displayName": "Survey Ink",
+        "canonical": "oklch(28.2% 0.042 248.2)",
+        "tonalRamp": ["oklch(15% 0.042 248.2)", "oklch(26% 0.042 248.2)", "oklch(38% 0.042 248.2)", "oklch(50% 0.042 248.2)", "oklch(62% 0.042 248.2)", "oklch(74% 0.042 248.2)", "oklch(86% 0.042 248.2)", "oklch(95% 0.042 248.2)"]
+      },
+      "ink-soft": {
+        "role": "neutral",
+        "displayName": "Soft Survey Ink",
+        "canonical": "oklch(50.0% 0.034 240.8)",
+        "tonalRamp": ["oklch(15% 0.034 240.8)", "oklch(26% 0.034 240.8)", "oklch(38% 0.034 240.8)", "oklch(50% 0.034 240.8)", "oklch(62% 0.034 240.8)", "oklch(74% 0.034 240.8)", "oklch(86% 0.034 240.8)", "oklch(95% 0.034 240.8)"]
+      },
+      "ink-faint": {
+        "role": "neutral",
+        "displayName": "Faint Survey Ink",
+        "canonical": "oklch(62.0% 0.026 236.2)",
+        "tonalRamp": ["oklch(15% 0.026 236.2)", "oklch(26% 0.026 236.2)", "oklch(38% 0.026 236.2)", "oklch(50% 0.026 236.2)", "oklch(62% 0.026 236.2)", "oklch(74% 0.026 236.2)", "oklch(86% 0.026 236.2)", "oklch(95% 0.026 236.2)"]
+      },
+      "validation-teal": {
+        "role": "primary",
+        "displayName": "Validation Teal",
+        "canonical": "oklch(50.2% 0.083 183.9)",
+        "tonalRamp": ["oklch(15% 0.083 183.9)", "oklch(26% 0.083 183.9)", "oklch(38% 0.083 183.9)", "oklch(50% 0.083 183.9)", "oklch(62% 0.083 183.9)", "oklch(74% 0.083 183.9)", "oklch(86% 0.083 183.9)", "oklch(95% 0.083 183.9)"]
+      },
+      "validation-teal-deep": {
+        "role": "primary",
+        "displayName": "Deep Validation Teal",
+        "canonical": "oklch(42.6% 0.070 185.4)",
+        "tonalRamp": ["oklch(15% 0.070 185.4)", "oklch(26% 0.070 185.4)", "oklch(38% 0.070 185.4)", "oklch(50% 0.070 185.4)", "oklch(62% 0.070 185.4)", "oklch(74% 0.070 185.4)", "oklch(86% 0.070 185.4)", "oklch(95% 0.070 185.4)"]
+      },
+      "validation-teal-soft": {
+        "role": "primary",
+        "displayName": "Soft Validation Wash",
+        "canonical": "oklch(92.2% 0.020 177.4)",
+        "tonalRamp": ["oklch(15% 0.020 177.4)", "oklch(26% 0.020 177.4)", "oklch(38% 0.020 177.4)", "oklch(50% 0.020 177.4)", "oklch(62% 0.020 177.4)", "oklch(74% 0.020 177.4)", "oklch(86% 0.020 177.4)", "oklch(95% 0.020 177.4)"]
+      },
+      "value-ochre": {
+        "role": "secondary",
+        "displayName": "Value Ochre",
+        "canonical": "oklch(68.5% 0.131 72.2)",
+        "tonalRamp": ["oklch(15% 0.120 72.2)", "oklch(26% 0.120 72.2)", "oklch(38% 0.120 72.2)", "oklch(50% 0.120 72.2)", "oklch(62% 0.120 72.2)", "oklch(74% 0.120 72.2)", "oklch(86% 0.120 72.2)", "oklch(95% 0.120 72.2)"]
+      },
+      "value-ochre-soft": {
+        "role": "secondary",
+        "displayName": "Soft Value Wash",
+        "canonical": "oklch(92.0% 0.044 85.2)",
+        "tonalRamp": ["oklch(15% 0.044 85.2)", "oklch(26% 0.044 85.2)", "oklch(38% 0.044 85.2)", "oklch(50% 0.044 85.2)", "oklch(62% 0.044 85.2)", "oklch(74% 0.044 85.2)", "oklch(86% 0.044 85.2)", "oklch(95% 0.044 85.2)"]
+      },
+      "alert-red": {
+        "role": "tertiary",
+        "displayName": "Exception Red",
+        "canonical": "oklch(51.9% 0.121 28.4)",
+        "tonalRamp": ["oklch(15% 0.120 28.4)", "oklch(26% 0.120 28.4)", "oklch(38% 0.120 28.4)", "oklch(50% 0.120 28.4)", "oklch(62% 0.120 28.4)", "oklch(74% 0.120 28.4)", "oklch(86% 0.120 28.4)", "oklch(95% 0.120 28.4)"]
+      },
+      "alert-red-soft": {
+        "role": "tertiary",
+        "displayName": "Soft Exception Wash",
+        "canonical": "oklch(91.8% 0.021 28.3)",
+        "tonalRamp": ["oklch(15% 0.021 28.3)", "oklch(26% 0.021 28.3)", "oklch(38% 0.021 28.3)", "oklch(50% 0.021 28.3)", "oklch(62% 0.021 28.3)", "oklch(74% 0.021 28.3)", "oklch(86% 0.021 28.3)", "oklch(95% 0.021 28.3)"]
+      },
+      "roadmap-blue": {
+        "role": "tertiary",
+        "displayName": "Roadmap Blue",
+        "canonical": "oklch(45.9% 0.067 238.5)",
+        "tonalRamp": ["oklch(15% 0.067 238.5)", "oklch(26% 0.067 238.5)", "oklch(38% 0.067 238.5)", "oklch(50% 0.067 238.5)", "oklch(62% 0.067 238.5)", "oklch(74% 0.067 238.5)", "oklch(86% 0.067 238.5)", "oklch(95% 0.067 238.5)"]
+      },
+      "mineral-paper": {
+        "role": "neutral",
+        "displayName": "Mineral Paper",
+        "canonical": "oklch(97.4% 0.005 117.9)",
+        "tonalRamp": ["oklch(15% 0.005 117.9)", "oklch(26% 0.005 117.9)", "oklch(38% 0.005 117.9)", "oklch(50% 0.005 117.9)", "oklch(62% 0.005 117.9)", "oklch(74% 0.005 117.9)", "oklch(86% 0.005 117.9)", "oklch(95% 0.005 117.9)"]
+      },
+      "mineral-paper-blue": {
+        "role": "neutral",
+        "displayName": "Cool Mineral Paper",
+        "canonical": "oklch(95.7% 0.005 183.0)",
+        "tonalRamp": ["oklch(15% 0.005 183.0)", "oklch(26% 0.005 183.0)", "oklch(38% 0.005 183.0)", "oklch(50% 0.005 183.0)", "oklch(62% 0.005 183.0)", "oklch(74% 0.005 183.0)", "oklch(86% 0.005 183.0)", "oklch(95% 0.005 183.0)"]
+      },
+      "mineral-paper-deep": {
+        "role": "neutral",
+        "displayName": "Recessed Mineral Paper",
+        "canonical": "oklch(92.8% 0.008 186.9)",
+        "tonalRamp": ["oklch(15% 0.008 186.9)", "oklch(26% 0.008 186.9)", "oklch(38% 0.008 186.9)", "oklch(50% 0.008 186.9)", "oklch(62% 0.008 186.9)", "oklch(74% 0.008 186.9)", "oklch(86% 0.008 186.9)", "oklch(95% 0.008 186.9)"]
+      },
+      "coordinate-line": {
+        "role": "neutral",
+        "displayName": "Coordinate Line",
+        "canonical": "oklch(85.9% 0.011 189.8)",
+        "tonalRamp": ["oklch(15% 0.011 189.8)", "oklch(26% 0.011 189.8)", "oklch(38% 0.011 189.8)", "oklch(50% 0.011 189.8)", "oklch(62% 0.011 189.8)", "oklch(74% 0.011 189.8)", "oklch(86% 0.011 189.8)", "oklch(95% 0.011 189.8)"]
+      },
+      "coordinate-line-strong": {
+        "role": "neutral",
+        "displayName": "Strong Coordinate Line",
+        "canonical": "oklch(76.7% 0.017 192.0)",
+        "tonalRamp": ["oklch(15% 0.017 192.0)", "oklch(26% 0.017 192.0)", "oklch(38% 0.017 192.0)", "oklch(50% 0.017 192.0)", "oklch(62% 0.017 192.0)", "oklch(74% 0.017 192.0)", "oklch(86% 0.017 192.0)", "oklch(95% 0.017 192.0)"]
+      }
+    },
+    "typographyMeta": {
+      "display": { "displayName": "Executive Display", "purpose": "Executive report cover statements only." },
+      "headline": { "displayName": "Workspace Headline", "purpose": "Page-level decisions and workspace titles." },
+      "title": { "displayName": "Panel Title", "purpose": "Panel headings and named findings." },
+      "body": { "displayName": "Operating Body", "purpose": "Explanations, prompts, and context." },
+      "label": { "displayName": "Instrument Label", "purpose": "Categories, metrics, stages, and navigation groups." },
+      "coordinate": { "displayName": "Coordinate Notation", "purpose": "Codes, scales, revisions, dates, and survey metadata." }
+    },
+    "shadows": [
+      { "name": "workspace-lift", "value": "0 12px 34px rgba(24, 43, 61, 0.09), 0 2px 5px rgba(24, 43, 61, 0.07)", "purpose": "Large staged workspaces." },
+      { "name": "panel-haze", "value": "0 4px 15px rgba(26, 49, 63, 0.045)", "purpose": "Quiet separation for primary sheets." },
+      { "name": "clipped-paper-offset", "value": "3px 4px 0 rgba(31, 68, 77, 0.07)", "purpose": "Map nodes, findings, and initiatives." },
+      { "name": "report-lift", "value": "0 17px 40px rgba(24, 43, 61, 0.14)", "purpose": "The report document against the application canvas." }
+    ],
+    "motion": [
+      { "name": "map-state", "value": "170ms ease-out", "purpose": "Small node translation and offset-shadow changes." },
+      { "name": "drawer-state", "value": "220ms cubic-bezier(0.16, 1, 0.3, 1)", "purpose": "Off-canvas navigation movement." },
+      { "name": "confirmation", "value": "220ms ease-out", "purpose": "Short toast entrance." },
+      { "name": "value-breathe", "value": "5s ease-in-out infinite", "purpose": "Slow value-zone breathing; disabled by reduced-motion preferences." }
+    ],
+    "breakpoints": [
+      { "name": "compact-desktop", "value": "1260px" },
+      { "name": "drawer-navigation", "value": "1080px" },
+      { "name": "mobile-workspace", "value": "780px" },
+      { "name": "narrow-mobile", "value": "480px" }
+    ]
+  },
+  "components": [
+    {
+      "name": "Primary Button",
+      "kind": "button",
+      "refersTo": "button-primary",
+      "description": "Confident teal action for the next material decision.",
+      "html": "<button class=\"ds-btn-primary\">New assessment</button>",
+      "css": ".ds-btn-primary { min-height: 38px; display: inline-flex; align-items: center; justify-content: center; padding: 0 15px; color: #fff; font: 700 11.5px/1.2 Aptos, \"Segoe UI\", sans-serif; background: var(--teal-deep, #0e5b54); border: 1px solid var(--teal-deep, #0e5b54); border-radius: 3px; box-shadow: 0 3px 7px rgba(14, 91, 84, 0.18); cursor: pointer; } .ds-btn-primary:hover { background: #0a4d47; } .ds-btn-primary:focus-visible { outline: 3px solid rgba(23, 115, 105, 0.28); outline-offset: 2px; } .ds-btn-primary:active { transform: translateY(1px); }"
+    },
+    {
+      "name": "Secondary Button",
+      "kind": "button",
+      "refersTo": "button-secondary",
+      "description": "Bordered mineral-paper action for supporting routes.",
+      "html": "<button class=\"ds-btn-secondary\">Invite participant</button>",
+      "css": ".ds-btn-secondary { min-height: 38px; display: inline-flex; align-items: center; justify-content: center; padding: 0 15px; color: #304956; font: 700 11.5px/1.2 Aptos, \"Segoe UI\", sans-serif; background: #f8faf7; border: 1px solid #bfcac8; border-radius: 3px; cursor: pointer; } .ds-btn-secondary:hover { background: #eaf0ee; } .ds-btn-secondary:focus-visible { outline: 3px solid rgba(23, 115, 105, 0.28); outline-offset: 2px; } .ds-btn-secondary:active { background: #e2e9e8; }"
+    },
+    {
+      "name": "Search Field",
+      "kind": "input",
+      "refersTo": "search-field",
+      "description": "Compact utility search embedded in the survey toolbar.",
+      "html": "<label class=\"ds-search\"><svg aria-hidden=\"true\" viewBox=\"0 0 24 24\"><circle cx=\"11\" cy=\"11\" r=\"7\"></circle><path d=\"m20 20-3.5-3.5\"></path></svg><input aria-label=\"Search\" placeholder=\"Search clients, processes, opportunities...\"></label>",
+      "css": ".ds-search { width: 390px; height: 37px; display: grid; grid-template-columns: 17px 1fr; align-items: center; gap: 9px; padding: 0 11px; color: #6a7e88; background: var(--paper-blue, #edf2f1); border: 1px solid transparent; border-radius: 4px; } .ds-search svg { width: 17px; fill: none; stroke: currentColor; stroke-width: 2; } .ds-search input { min-width: 0; color: var(--ink, #182b3d); font: 400 12px/1.2 Aptos, \"Segoe UI\", sans-serif; background: transparent; border: 0; outline: 0; } .ds-search:focus-within { background: #fff; border-color: #80aaa3; box-shadow: 0 0 0 3px rgba(23, 115, 105, 0.08); }"
+    },
+    {
+      "name": "Active Navigation Item",
+      "kind": "nav",
+      "refersTo": "navigation",
+      "description": "Blueprint-rail destination with a teal registration line.",
+      "html": "<nav class=\"ds-nav\"><button class=\"ds-nav-item\"><span class=\"ds-nav-mark\">◎</span><span>Assessment</span><em>68%</em></button></nav>",
+      "css": ".ds-nav { width: 220px; padding: 12px; background: #112f42; } .ds-nav-item { position: relative; width: 100%; height: 41px; display: grid; grid-template-columns: 24px 1fr auto; align-items: center; gap: 7px; padding: 0 10px; color: #fff; text-align: left; font: 600 12.5px/1 Aptos, \"Segoe UI\", sans-serif; background: rgba(76, 151, 140, 0.17); border: 0; border-radius: 4px; cursor: pointer; } .ds-nav-item::before { content: \"\"; position: absolute; left: -12px; width: 2px; height: 24px; background: #62b3a5; } .ds-nav-item em { padding: 3px 6px; color: #a9c9c3; font: normal 9px/1 Aptos, sans-serif; background: rgba(0,0,0,.15); border-radius: 2px; } .ds-nav-item:hover { background: rgba(76, 151, 140, 0.25); } .ds-nav-item:focus-visible { outline: 3px solid rgba(98, 179, 165, 0.38); outline-offset: 2px; }"
+    },
+    {
+      "name": "Validation Chip",
+      "kind": "chip",
+      "refersTo": "status-chip",
+      "description": "A small semantic stamp for validated evidence.",
+      "html": "<span class=\"ds-chip\">Client validated</span>",
+      "css": ".ds-chip { display: inline-flex; align-items: center; min-height: 20px; padding: 3px 6px; color: var(--teal-deep, #0e5b54); font: 750 8px/1 Aptos, \"Segoe UI\", sans-serif; letter-spacing: .08em; text-transform: uppercase; background: var(--teal-soft, #d8eae5); border: 1px solid #b8ccc7; border-radius: 2px; }"
+    },
+    {
+      "name": "Survey Panel",
+      "kind": "card",
+      "refersTo": "survey-panel",
+      "description": "Mineral paper container separated by a coordinate-line boundary.",
+      "html": "<section class=\"ds-panel\"><header><div><strong>Decision register</strong><small>Work that will change the recommendation</small></div><span>4 open</span></header><p>Confirm invoice exception rate</p></section>",
+      "css": ".ds-panel { width: 340px; color: var(--ink, #182b3d); font-family: Aptos, \"Segoe UI\", sans-serif; background: var(--paper, #f6f7f3); border: 1px solid var(--line, #c9d3d2); box-shadow: 0 4px 15px rgba(26, 49, 63, 0.045); } .ds-panel header { min-height: 68px; display: flex; align-items: center; justify-content: space-between; gap: 18px; padding: 15px 18px; border-bottom: 1px solid var(--line, #c9d3d2); } .ds-panel strong, .ds-panel small { display: block; } .ds-panel strong { font-size: 13px; } .ds-panel small { margin-top: 4px; color: #73838b; font-size: 9.5px; } .ds-panel header span { padding: 4px 7px; color: #72501d; font-size: 9px; background: #f2e3c4; border: 1px solid #dcc28f; border-radius: 2px; } .ds-panel p { margin: 0; padding: 18px; font-size: 11px; }"
+    },
+    {
+      "name": "Operating Map Node",
+      "kind": "custom",
+      "refersTo": "survey-panel",
+      "description": "Offset plotted label linking a function to value and evidence state.",
+      "html": "<button class=\"ds-map-node\"><i></i><strong>Finance</strong><small>7 opportunities · £386k</small></button>",
+      "css": ".ds-map-node { display: grid; grid-template-columns: 13px auto; grid-template-rows: auto auto; column-gap: 7px; padding: 7px 9px 7px 7px; color: var(--ink, #182b3d); text-align: left; font-family: Aptos, \"Segoe UI\", sans-serif; background: rgba(249,251,247,.92); border: 1px solid #aebdb9; border-radius: 2px; box-shadow: 3px 4px 0 rgba(31,68,77,.07); cursor: pointer; transition: transform 170ms ease-out, box-shadow 170ms ease-out; } .ds-map-node i { grid-row: 1 / 3; align-self: center; width: 9px; height: 9px; background: var(--teal, #177369); border: 2px solid #fff; border-radius: 50%; box-shadow: 0 0 0 1px var(--teal, #177369); } .ds-map-node strong { font-size: 10.5px; } .ds-map-node small { grid-column: 2; margin-top: 2px; color: #69808a; font-size: 8px; } .ds-map-node:hover { transform: translate(-2px,-2px); box-shadow: 6px 7px 0 rgba(31,68,77,.09); } .ds-map-node:focus-visible { outline: 3px solid rgba(23,115,105,.28); outline-offset: 2px; }"
+    },
+    {
+      "name": "Assessment Progress",
+      "kind": "custom",
+      "refersTo": "status-chip",
+      "description": "Connected survey stations showing completed, active, and future methodology steps.",
+      "html": "<div class=\"ds-progress\"><span class=\"ds-done\">✓</span><i></i><span class=\"ds-active\">4</span><i></i><span>5</span></div>",
+      "css": ".ds-progress { display: flex; align-items: center; padding: 18px; background: var(--paper, #f6f7f3); border: 1px solid var(--line, #c9d3d2); } .ds-progress span { position: relative; z-index: 1; width: 23px; height: 23px; display: grid; place-items: center; color: #6d8088; font: 700 9px/1 Aptos, \"Segoe UI\", sans-serif; background: #f5f7f4; border: 1px solid #b8c4c1; border-radius: 50%; } .ds-progress i { width: 52px; height: 1px; background: #cad3d1; } .ds-progress .ds-done { color: #fff; background: var(--teal, #177369); border-color: var(--teal, #177369); } .ds-progress .ds-active { color: #fff; background: var(--ochre, #cb8b2c); border-color: var(--ochre, #cb8b2c); box-shadow: 0 0 0 4px var(--ochre-soft, #f2e3c4); }"
+    },
+    {
+      "name": "Secure Access Dossier",
+      "kind": "custom",
+      "refersTo": "survey-panel",
+      "description": "A blueprint briefing field paired with a focused mineral-paper authentication sheet.",
+      "html": "<main class=\"ds-auth\"><section><strong>Turn operating detail into an AI investment roadmap.</strong></section><form><nav><button>Sign in</button><button>Create workspace</button></nav><label>Work email<input type=\"email\"></label><button>Sign in</button></form></main>",
+      "css": ".ds-auth { min-height: 100vh; display: grid; grid-template-columns: minmax(440px, 1.18fr) minmax(430px, .92fr); background: #edf2f1; } .ds-auth > section { display: grid; align-content: space-between; padding: 44px clamp(42px, 5.6vw, 88px); color: #f6f7f3; background: #10283b; } .ds-auth > section strong { max-width: 12ch; font: 700 clamp(42px, 5vw, 66px)/.99 Aptos, \"Segoe UI\", sans-serif; letter-spacing: -.045em; } .ds-auth form { width: min(100% - 48px, 440px); align-self: center; justify-self: center; padding: 34px; background: #f6f7f3; border: 1px solid #a8b7b6; box-shadow: 7px 8px 0 rgba(31,68,77,.07); } @media (max-width: 1080px) { .ds-auth { grid-template-columns: 1fr; } }"
+    },
+    {
+      "name": "Shared Workspace Register",
+      "kind": "custom",
+      "refersTo": "survey-panel",
+      "description": "An explicit organisation-owned record register kept visually separate from synthetic demonstration data.",
+      "html": "<section class=\"ds-shared\"><header><i></i><span><small>Shared PostgreSQL workspace</small><strong>Organisation name</strong></span><em>3 shared assessments</em></header><button><span>Client discovery</span><small>Standard · Draft · v2</small></button></section>",
+      "css": ".ds-shared { display: grid; gap: 12px; padding: 14px 16px; background: rgba(237,242,241,.78); border: 1px solid #a8b7b6; } .ds-shared header { display: grid; grid-template-columns: 10px 1fr auto; align-items: center; gap: 9px; } .ds-shared header i { width: 8px; height: 8px; background: #177369; border: 2px solid #edf2f1; border-radius: 50%; box-shadow: 0 0 0 1px #177369; } .ds-shared small, .ds-shared strong { display: block; } .ds-shared small { color: #526675; font: 700 8px/1.2 ui-monospace, monospace; letter-spacing: .1em; text-transform: uppercase; } .ds-shared button { display: grid; grid-template-columns: 1fr auto; gap: 8px; padding: 10px 12px; color: #182b3d; text-align: left; background: #f8faf7; border: 1px solid #c9d3d2; border-radius: 2px; }"
+    }
+  ],
+  "narrative": {
+    "northStar": "The Operating Model Survey Atlas",
+    "overview": "Latitude treats an organisation as surveyed terrain. Cool mineral sheets, blueprint ink, fine coordinate rules, registration marks, plotted nodes, and clipped layers make evidence feel inspected rather than merely displayed. Teal records validation; ochre traces value and unresolved evidence. The visual language is precise, compact, and consultative.\n\nThis is an operating instrument, not a generic SaaS card grid. Dense information is organised as maps, ledgers, registers, rails, and report sheets. The recurring signature is a faint measured grid carrying stronger lines, plotted states, and sparse contour marks. Motion is restrained to state changes, drawer movement, map breathing, and short confirmations.",
+    "keyCharacteristics": [
+      "Mineral paper surfaces against deep blueprint framing.",
+      "Compact, evidence-dense typography with mono coordinates and revision marks.",
+      "Teal validation, ochre value contours, and red reserved for exceptions.",
+      "Hairline borders, clipped layers, square stamps, circular plotted markers.",
+      "Survey grids and ledgers that preserve the trail from evidence to recommendation."
+    ],
+    "rules": [
+      { "name": "The Mark, Not Flood Rule", "body": "Teal, ochre, red, and roadmap blue behave as plotted annotations; blueprint and mineral paper own the large surfaces.", "section": "colors" },
+      { "name": "The Evidence Semantics Rule", "body": "Teal means validated, ochre means value or review, and red means exception; never swap these meanings for decoration.", "section": "colors" },
+      { "name": "The Instrument Hierarchy Rule", "body": "Use one family; create authority with scale and compression, then use uppercase mono notation only for measured metadata.", "section": "typography" },
+      { "name": "The Preserve the Model Rule", "body": "Collapse surrounding rails first; keep process routes, roadmaps, and ledgers structurally intact through deliberate horizontal scrolling.", "section": "layout" },
+      { "name": "The Eastern Decision Rule", "body": "On wide operating views, the evidence field takes priority and the next decision occupies a narrower adjacent rail.", "section": "layout" },
+      { "name": "The Paper Before Shadow Rule", "body": "Establish depth with tone, border, and overlap; add shadow only when a sheet must detach from its field.", "section": "elevation" },
+      { "name": "The Plotted Circle Rule", "body": "A circle must encode a point, person, progress, or measured zone; it is not a generic container shape.", "section": "shapes" }
+    ],
+    "dos": [
+      "Do stage complex work as maps, ledgers, rails, and survey sheets.",
+      "Do preserve colour semantics from activity evidence through roadmap and report.",
+      "Do use grids, registration marks, coordinates, and clipped-paper offsets as quiet recurring evidence.",
+      "Do retain visible focus, reduced-motion handling, and print-specific report behaviour.",
+      "Do identify the persistence boundary before showing shared and synthetic records together."
+    ],
+    "donts": [
+      "Don't replace the surveyed landscape with interchangeable rounded card grids.",
+      "Don't use accent colours as broad decorative fills or change their evidence meaning.",
+      "Don't round sheets, tables, controls, and plotted markers into one undifferentiated silhouette.",
+      "Don't collapse dense operating models until their relationships become unreadable.",
+      "Don't style synthetic demonstration data as if it were an organisation-owned production record."
+    ]
+  }
+}

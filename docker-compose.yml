@@ -1,0 +1,20 @@
+services:
+  postgres:
+    image: postgres:17-alpine
+    restart: unless-stopped
+    environment:
+      POSTGRES_DB: latitude
+      POSTGRES_USER: latitude
+      POSTGRES_PASSWORD: latitude
+    ports:
+      - "5432:5432"
+    volumes:
+      - latitude-postgres:/var/lib/postgresql/data
+    healthcheck:
+      test: ["CMD-SHELL", "pg_isready -U latitude -d latitude"]
+      interval: 5s
+      timeout: 5s
+      retries: 12
+
+volumes:
+  latitude-postgres:

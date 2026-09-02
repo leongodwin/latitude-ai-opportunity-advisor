@@ -1,0 +1,74 @@
+import { config as loadEnvironment } from 'dotenv'
+import { z } from 'zod'
+
+loadEnvironment({ path: '.env.local', quiet: true })
+loadEnvironment({ quiet: true })
+
+const booleanString = z
+  .enum(['true', 'false'])
+  .default('false')
+  .transform((value) => value === 'true')
+
+const configSchema = z
+  .object({
+    NODE_ENV: z.enum(['development', 'test', 'production']).default('development'),
+    PORT: z.coerce.number().int().min(1).max(65535).default(3001),
+    DATABASE_URL: z.string().min(1),
+    APP_ORIGIN: z.string().url(),
+    SESSION_COOKIE_NAME: z.string().regex(/^[a-zA-Z0-9_-]+$/).default('latitude_session'),
+    SESSION_TTL_DAYS: z.coerce.number().int().min(1).max(30).default(14),
+    IP_HASH_SECRET: z.string().min(32),
+    TRUST_PROXY: booleanString,
+    LOG_LEVEL: z.enum(['fatal', 'error', 'warn', 'info', 'debug', 'trace']).default('info'),
+    OPENROUTER_API_KEY: z.string().min(20).optional(),
+    OPENROUTER_MODEL: z.string().min(2).optional(),
+    OPENROUTER_FALLBACK_MODELS: z.string().optional(),
+  })
+  .superRefine((value, context) => {
+    if (value.NODE_ENV === 'production' && !value.APP_ORIGIN.startsWith('https://')) {
+      context.addIssue({
+        code: z.ZodIssueCode.custom,
+        path: ['APP_ORIGIN'],
+        message: 'Production APP_ORIGIN must use HTTPS',
+      })
+    }
+    if (value.OPENROUTER_API_KEY && !value.OPENROUTER_MODEL) {
+      context.addIssue({
+        code: z.ZodIssueCode.custom,
+        path: ['OPENROUTER_MODEL'],
+        message: 'OPENROUTER_MODEL is required when OPENROUTER_API_KEY is set',
+      })
+    }
+  })
+
+const parsed = configSchema.safeParse(process.env)
+
+if (!parsed.success) {
+  const details = parsed.error.issues
+    .map((issue) => `${issue.path.join('.')}: ${issue.message}`)
+    .join(', ')
+  throw new Error(`Invalid server configuration: ${details}`)
+}
+
+export const config = {
+  nodeEnv: parsed.data.NODE_ENV,
+  port: parsed.data.PORT,
+  databaseUrl: parsed.data.DATABASE_URL,
+  appOrigin: parsed.data.APP_ORIGIN,
+  sessionCookieName: parsed.data.SESSION_COOKIE_NAME,
+  sessionTtlDays: parsed.data.SESSION_TTL_DAYS,
+  ipHashSecret: parsed.data.IP_HASH_SECRET,
+  trustProxy: parsed.data.TRUST_PROXY,
+  logLevel: parsed.data.LOG_LEVEL,
+  secureCookies: parsed.data.NODE_ENV === 'production',
+  openRouter: parsed.data.OPENROUTER_API_KEY && parsed.data.OPENROUTER_MODEL
+    ? {
+        apiKey: parsed.data.OPENROUTER_API_KEY,
+        model: parsed.data.OPENROUTER_MODEL,
+        fallbackModels: (parsed.data.OPENROUTER_FALLBACK_MODELS ?? '')
+          .split(',')
+          .map((model) => model.trim())
+          .filter(Boolean),
+      }
+    : null,
+}

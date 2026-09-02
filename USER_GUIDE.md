@@ -1,0 +1,761 @@
+# Latitude User Guide
+
+## 1. What Latitude is for
+
+Latitude helps an organisation find practical opportunities to use AI and
+automation.
+
+It guides a team through a simple chain:
+
+**Organisation -> Function -> Role -> Process -> Activity -> Opportunity ->
+Value -> Roadmap**
+
+The aim is not to recommend AI everywhere. The aim is to:
+
+- understand how work is done today;
+- identify work that could be improved;
+- record evidence and assumptions;
+- compare possible opportunities;
+- decide what should be done first;
+- create a clear roadmap and executive report.
+
+Latitude is designed for consultants, organisation leaders, subject matter
+experts and other people who take part in an assessment. Users do not need
+technical AI knowledge.
+
+## 2. Before you start
+
+You need:
+
+- the web address supplied by your Latitude administrator;
+- a supported web browser;
+- your work email address;
+- your password, or an invitation link if you are joining a workspace.
+
+Your organisation may also need an administrator to enable OpenRouter before
+you can use the evidence advisor or generate an AI-supported report.
+
+## 3. Understand the two types of data
+
+Latitude clearly separates shared work from demonstration content.
+
+### Shared production records
+
+Look for labels such as **Shared PostgreSQL workspace**, **Shared production
+record**, or **Shared production records**.
+
+These records belong to your organisation and are stored in the shared
+database. They include:
+
+- workspace members and roles;
+- shared assessments;
+- organisation knowledge;
+- collaboration comments and activity history;
+- integration settings;
+- generated executive reports.
+
+### Synthetic demonstration data
+
+Look for the label **Synthetic demonstration data**.
+
+This is example content that shows how a completed assessment could look. It is
+not customer evidence and must not be treated as a real finding.
+
+Changes made in demonstration mode stay in that browser. They are not saved to
+the shared production database.
+
+> Always check the data label near the page heading before using information in
+> a decision or report.
+
+## 4. Sign in, create a workspace, or join one
+
+### Sign in to an existing account
+
+1. Open Latitude.
+2. Select **Sign in**.
+3. Enter your work email address.
+4. Enter your password.
+5. Select **Sign in**.
+
+If the details are correct, Latitude opens your organisation workspace.
+
+If sign-in fails, check that:
+
+- you used the same email address used to create or invite the account;
+- the password is correct;
+- the application server is available.
+
+### Create a new organisation workspace
+
+Use this option only when your organisation does not already have a Latitude
+workspace.
+
+1. On the access page, select **Create workspace**.
+2. Enter your name.
+3. Enter the organisation name.
+4. Enter your work email address.
+5. Create a password with at least 12 characters.
+6. Select **Create secure workspace**.
+
+The first account becomes the workspace **Owner**.
+
+### Join using an invitation
+
+Invitation links:
+
+- are created for one email address;
+- expire after seven days;
+- include the role chosen by the person who sent the invitation.
+
+To join:
+
+1. Open the invitation link.
+2. Enter your name.
+3. Enter the exact work email address that received the invitation.
+4. Create a password with at least 12 characters.
+5. Select **Accept invitation**.
+
+If you already have an account, sign in with the invited email address and
+accept the invitation.
+
+### Explore the demonstration
+
+Select **Explore the synthetic demonstration** to view the example workflow
+without creating a production account.
+
+Use this mode for training or product familiarisation only. Exit the
+demonstration by selecting the sign-out icon beside the profile in the lower
+left of the screen.
+
+## 5. Find your way around
+
+The main navigation is on the left.
+
+| Area | What it is for |
+| --- | --- |
+| **Client portfolio** | View and select shared assessments, or create a new one. |
+| **Assessment** | Review the operating model, processes, activities, evidence and collaboration record. |
+| **Opportunities** | Compare potential AI and automation opportunities. |
+| **Roadmap** | View the recommended delivery sequence and dependencies. |
+| **Executive report** | Generate, review, finalise and export a report. |
+| **Workspace admin** | Manage knowledge, people, permissions and integrations. |
+
+On a phone or small screen, select the menu icon at the top left to open the
+navigation.
+
+The top bar also contains:
+
+- a search box that takes you to the closest relevant area;
+- a saved-status message;
+- notifications;
+- the current user's profile and role.
+
+To sign out, select the sign-out icon beside your profile in the lower left.
+
+## 6. Roles and permissions
+
+Your role controls what you can see and change.
+
+| Role | Main permissions |
+| --- | --- |
+| **Owner** | Full workspace control, including roles, integrations, knowledge, assessments and reports. |
+| **Admin** | Manages access, integrations, knowledge, assessments and reports. An Admin cannot change or remove an Owner. |
+| **Consultant** | Edits knowledge and assessments, contributes evidence, uses the advisor, and creates reports. |
+| **Participant** | Reads shared records, adds evidence and comments, and uses the evidence advisor. |
+| **Viewer** | Reads shared records and reports but cannot make changes. |
+
+Important protections:
+
+- only an Owner can make another person an Owner;
+- an Admin cannot change or remove an Owner;
+- the last Owner cannot be demoted or removed;
+- Participants can resolve their own comments;
+- Owners, Admins and Consultants can resolve any comment;
+- Viewers cannot add or resolve comments.
+
+If a control is missing or disabled, your role may not allow that action.
+
+## 7. Recommended workflow for a new assessment
+
+A good first assessment follows these steps:
+
+1. Confirm the organisation workspace and members.
+2. Review the organisation knowledge.
+3. Create a shared assessment.
+4. Confirm the organisation's functions.
+5. Review the roles within each function.
+6. Review the processes and activities.
+7. Record evidence, questions and decisions.
+8. Review the opportunity portfolio.
+9. Check value, confidence, risk and assumptions.
+10. Review the roadmap and delivery conditions.
+11. Generate an executive report.
+12. Check the report with a person before marking it final.
+
+The assessment progress rail shows the main stages:
+
+1. Organisation
+2. Functions
+3. Roles
+4. Processes
+5. Opportunities
+6. Value
+7. Roadmap
+
+## 8. Create and select a shared assessment
+
+### Create an assessment
+
+Owners, Admins and Consultants can create shared assessments.
+
+1. Open **Client portfolio**.
+2. Find the **Shared PostgreSQL workspace** section.
+3. Select **New assessment**.
+4. Enter a clear assessment name.
+5. Choose the assessment depth:
+   - **Rapid** - approximately 30 to 45 minutes;
+   - **Standard** - approximately 2 to 3 hours;
+   - **Deep** - a full consultancy engagement.
+6. Select **Create assessment**.
+
+Latitude opens the new assessment and adds it to the shared workspace.
+
+### Select an existing assessment
+
+1. Open **Client portfolio**.
+2. Find the shared assessment list.
+3. Select the required assessment.
+
+Each item shows its depth, status, progress and version. The selected
+assessment is also used by the **Assessment** and **Executive report** areas.
+
+## 9. Set up the organisational knowledge
+
+The knowledge area describes how the organisation works. It can be reused
+across assessments.
+
+Open **Workspace admin**, then select **Knowledge**.
+
+The knowledge structure has four levels:
+
+| Knowledge type | Meaning | Where it belongs |
+| --- | --- | --- |
+| **Function** | A broad part of the organisation, such as Finance or Operations. | Top level |
+| **Role** | A job or responsibility within a function. | Under a Function |
+| **Process** | A sequence of work that produces an outcome. | Under a Function |
+| **Activity** | A specific task within a process. | Under a Process |
+
+Examples:
+
+- Function: Finance
+- Role: Accounts Payable Manager
+- Process: Invoice processing
+- Activity: Match an invoice to a purchase order
+
+### Search the knowledge
+
+Use **Search the operating model** to find an item by its name, description or
+type.
+
+### Add a knowledge item
+
+Owners, Admins and Consultants can edit knowledge.
+
+1. Select **Add knowledge**.
+2. Choose the **Knowledge type**.
+3. Choose the correct **Parent item**:
+   - Functions must stay at the top level.
+   - Roles and Processes must sit under a Function.
+   - Activities must sit under a Process.
+4. Enter a clear name.
+5. Add an operating description in plain business language.
+6. Set the **Survey order** if the item needs a particular position.
+7. Select **Save knowledge**.
+
+### Edit a knowledge item
+
+1. Select an item in the knowledge list.
+2. Change the required fields.
+3. Select **Save knowledge**.
+
+Each saved change creates a new version and records who made it.
+
+If another user changed the item first, Latitude may ask you to refresh before
+saving. This prevents one person's work from silently replacing another's.
+
+### Archive a knowledge item
+
+1. Select the item.
+2. Select **Archive item**.
+3. Read the confirmation message carefully.
+4. Confirm only when the item should no longer be active.
+
+Archive outdated or duplicate knowledge rather than renaming it to something
+unrelated. This keeps the history understandable.
+
+## 10. Review functions, processes and activities
+
+Open **Assessment**.
+
+### Operating model
+
+The left side lists the organisation's functions. Select a function to inspect
+its work.
+
+Use **Add client-specific function** when an important function is missing.
+Give new functions a clear business name.
+
+### Process sheet
+
+The centre of the page shows a process and its activities.
+
+For each activity:
+
+1. Read the activity name and current state.
+2. Review the suggested opportunity type:
+   - **Automation** - rules-based work may be automated;
+   - **AI** - judgement, language or prediction may be supported by AI;
+   - **AI + Automation** - both capabilities may be needed;
+   - **No opportunity** - changing this activity may not create useful value.
+3. Set the validation status:
+   - **Confirmed** - the client agrees the description is accurate;
+   - **Partial** - part of the description is correct, but more detail is needed;
+   - **Review** - the activity still needs checking.
+
+Use **Process library** to view suggested processes. Use **Add activity** when a
+client-specific task is missing.
+
+Do not mark an activity **Confirmed** unless the organisation has checked it.
+
+### Material questions
+
+The Advisor panel may ask a question that could materially change the value,
+feasibility or recommendation.
+
+1. Enter the best available answer.
+2. Add supporting evidence where available.
+3. Select the submit button.
+4. Check the updated confidence and assumptions.
+
+If the answer is uncertain, say so. A clear uncertainty is better than a false
+fact.
+
+## 11. Collaborate with other users
+
+The **Collaboration register** appears in a shared assessment.
+
+Use it to record:
+
+- evidence;
+- decisions;
+- assumptions;
+- questions;
+- missing information;
+- matters that need approval.
+
+### Add a comment
+
+1. Open the shared assessment.
+2. Find **Collaboration register**.
+3. Enter the evidence, decision or question.
+4. Select the arrow button to add it.
+
+The entry records the author and date.
+
+### Resolve or reopen a comment
+
+Select **Resolve** when the matter has been dealt with. Select **Reopen** if it
+needs further work.
+
+Resolving a comment does not delete it. The entry remains part of the shared
+record.
+
+### Refresh collaboration
+
+Latitude checks for new collaboration activity while the page is open. Select
+the refresh icon if you need to check immediately.
+
+The **Recent trace** shows recent actions such as assessment creation, comments,
+advisor requests and report activity.
+
+## 12. Use the OpenRouter evidence advisor
+
+The evidence advisor answers questions using the selected assessment,
+organisation knowledge and shared evidence.
+
+It is not a general chatbot. It should be used for material assessment
+questions.
+
+### Before using the advisor
+
+- OpenRouter must be configured on the server.
+- An Owner or Admin must enable it under **Workspace admin -> Integrations**.
+- Your role must allow contributions. Viewers cannot request advice.
+
+### Ask a useful question
+
+1. Open a shared assessment.
+2. Find **OpenRouter evidence advisor**.
+3. Enter one clear question.
+4. Select **Ask evidence advisor**.
+5. Wait for the response.
+6. Review the summary, recommendations, rationale and confidence.
+
+Good questions include:
+
+- Which evidence gaps could most change this recommendation?
+- Which function should be validated next, based on the current evidence?
+- What risks must leadership resolve before approving this opportunity?
+- What facts are missing from this business case?
+
+Avoid vague questions such as "What should we do?" Give the advisor enough
+context to identify the decision you are trying to make.
+
+### Treat AI output correctly
+
+The advisor's response is a proposal, not an approval.
+
+Always:
+
+- check the evidence;
+- challenge unsupported statements;
+- confirm important facts with the organisation;
+- record missing information;
+- keep a person responsible for the final decision.
+
+The model route used for the latest response is shown in the advisor heading.
+
+## 13. Review opportunities
+
+Open **Opportunities**.
+
+The opportunity portfolio helps compare possible initiatives by:
+
+- modelled annual value;
+- estimated investment;
+- implementation effort;
+- readiness;
+- confidence;
+- risk;
+- payback;
+- overall opportunity score.
+
+### Use the value and effort matrix
+
+Each plotted circle is an opportunity.
+
+- Higher positions indicate greater business value.
+- Horizontal position represents implementation effort.
+- Circle size represents annual value.
+- Select a circle to inspect the opportunity.
+
+### Use the opportunity inspector
+
+The inspector explains:
+
+- the business problem;
+- the required capability;
+- the suggested solution;
+- value and investment estimates;
+- payback;
+- confidence;
+- evidence and assumptions.
+
+### Filter the prioritisation ledger
+
+Use the stage filters:
+
+- **Quick win** - valuable and relatively ready;
+- **Near-term** - suitable after limited preparation;
+- **Strategic** - important but likely to need more change or investment;
+- **Monitor** - keep under review, but do not prioritise yet.
+
+High value alone is not enough. Check effort, readiness, risk, confidence and
+evidence before recommending an opportunity.
+
+## 14. Understand value and assumptions
+
+Latitude uses estimated value to support comparison. It does not guarantee
+financial results.
+
+Before accepting a value:
+
+1. Check the source data.
+2. Check whether the figure is organisation-provided, calculated, benchmarked
+   or AI-estimated.
+3. Check the assumptions.
+4. Check the confidence level.
+5. Check implementation and operating costs.
+6. Confirm the value owner.
+7. Decide how the result would be measured.
+
+Use confidence-adjusted value when evidence quality differs between
+opportunities.
+
+Do not invent a value when no reliable financial evidence exists.
+
+## 15. Review the roadmap
+
+Open **Roadmap**.
+
+The roadmap places initiatives into time periods such as:
+
+- **Now**;
+- the next quarter;
+- later quarters in the 12-month period.
+
+Review:
+
+- the recommended sequence;
+- the named owner;
+- initiative status;
+- modelled value;
+- dependencies;
+- delivery conditions.
+
+The **Delivery conditions** section shows foundations that may be ready or may
+need action, such as:
+
+- executive sponsorship;
+- data ownership;
+- responsible AI controls;
+- technology foundations.
+
+Do not start a dependent initiative before its foundation is ready. For
+example, an AI initiative may need governance, data ownership and human review
+rules first.
+
+## 16. Create and use an executive report
+
+Open **Executive report** after selecting a shared assessment.
+
+Owners, Admins and Consultants can generate and finalise reports. Other roles
+can read reports.
+
+### Generate a draft
+
+1. Select **Generate report**.
+2. Check or change the **Report title**.
+3. Enter the **Leadership focus**. Explain the decisions or topics that matter
+   most.
+4. Select **Generate draft**.
+5. Wait while OpenRouter analyses the shared evidence.
+
+The report records:
+
+- the assessment source version;
+- the model route;
+- the author;
+- the report version;
+- whether it is a draft or final.
+
+### Review the report
+
+Before finalising, check:
+
+- the executive summary;
+- each recommendation;
+- the stated confidence;
+- evidence references;
+- material risks;
+- questions before approval;
+- any missing information;
+- whether financial claims are supported.
+
+If the evidence is incomplete, the report should say so rather than create
+unsupported conclusions.
+
+### Mark a report final
+
+1. Select the draft in the **Report register**.
+2. Complete the human review.
+3. Select **Mark final**.
+
+Finalising creates a new report version and changes its status to **final**.
+The current interface does not reopen a final report as a draft. Generate a new
+draft if further work is needed.
+
+### Export a report
+
+1. Select the required report.
+2. Select **Export report**.
+3. Use the browser print window to print it or save it as a PDF.
+
+Check the print preview before distributing the report.
+
+## 17. Manage members and invitations
+
+Owners and Admins can manage access.
+
+Open **Workspace admin**, then select **Access**.
+
+### Invite a member
+
+1. Enter the person's work email address.
+2. Choose a starting role.
+3. Select **Create invitation**.
+4. Send the copied invitation link to the intended person using an approved
+   communication channel.
+
+The pending invitation list shows the email, role, inviter and expiry date.
+
+### Change a member's role
+
+1. Find the member.
+2. Select the new role from the role list.
+3. Check the confirmation message.
+
+Give each person the lowest level of access they need.
+
+### Remove a member
+
+1. Find the member.
+2. Select the remove icon.
+3. Read the confirmation message.
+4. Confirm the removal.
+
+An Admin cannot remove an Owner. The final Owner cannot be removed.
+
+## 18. Manage integrations
+
+Owners and Admins can enable or disable workspace integrations.
+
+Open **Workspace admin**, then select **Integrations**.
+
+The OpenRouter section shows:
+
+- whether it is enabled for the workspace;
+- the primary model;
+- any fallback model route;
+- whether the server secret is available.
+
+### Enable OpenRouter
+
+1. Confirm that **Runtime secret** says the secret is present and redacted.
+2. Select **Enable for workspace**.
+3. Return to a shared assessment to use the evidence advisor.
+
+### Disable OpenRouter
+
+Select **Disable for workspace**.
+
+Disabling it stops new advisor and report-generation requests for that
+workspace. Existing shared records and reports remain available.
+
+API keys are not shown in the browser and are not stored in the organisation
+database.
+
+## 19. Good assessment practice
+
+### Write evidence clearly
+
+A useful evidence note states:
+
+- what was observed;
+- who supplied it;
+- when it was supplied;
+- what document or system supports it;
+- whether it has been confirmed.
+
+Example:
+
+> Finance manager confirmed on 2 September that approximately 18% of invoices
+> require manual exception handling. Source: August exception report.
+
+Avoid notes such as "Finance is inefficient." They are too vague to support a
+decision.
+
+### Separate facts, assumptions and estimates
+
+- A **fact** has been observed or confirmed.
+- An **assumption** is believed to be true but still needs checking.
+- An **estimate** is a calculated or modelled value.
+- A **benchmark** comes from a comparison source and may not match the
+  organisation.
+- An **AI suggestion** is a proposal that still needs human review.
+
+### Record no-opportunity decisions
+
+It is valid to conclude that an activity should not use AI or automation.
+Record the reason so the team does not repeat the same investigation later.
+
+## 20. Common problems
+
+### The application server is unavailable
+
+Select **Retry**. If the warning remains, contact the system administrator. The
+API or database may not be running.
+
+### I cannot create or edit something
+
+Check your role under **Workspace admin -> Access**. Viewers are read-only, and
+Participants have limited contribution permissions.
+
+### My invitation does not work
+
+Check that:
+
+- the link is less than seven days old;
+- you used the exact invited email address;
+- the invitation has not already been accepted.
+
+Ask an Owner or Admin to create a new invitation if it has expired.
+
+### Latitude says the item changed elsewhere
+
+Another user saved a newer version.
+
+1. Refresh the page or workspace.
+2. Review the other person's change.
+3. Reapply your change if it is still needed.
+
+Do not overwrite the newer work without checking it.
+
+### The evidence advisor is disabled
+
+Ask an Owner or Admin to check **Workspace admin -> Integrations**. OpenRouter
+must be available on the server and enabled for the workspace.
+
+### The advisor or report takes time to respond
+
+The service may try a fallback model if the primary model is unavailable. Wait
+for the request to finish. If an error appears, keep your question or report
+focus, then try again later.
+
+### A report contains an unexpected statement
+
+Do not finalise it.
+
+1. Check the supporting evidence.
+2. Record the problem in the collaboration register.
+3. Correct or add the missing evidence.
+4. Generate a new draft.
+
+## 21. Quick reference
+
+| I want to... | Go to... |
+| --- | --- |
+| Create or select an assessment | **Client portfolio** |
+| Review functions and processes | **Assessment** |
+| Add evidence or a decision | **Assessment -> Collaboration register** |
+| Ask an evidence question | **Assessment -> OpenRouter evidence advisor** |
+| Compare opportunities | **Opportunities** |
+| Review delivery sequence | **Roadmap** |
+| Generate or export a report | **Executive report** |
+| Edit functions, roles, processes or activities | **Workspace admin -> Knowledge** |
+| Invite a user or change a role | **Workspace admin -> Access** |
+| Enable OpenRouter | **Workspace admin -> Integrations** |
+| Leave the application | Select the sign-out icon beside your profile |
+
+## 22. Final reminder
+
+Latitude supports decisions; it does not replace accountable human judgement.
+
+Before approving an opportunity or report:
+
+- confirm the evidence;
+- make assumptions visible;
+- check value and risk;
+- name an accountable owner;
+- record unresolved questions;
+- make sure a person approves the final decision.

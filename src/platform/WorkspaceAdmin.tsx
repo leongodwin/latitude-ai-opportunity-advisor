@@ -1,0 +1,804 @@
+import { useCallback, useEffect, useMemo, useState } from 'react'
+import {
+  ArrowRight,
+  BookOpen,
+  Check,
+  CircleAlert,
+  Cloud,
+  Link2,
+  Plus,
+  Search,
+  ShieldCheck,
+  Trash2,
+  Users,
+  X,
+} from 'lucide-react'
+import { ApiError, apiRequest } from '../lib/api'
+import type { KnowledgeItem, MembershipRole } from './types'
+
+interface Member {
+  id: string
+  email: string
+  displayName: string
+  role: MembershipRole
+  joinedAt: string
+}
+
+interface Invitation {
+  id: string
+  email: string
+  role: Exclude<MembershipRole, 'owner'>
+  expiresAt: string
+  createdAt: string
+  invitedBy: string
+}
+
+interface Integration {
+  provider: 'openrouter'
+  label: string
+  available: boolean
+  enabled: boolean
+  status: 'active' | 'disabled' | 'error'
+  model: string | null
+  fallbackModels: string[]
+  lastCheckedAt: string | null
+  lastError: string | null
+}
+
+interface WorkspaceAdminProps {
+  organisationId: string
+  organisationName: string
+  role: MembershipRole
+  currentUserId: string
+  onNotify: (message: string) => void
+}
+
+type AdminTab = 'knowledge' | 'access' | 'integrations'
+type KnowledgeDraft = {
+  id?: string
+  parentId: string
+  kind: KnowledgeItem['kind']
+  name: string
+  description: string
+  sortOrder: number
+  expectedVersion?: number
+}
+
+const emptyDraft: KnowledgeDraft = {
+  parentId: '',
+  kind: 'function',
+  name: '',
+  description: '',
+  sortOrder: 0,
+}
+
+const roles: MembershipRole[] = [
+  'owner',
+  'admin',
+  'consultant',
+  'participant',
+  'viewer',
+]
+
+const roleCapabilities: Array<{
+  capability: string
+  roles: MembershipRole[]
+}> = [
+  { capability: 'Manage organisation access', roles: ['owner', 'admin'] },
+  { capability: 'Edit methodology knowledge', roles: ['owner', 'admin', 'consultant'] },
+  { capability: 'Create and update assessments', roles: ['owner', 'admin', 'consultant'] },
+  { capability: 'Contribute evidence and comments', roles: ['owner', 'admin', 'consultant', 'participant'] },
+  { capability: 'Read shared records and reports', roles },
+]
+
+export function WorkspaceAdmin({
+  organisationId,
+  organisationName,
+  role,
+  currentUserId,
+  onNotify,
+}: WorkspaceAdminProps) {
+  const [tab, setTab] = useState<AdminTab>('knowledge')
+  const [knowledge, setKnowledge] = useState<KnowledgeItem[]>([])
+  const [members, setMembers] = useState<Member[]>([])
+  const [invitations, setInvitations] = useState<Invitation[]>([])
+  const [integrations, setIntegrations] = useState<Integration[]>([])
+  const [draft, setDraft] = useState<KnowledgeDraft | null>(null)
+  const [query, setQuery] = useState('')
+  const [inviteEmail, setInviteEmail] = useState('')
+  const [inviteRole, setInviteRole] =
+    useState<Exclude<MembershipRole, 'owner'>>('participant')
+  const [loading, setLoading] = useState(true)
+  const [saving, setSaving] = useState(false)
+  const [error, setError] = useState<string | null>(null)
+  const canAdmin = role === 'owner' || role === 'admin'
+  const canEditKnowledge = canAdmin || role === 'consultant'
+
+  const load = useCallback(async () => {
+    setLoading(true)
+    setError(null)
+    try {
+      const [knowledgeResult, memberResult, integrationResult, invitationResult] =
+        await Promise.all([
+          apiRequest<{ items: KnowledgeItem[] }>(
+            `/api/organisations/${organisationId}/knowledge`,
+          ),
+          apiRequest<{ members: Member[] }>(
+            `/api/organisations/${organisationId}/members`,
+          ),
+          apiRequest<{ integrations: Integration[] }>(
+            `/api/organisations/${organisationId}/integrations`,
+          ),
+          canAdmin
+            ? apiRequest<{ invitations: Invitation[] }>(
+                `/api/organisations/${organisationId}/invitations`,
+              )
+            : Promise.resolve({ invitations: [] }),
+        ])
+      setKnowledge(knowledgeResult.items)
+      setMembers(memberResult.members)
+      setIntegrations(integrationResult.integrations)
+      setInvitations(invitationResult.invitations)
+    } catch (loadError) {
+      setError(
+        loadError instanceof Error
+          ? loadError.message
+          : 'Workspace administration could not be loaded',
+      )
+    } finally {
+      setLoading(false)
+    }
+  }, [canAdmin, organisationId])
+
+  useEffect(() => {
+    const timer = window.setTimeout(() => void load(), 0)
+    return () => window.clearTimeout(timer)
+  }, [load])
+
+  const parentOptions = useMemo(
+    () => knowledge.filter((item) => item.id !== draft?.id),
+    [draft?.id, knowledge],
+  )
+  const filteredKnowledge = useMemo(() => {
+    const needle = query.trim().toLowerCase()
+    return needle
+      ? knowledge.filter((item) =>
+          `${item.name} ${item.description} ${item.kind}`
+            .toLowerCase()
+            .includes(needle),
+        )
+      : knowledge
+  }, [knowledge, query])
+  const itemName = useMemo(
+    () => new Map(knowledge.map((item) => [item.id, item.name])),
+    [knowledge],
+  )
+
+  const saveKnowledge = async (event: React.FormEvent) => {
+    event.preventDefault()
+    if (!draft) return
+    setSaving(true)
+    setError(null)
+    try {
+      const body = {
+        parentId: draft.parentId || null,
+        kind: draft.kind,
+        name: draft.name,
+        description: draft.description,
+        sortOrder: draft.sortOrder,
+        ...(draft.expectedVersion
+          ? { expectedVersion: draft.expectedVersion }
+          : {}),
+      }
+      const result = await apiRequest<{ item: KnowledgeItem }>(
+        draft.id
+          ? `/api/organisations/${organisationId}/knowledge/${draft.id}`
+          : `/api/organisations/${organisationId}/knowledge`,
+        {
+          method: draft.id ? 'PATCH' : 'POST',
+          body: JSON.stringify(body),
+        },
+      )
+      setKnowledge((current) =>
+        draft.id
+          ? current.map((item) => item.id === result.item.id ? result.item : item)
+          : [...current, result.item],
+      )
+      setDraft(null)
+      onNotify(draft.id ? 'Knowledge item updated' : 'Knowledge item created')
+    } catch (saveError) {
+      setError(
+        saveError instanceof ApiError
+          ? saveError.message
+          : 'The knowledge item could not be saved',
+      )
+    } finally {
+      setSaving(false)
+    }
+  }
+
+  const archiveKnowledge = async (item: KnowledgeItem) => {
+    if (!window.confirm(`Archive “${item.name}” and its child items?`)) return
+    try {
+      await apiRequest(
+        `/api/organisations/${organisationId}/knowledge/${item.id}`,
+        { method: 'DELETE' },
+      )
+      setKnowledge((current) =>
+        current.filter(
+          (candidate) =>
+            candidate.id !== item.id && candidate.parentId !== item.id,
+        ),
+      )
+      setDraft(null)
+      onNotify('Knowledge item archived')
+    } catch (archiveError) {
+      setError(
+        archiveError instanceof Error
+          ? archiveError.message
+          : 'The knowledge item could not be archived',
+      )
+    }
+  }
+
+  const inviteMember = async (event: React.FormEvent) => {
+    event.preventDefault()
+    setSaving(true)
+    try {
+      const result = await apiRequest<{
+        invitation: Invitation & { url: string }
+      }>(`/api/organisations/${organisationId}/invitations`, {
+        method: 'POST',
+        body: JSON.stringify({ email: inviteEmail, role: inviteRole }),
+      })
+      setInvitations((current) => [result.invitation, ...current])
+      setInviteEmail('')
+      try {
+        await navigator.clipboard.writeText(result.invitation.url)
+        onNotify('Invitation created and link copied')
+      } catch {
+        onNotify('Invitation created')
+      }
+    } catch (inviteError) {
+      setError(
+        inviteError instanceof Error
+          ? inviteError.message
+          : 'The invitation could not be created',
+      )
+    } finally {
+      setSaving(false)
+    }
+  }
+
+  const changeRole = async (member: Member, nextRole: MembershipRole) => {
+    try {
+      await apiRequest(
+        `/api/organisations/${organisationId}/members/${member.id}`,
+        {
+          method: 'PATCH',
+          body: JSON.stringify({ role: nextRole }),
+        },
+      )
+      setMembers((current) =>
+        current.map((candidate) =>
+          candidate.id === member.id
+            ? { ...candidate, role: nextRole }
+            : candidate,
+        ),
+      )
+      onNotify(`${member.displayName} is now ${nextRole}`)
+    } catch (roleError) {
+      setError(
+        roleError instanceof Error
+          ? roleError.message
+          : 'The membership role could not be changed',
+      )
+    }
+  }
+
+  const removeMember = async (member: Member) => {
+    if (!window.confirm(`Remove ${member.displayName} from ${organisationName}?`)) {
+      return
+    }
+    try {
+      await apiRequest(
+        `/api/organisations/${organisationId}/members/${member.id}`,
+        { method: 'DELETE' },
+      )
+      setMembers((current) =>
+        current.filter((candidate) => candidate.id !== member.id),
+      )
+      onNotify('Member removed')
+    } catch (removeError) {
+      setError(
+        removeError instanceof Error
+          ? removeError.message
+          : 'The member could not be removed',
+      )
+    }
+  }
+
+  const toggleIntegration = async (integration: Integration) => {
+    setSaving(true)
+    try {
+      await apiRequest(
+        `/api/organisations/${organisationId}/integrations/openrouter`,
+        {
+          method: 'PUT',
+          body: JSON.stringify({ enabled: !integration.enabled }),
+        },
+      )
+      setIntegrations((current) =>
+        current.map((candidate) =>
+          candidate.provider === integration.provider
+            ? {
+                ...candidate,
+                enabled: !integration.enabled,
+                status: !integration.enabled ? 'active' : 'disabled',
+              }
+            : candidate,
+        ),
+      )
+      onNotify(
+        !integration.enabled
+          ? 'OpenRouter enabled for this workspace'
+          : 'OpenRouter disabled for this workspace',
+      )
+    } catch (integrationError) {
+      setError(
+        integrationError instanceof Error
+          ? integrationError.message
+          : 'The integration could not be changed',
+      )
+    } finally {
+      setSaving(false)
+    }
+  }
+
+  return (
+    <div className="page admin-page">
+      <div className="page-heading admin-heading">
+        <div>
+          <h1>Workspace administration</h1>
+          <div className="heading-meta">
+            <p>{organisationName} · {role} access</p>
+            <span className="production-data-mark">Shared production records</span>
+          </div>
+        </div>
+        <button className="secondary-button" onClick={() => void load()}>
+          Refresh workspace
+        </button>
+      </div>
+
+      <nav className="admin-tabs" aria-label="Workspace administration">
+        <button
+          className={tab === 'knowledge' ? 'active' : ''}
+          onClick={() => setTab('knowledge')}
+        >
+          <BookOpen size={16} /> Knowledge
+          <span>{knowledge.length}</span>
+        </button>
+        <button
+          className={tab === 'access' ? 'active' : ''}
+          onClick={() => setTab('access')}
+        >
+          <ShieldCheck size={16} /> Access
+          <span>{members.length}</span>
+        </button>
+        <button
+          className={tab === 'integrations' ? 'active' : ''}
+          onClick={() => setTab('integrations')}
+        >
+          <Cloud size={16} /> Integrations
+          <span>{integrations.filter((item) => item.enabled).length}</span>
+        </button>
+      </nav>
+
+      {error && (
+        <div className="admin-error" role="alert">
+          <CircleAlert size={15} /> {error}
+          <button onClick={() => setError(null)} aria-label="Dismiss error">
+            <X size={14} />
+          </button>
+        </div>
+      )}
+
+      {loading ? (
+        <div className="admin-loading" role="status">
+          Surveying workspace records…
+        </div>
+      ) : tab === 'knowledge' ? (
+        <div className="knowledge-workspace">
+          <section className="knowledge-ledger">
+            <header>
+              <div>
+                <h2>Methodology knowledge</h2>
+                <p>Organisation-owned functions, roles, processes and activities</p>
+              </div>
+              {canEditKnowledge && (
+                <button
+                  className="primary-button"
+                  onClick={() => setDraft({ ...emptyDraft })}
+                >
+                  <Plus size={15} /> Add knowledge
+                </button>
+              )}
+            </header>
+            <label className="knowledge-search">
+              <Search size={15} />
+              <input
+                aria-label="Search methodology knowledge"
+                value={query}
+                onChange={(event) => setQuery(event.target.value)}
+                placeholder="Search the operating model"
+              />
+            </label>
+            <div className="knowledge-table" role="list">
+              {filteredKnowledge.map((item) => (
+                <button
+                  key={item.id}
+                  role="listitem"
+                  onClick={() =>
+                    canEditKnowledge &&
+                    setDraft({
+                      id: item.id,
+                      parentId: item.parentId ?? '',
+                      kind: item.kind,
+                      name: item.name,
+                      description: item.description,
+                      sortOrder: item.sortOrder,
+                      expectedVersion: item.version,
+                    })
+                  }
+                >
+                  <span className={`knowledge-kind ${item.kind}`}>
+                    {item.kind}
+                  </span>
+                  <span>
+                    <strong>{item.name}</strong>
+                    <small>
+                      {item.parentId
+                        ? `Within ${itemName.get(item.parentId) ?? 'parent item'}`
+                        : 'Top-level operating function'}
+                    </small>
+                  </span>
+                  <span>{item.description || 'No description recorded'}</span>
+                  <em>v{item.version}</em>
+                </button>
+              ))}
+            </div>
+          </section>
+
+          <aside className={`knowledge-editor ${draft ? 'is-open' : ''}`}>
+            {draft ? (
+              <form onSubmit={saveKnowledge}>
+                <header>
+                  <div>
+                    <h2>{draft.id ? 'Edit knowledge' : 'New knowledge'}</h2>
+                    <p>Changes are versioned and attributed.</p>
+                  </div>
+                  <button
+                    type="button"
+                    onClick={() => setDraft(null)}
+                    aria-label="Close editor"
+                  >
+                    <X size={16} />
+                  </button>
+                </header>
+                <label>
+                  Knowledge type
+                  <select
+                    value={draft.kind}
+                    onChange={(event) =>
+                      setDraft({
+                        ...draft,
+                        kind: event.target.value as KnowledgeItem['kind'],
+                      })
+                    }
+                  >
+                    <option value="function">Function</option>
+                    <option value="role">Role</option>
+                    <option value="process">Process</option>
+                    <option value="activity">Activity</option>
+                  </select>
+                </label>
+                <label>
+                  Parent item
+                  <select
+                    value={draft.parentId}
+                    onChange={(event) =>
+                      setDraft({ ...draft, parentId: event.target.value })
+                    }
+                  >
+                    <option value="">Top level</option>
+                    {parentOptions.map((item) => (
+                      <option key={item.id} value={item.id}>
+                        {item.kind} · {item.name}
+                      </option>
+                    ))}
+                  </select>
+                </label>
+                <label>
+                  Name
+                  <input
+                    value={draft.name}
+                    onChange={(event) =>
+                      setDraft({ ...draft, name: event.target.value })
+                    }
+                    minLength={2}
+                    maxLength={160}
+                    required
+                  />
+                </label>
+                <label>
+                  Operating description
+                  <textarea
+                    value={draft.description}
+                    onChange={(event) =>
+                      setDraft({ ...draft, description: event.target.value })
+                    }
+                    maxLength={2000}
+                    rows={6}
+                  />
+                </label>
+                <label>
+                  Survey order
+                  <input
+                    type="number"
+                    value={draft.sortOrder}
+                    onChange={(event) =>
+                      setDraft({
+                        ...draft,
+                        sortOrder: Number(event.target.value),
+                      })
+                    }
+                    min={-10000}
+                    max={10000}
+                  />
+                </label>
+                <button
+                  className="primary-button"
+                  type="submit"
+                  disabled={saving}
+                >
+                  {saving ? 'Saving…' : 'Save knowledge'}
+                  <ArrowRight size={15} />
+                </button>
+                {draft.id && (
+                  <button
+                    className="danger-button"
+                    type="button"
+                    onClick={() => {
+                      const item = knowledge.find(
+                        (candidate) => candidate.id === draft.id,
+                      )
+                      if (item) void archiveKnowledge(item)
+                    }}
+                  >
+                    <Trash2 size={14} /> Archive item
+                  </button>
+                )}
+              </form>
+            ) : (
+              <div className="editor-empty">
+                <BookOpen size={20} />
+                <strong>Select a knowledge item</strong>
+                <p>Inspect its place in the operating model and edit its evidence.</p>
+              </div>
+            )}
+          </aside>
+        </div>
+      ) : tab === 'access' ? (
+        <div className="access-workspace">
+          <section className="member-ledger">
+            <header>
+              <div>
+                <h2>Members and roles</h2>
+                <p>Access follows the organisation, not an individual assessment.</p>
+              </div>
+              <span><Users size={15} /> {members.length} members</span>
+            </header>
+            {members.map((member) => (
+              <div className="member-row" key={member.id}>
+                <span className="member-avatar">
+                  {member.displayName
+                    .split(/\s+/)
+                    .map((part) => part[0])
+                    .join('')
+                    .slice(0, 2)}
+                </span>
+                <span>
+                  <strong>{member.displayName}</strong>
+                  <small>{member.email}</small>
+                </span>
+                <select
+                  aria-label={`Role for ${member.displayName}`}
+                  value={member.role}
+                  disabled={
+                    !canAdmin ||
+                    (role === 'admin' && member.role === 'owner')
+                  }
+                  onChange={(event) =>
+                    void changeRole(
+                      member,
+                      event.target.value as MembershipRole,
+                    )
+                  }
+                >
+                  {roles
+                    .filter(
+                      (memberRole) =>
+                        role === 'owner' || memberRole !== 'owner',
+                    )
+                    .map((memberRole) => (
+                    <option key={memberRole} value={memberRole}>
+                      {memberRole}
+                    </option>
+                  ))}
+                </select>
+                {canAdmin &&
+                  member.id !== currentUserId &&
+                  (role === 'owner' || member.role !== 'owner') && (
+                  <button
+                    onClick={() => void removeMember(member)}
+                    aria-label={`Remove ${member.displayName}`}
+                  >
+                    <Trash2 size={14} />
+                  </button>
+                )}
+              </div>
+            ))}
+          </section>
+
+          <aside className="permission-rail">
+            <h2>Permission survey</h2>
+            {roleCapabilities.map((row) => (
+              <div key={row.capability}>
+                <strong>{row.capability}</strong>
+                <span>
+                  {roles.map((candidate) => (
+                    <i
+                      key={candidate}
+                      className={row.roles.includes(candidate) ? 'allowed' : ''}
+                      title={`${candidate}: ${
+                        row.roles.includes(candidate) ? 'allowed' : 'not allowed'
+                      }`}
+                    >
+                      {candidate.slice(0, 1).toUpperCase()}
+                    </i>
+                  ))}
+                </span>
+              </div>
+            ))}
+          </aside>
+
+          {canAdmin && (
+            <section className="invitation-register">
+              <header>
+                <div>
+                  <h2>Invite a participant</h2>
+                  <p>Links expire after seven days and are bound to one email.</p>
+                </div>
+              </header>
+              <form onSubmit={inviteMember}>
+                <label>
+                  Work email
+                  <input
+                    type="email"
+                    value={inviteEmail}
+                    onChange={(event) => setInviteEmail(event.target.value)}
+                    placeholder="person@organisation.com"
+                    required
+                  />
+                </label>
+                <label>
+                  Starting role
+                  <select
+                    value={inviteRole}
+                    onChange={(event) =>
+                      setInviteRole(
+                        event.target.value as Exclude<MembershipRole, 'owner'>,
+                      )
+                    }
+                  >
+                    <option value="admin">Admin</option>
+                    <option value="consultant">Consultant</option>
+                    <option value="participant">Participant</option>
+                    <option value="viewer">Viewer</option>
+                  </select>
+                </label>
+                <button className="primary-button" disabled={saving}>
+                  Create invitation <Link2 size={15} />
+                </button>
+              </form>
+              <div className="pending-invitations">
+                {invitations.length ? invitations.map((invitation) => (
+                  <div key={invitation.id}>
+                    <span>
+                      <strong>{invitation.email}</strong>
+                      <small>
+                        {invitation.role} · invited by {invitation.invitedBy}
+                      </small>
+                    </span>
+                    <em>
+                      Expires {new Date(invitation.expiresAt).toLocaleDateString()}
+                    </em>
+                  </div>
+                )) : <p>No pending invitations.</p>}
+              </div>
+            </section>
+          )}
+        </div>
+      ) : (
+        <div className="integration-workspace">
+          <header>
+            <div>
+              <h2>Backend integrations</h2>
+              <p>
+                Credentials remain in the server secret store. Workspaces only
+                control whether an available service can be used.
+              </p>
+            </div>
+          </header>
+          {integrations.map((integration) => (
+            <section className="integration-row" key={integration.provider}>
+              <span className="integration-glyph">
+                <Cloud size={20} />
+              </span>
+              <div>
+                <span className="integration-title">
+                  <strong>{integration.label}</strong>
+                  <i className={integration.enabled ? 'connected' : ''}>
+                    {integration.enabled ? 'Enabled' : 'Disabled'}
+                  </i>
+                </span>
+                <p>
+                  Evidence-grounded advisor and report synthesis through
+                  organisation-controlled model access.
+                </p>
+                <dl>
+                  <div><dt>Primary model</dt><dd>{integration.model ?? 'Not configured'}</dd></div>
+                  <div>
+                    <dt>Fallback route</dt>
+                    <dd>
+                      {integration.fallbackModels.length
+                        ? integration.fallbackModels.join(' → ')
+                        : 'No fallback configured'}
+                    </dd>
+                  </div>
+                  <div>
+                    <dt>Runtime secret</dt>
+                    <dd>
+                      {integration.available ? (
+                        <><Check size={12} /> Present and redacted</>
+                      ) : (
+                        'Missing from server'
+                      )}
+                    </dd>
+                  </div>
+                </dl>
+              </div>
+              {canAdmin && (
+                <button
+                  className={integration.enabled ? 'secondary-button' : 'primary-button'}
+                  disabled={saving || (!integration.available && !integration.enabled)}
+                  onClick={() => void toggleIntegration(integration)}
+                >
+                  {integration.enabled ? 'Disable for workspace' : 'Enable for workspace'}
+                </button>
+              )}
+            </section>
+          ))}
+          <div className="integration-boundary">
+            <ShieldCheck size={16} />
+            <p>
+              <strong>Secret boundary</strong>
+              API keys never enter the browser or PostgreSQL. Requests are
+              authenticated, rate-limited, tenant-scoped and written to the audit trace.
+            </p>
+          </div>
+        </div>
+      )}
+    </div>
+  )
+}

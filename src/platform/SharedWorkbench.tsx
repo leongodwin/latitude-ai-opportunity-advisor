@@ -76,7 +76,7 @@ export function SharedWorkbench({
       setError(
         loadError instanceof Error
           ? loadError.message
-          : 'Collaboration records could not be loaded',
+          : 'Evidence and decisions could not be loaded',
       )
     } finally {
       if (!quiet) setLoading(false)
@@ -190,36 +190,56 @@ export function SharedWorkbench({
         <header>
           <span>
             <MessageSquare size={16} />
-            <strong>Collaboration register</strong>
+            <div className="workbench-heading-copy">
+              <strong>Evidence & decisions</strong>
+              <small>Shared assessment log</small>
+            </div>
           </span>
           <button
             type="button"
             onClick={() => void loadCollaboration()}
-            aria-label="Refresh collaboration"
+            aria-label="Refresh evidence and decisions"
           >
             <RefreshCw size={14} className={loading ? 'is-spinning' : ''} />
           </button>
         </header>
+        <div className="workbench-guidance">
+          <strong>Keep the assessment grounded in what the team knows</strong>
+          <p>
+            Record facts, decisions, assumptions, missing information and
+            approval questions here. Every entry keeps the team aligned and
+            becomes evidence for the advisor and executive report.
+          </p>
+          <small>
+            Good entry: “Finance confirms 18% of invoices need manual review.”
+          </small>
+        </div>
         {canContribute && (
           <form onSubmit={addComment}>
-            <label htmlFor="shared-comment">Add evidence, a decision, or a question</label>
+            <label htmlFor="shared-comment">Add a fact, decision or question</label>
             <div>
               <input
                 id="shared-comment"
                 value={comment}
                 onChange={(event) => setComment(event.target.value)}
-                placeholder="Record what the team needs to know"
+                placeholder="What should the assessment team know?"
                 maxLength={2000}
               />
               <button
                 type="submit"
                 disabled={submitting || comment.trim().length < 2}
-                aria-label="Add comment"
+                aria-label="Add entry"
               >
                 <ArrowRight size={16} />
               </button>
             </div>
           </form>
+        )}
+        {!canContribute && (
+          <p className="workbench-readonly">
+            You have read-only access. You can follow the shared record but
+            cannot add or resolve entries.
+          </p>
         )}
         <div className="comment-ledger">
           {comments.length ? comments.slice(0, 5).map((item) => (
@@ -250,7 +270,8 @@ export function SharedWorkbench({
             </article>
           )) : (
             <p className="workbench-empty">
-              No shared notes yet. Record the first material decision.
+              No entries yet. Start with a confirmed fact, an open question or
+              a decision the team needs to make.
             </p>
           )}
         </div>
@@ -260,16 +281,21 @@ export function SharedWorkbench({
         <header>
           <span><Sparkles size={16} /></span>
           <div>
-            <strong>OpenRouter evidence advisor</strong>
+            <strong>Evidence advisor</strong>
             <small>
               {advisorModel
                 ? `Last response · ${advisorModel}`
-                : 'Organisation knowledge + shared evidence'}
+                : 'Uses organisation knowledge + shared evidence'}
             </small>
           </div>
         </header>
+        <p className="advisor-help">
+        Ask one specific question about the next decision. The advisor uses
+        this assessment and the evidence log; it does not replace human
+        judgement.
+        </p>
         <form onSubmit={askAdvisor}>
-          <label htmlFor="advisor-question">Material question</label>
+        <label htmlFor="advisor-question">Question that needs an answer</label>
           <textarea
             id="advisor-question"
             value={question}

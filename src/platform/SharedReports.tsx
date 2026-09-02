@@ -141,7 +141,7 @@ export function SharedReports({
           <span className="back-line">Shared assessment <ArrowRight size={13} /></span>
           <h1>Executive reporting</h1>
           <div className="heading-meta">
-            <p>{assessment.name} · source version {assessment.version}</p>
+            <p>Turn the assessment record into a leadership-ready decision document · source version {assessment.version}</p>
             <span className="production-data-mark">Shared production record</span>
           </div>
         </div>
@@ -174,10 +174,11 @@ export function SharedReports({
           <div>
             <Sparkles size={17} />
             <span>
-              <strong>Generate from the evidence register</strong>
+              <strong>Generate a draft from the assessment evidence</strong>
               <small>
-                OpenRouter receives assessment metadata, knowledge coverage and
-                shared comments. Unsupported claims are prohibited.
+                The draft uses assessment metadata, organisation knowledge and
+                the evidence & decisions log. Review every recommendation before
+                sharing it.
               </small>
             </span>
           </div>
@@ -240,7 +241,7 @@ export function SharedReports({
             <div className="report-empty">
               <FileText size={18} />
               <strong>No shared reports</strong>
-              <p>Generate a draft from the current evidence register.</p>
+              <p>Generate a draft when the assessment has enough evidence for a useful leadership discussion.</p>
             </div>
           )}
         </aside>
@@ -347,8 +348,9 @@ export function SharedReports({
             <FileText size={24} />
             <h2>Build the report from shared evidence</h2>
             <p>
-              Each generated draft records the assessment version, model route,
-              author and publication state.
+              Reports are snapshots of the assessment at a point in time. They
+              record the source version, model route, author and publication
+              state so leaders can see what supports each recommendation.
             </p>
           </section>
         )}

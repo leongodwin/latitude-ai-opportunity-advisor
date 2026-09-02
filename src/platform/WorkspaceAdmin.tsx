@@ -51,9 +51,10 @@ interface WorkspaceAdminProps {
   role: MembershipRole
   currentUserId: string
   onNotify: (message: string) => void
+  initialTab?: AdminTab
 }
 
-type AdminTab = 'knowledge' | 'access' | 'integrations'
+export type AdminTab = 'knowledge' | 'access' | 'integrations'
 type KnowledgeDraft = {
   id?: string
   parentId: string
@@ -87,7 +88,7 @@ const roleCapabilities: Array<{
   { capability: 'Manage organisation access', roles: ['owner', 'admin'] },
   { capability: 'Edit methodology knowledge', roles: ['owner', 'admin', 'consultant'] },
   { capability: 'Create and update assessments', roles: ['owner', 'admin', 'consultant'] },
-  { capability: 'Contribute evidence and comments', roles: ['owner', 'admin', 'consultant', 'participant'] },
+  { capability: 'Contribute evidence and decisions', roles: ['owner', 'admin', 'consultant', 'participant'] },
   { capability: 'Read shared records and reports', roles },
 ]
 
@@ -97,8 +98,9 @@ export function WorkspaceAdmin({
   role,
   currentUserId,
   onNotify,
+  initialTab = 'knowledge',
 }: WorkspaceAdminProps) {
-  const [tab, setTab] = useState<AdminTab>('knowledge')
+  const [tab, setTab] = useState<AdminTab>(initialTab)
   const [knowledge, setKnowledge] = useState<KnowledgeItem[]>([])
   const [members, setMembers] = useState<Member[]>([])
   const [invitations, setInvitations] = useState<Invitation[]>([])
@@ -143,7 +145,7 @@ export function WorkspaceAdmin({
       setError(
         loadError instanceof Error
           ? loadError.message
-          : 'Workspace administration could not be loaded',
+          : 'Workspace setup could not be loaded',
       )
     } finally {
       setLoading(false)
@@ -359,7 +361,7 @@ export function WorkspaceAdmin({
     <div className="page admin-page">
       <div className="page-heading admin-heading">
         <div>
-          <h1>Workspace administration</h1>
+          <h1>Workspace setup</h1>
           <div className="heading-meta">
             <p>{organisationName} · {role} access</p>
             <span className="production-data-mark">Shared production records</span>
@@ -370,7 +372,7 @@ export function WorkspaceAdmin({
         </button>
       </div>
 
-      <nav className="admin-tabs" aria-label="Workspace administration">
+      <nav className="admin-tabs" aria-label="Workspace setup">
         <button
           className={tab === 'knowledge' ? 'active' : ''}
           onClick={() => setTab('knowledge')}
@@ -408,12 +410,26 @@ export function WorkspaceAdmin({
           Surveying workspace records…
         </div>
       ) : tab === 'knowledge' ? (
+        <>
+        <div className="admin-guidance">
+          <strong>Improve the context behind your suggestions</strong>
+          <p>
+            This is your organisation's reusable operating model: functions,
+            roles, processes and activities. You can refine it over time, but
+            you do not need to complete it before starting. Guided discovery
+            already provides starter roles and use cases in every assessment.
+          </p>
+          <small>
+            Owners, Admins and Consultants can maintain this structure. Starter
+            suggestions are prompts, not facts about your organisation.
+          </small>
+        </div>
         <div className="knowledge-workspace">
           <section className="knowledge-ledger">
             <header>
               <div>
-                <h2>Methodology knowledge</h2>
-                <p>Organisation-owned functions, roles, processes and activities</p>
+                <h2>Organisation knowledge</h2>
+                <p>Edit the structure used to tailor future discovery suggestions</p>
               </div>
               {canEditKnowledge && (
                 <button
@@ -501,6 +517,10 @@ export function WorkspaceAdmin({
                     <option value="process">Process</option>
                     <option value="activity">Activity</option>
                   </select>
+                  <small className="field-help">
+                    Function = broad area; role = responsibility; process =
+                    outcome-producing work; activity = one task.
+                  </small>
                 </label>
                 <label>
                   Parent item
@@ -517,6 +537,10 @@ export function WorkspaceAdmin({
                       </option>
                     ))}
                   </select>
+                  <small className="field-help">
+                    Roles and processes sit under a function. Activities sit
+                    under a process.
+                  </small>
                 </label>
                 <label>
                   Name
@@ -540,6 +564,10 @@ export function WorkspaceAdmin({
                     maxLength={2000}
                     rows={6}
                   />
+                  <small className="field-help">
+                    Describe the work in plain business language, including
+                    its purpose or current state.
+                  </small>
                 </label>
                 <label>
                   Survey order
@@ -583,20 +611,38 @@ export function WorkspaceAdmin({
               <div className="editor-empty">
                 <BookOpen size={20} />
                 <strong>Select a knowledge item</strong>
-                <p>Inspect its place in the operating model and edit its evidence.</p>
+                <p>
+                  {canEditKnowledge
+                    ? 'Inspect its place in the operating model and edit its description.'
+                    : 'Inspect its place in the operating model. Your role has read-only access.'}
+                </p>
               </div>
             )}
           </aside>
         </div>
+        </>
       ) : tab === 'access' ? (
+        <>
+        <div className="admin-guidance">
+          <strong>Give each person the access they need</strong>
+          <p>
+            Invite colleagues to the workspace, then use roles to control who
+            can edit knowledge, contribute evidence, manage access and approve
+            reports.
+          </p>
+          <small>Access applies across the organisation, not just one assessment.</small>
+        </div>
         <div className="access-workspace">
           <section className="member-ledger">
             <header>
               <div>
-                <h2>Members and roles</h2>
-                <p>Access follows the organisation, not an individual assessment.</p>
+                <h2>People and roles</h2>
+                <p>Control what each person can see and change.</p>
               </div>
-              <span><Users size={15} /> {members.length} members</span>
+              <span>
+                <Users size={15} /> {members.length}{' '}
+                {members.length === 1 ? 'member' : 'members'}
+              </span>
             </header>
             {members.map((member) => (
               <div className="member-row" key={member.id}>
@@ -651,7 +697,9 @@ export function WorkspaceAdmin({
           </section>
 
           <aside className="permission-rail">
-            <h2>Permission survey</h2>
+            <h2>Who can do what</h2>
+            <p className="rail-help">Teal markers show which roles can perform each action.</p>
+            <p className="rail-legend">O Owner · A Admin · C Consultant · P Participant · V Viewer</p>
             {roleCapabilities.map((row) => (
               <div key={row.capability}>
                 <strong>{row.capability}</strong>
@@ -676,8 +724,8 @@ export function WorkspaceAdmin({
             <section className="invitation-register">
               <header>
                 <div>
-                  <h2>Invite a participant</h2>
-                  <p>Links expire after seven days and are bound to one email.</p>
+                  <h2>Invite a team member</h2>
+                  <p>Choose a starting role. The link expires after seven days and is bound to one email.</p>
                 </div>
               </header>
               <form onSubmit={inviteMember}>
@@ -729,14 +777,25 @@ export function WorkspaceAdmin({
             </section>
           )}
         </div>
+        </>
       ) : (
+        <>
+        <div className="admin-guidance">
+          <strong>Turn on the services your workspace uses</strong>
+          <p>
+            Integrations provide the advisor and report features. They are
+            optional, controlled by your workspace, and use server-side
+            credentials that never appear in the browser.
+          </p>
+          <small>Only Owners and Admins can change these settings.</small>
+        </div>
         <div className="integration-workspace">
           <header>
             <div>
-              <h2>Backend integrations</h2>
+              <h2>AI and report services</h2>
               <p>
-                Credentials remain in the server secret store. Workspaces only
-                control whether an available service can be used.
+                Enable a service when your team is ready to use evidence-backed
+                advice or report drafting.
               </p>
             </div>
           </header>
@@ -798,6 +857,7 @@ export function WorkspaceAdmin({
             </p>
           </div>
         </div>
+        </>
       )}
     </div>
   )

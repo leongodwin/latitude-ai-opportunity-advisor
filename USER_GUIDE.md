@@ -50,7 +50,7 @@ database. They include:
 - workspace members and roles;
 - shared assessments;
 - organisation knowledge;
-- collaboration comments and activity history;
+- evidence and decision entries with activity history;
 - integration settings;
 - generated executive reports.
 
@@ -134,9 +134,9 @@ The main navigation is on the left.
 | Area | What it is for |
 | --- | --- |
 | **Client portfolio** | View and select shared assessments, or create a new one. |
-| **Assessment** | Review the operating model, processes, activities, evidence and collaboration record. |
-| **Opportunities** | Compare potential AI and automation opportunities. |
-| **Roadmap** | View the recommended delivery sequence and dependencies. |
+| **Assessment** | Review the selected production assessment, evidence, collaboration record and advisor output. |
+| **Opportunities** | Compare example AI and automation opportunities in demonstration mode. |
+| **Roadmap** | Explore an example delivery sequence and dependencies in demonstration mode. |
 | **Executive report** | Generate, review, finalise and export a report. |
 | **Workspace admin** | Manage knowledge, people, permissions and integrations. |
 
@@ -161,7 +161,7 @@ Your role controls what you can see and change.
 | **Owner** | Full workspace control, including roles, integrations, knowledge, assessments and reports. |
 | **Admin** | Manages access, integrations, knowledge, assessments and reports. An Admin cannot change or remove an Owner. |
 | **Consultant** | Edits knowledge and assessments, contributes evidence, uses the advisor, and creates reports. |
-| **Participant** | Reads shared records, adds evidence and comments, and uses the evidence advisor. |
+| **Participant** | Reads shared records, adds evidence and decisions, and uses the evidence advisor. |
 | **Viewer** | Reads shared records and reports but cannot make changes. |
 
 Important protections:
@@ -169,9 +169,9 @@ Important protections:
 - only an Owner can make another person an Owner;
 - an Admin cannot change or remove an Owner;
 - the last Owner cannot be demoted or removed;
-- Participants can resolve their own comments;
-- Owners, Admins and Consultants can resolve any comment;
-- Viewers cannot add or resolve comments.
+- Participants can resolve their own entries;
+- Owners, Admins and Consultants can resolve any entry;
+- Viewers cannot add or resolve entries.
 
 If a control is missing or disabled, your role may not allow that action.
 
@@ -180,19 +180,18 @@ If a control is missing or disabled, your role may not allow that action.
 A good first assessment follows these steps:
 
 1. Confirm the organisation workspace and members.
-2. Review the organisation knowledge.
-3. Create a shared assessment.
-4. Confirm the organisation's functions.
-5. Review the roles within each function.
-6. Review the processes and activities.
-7. Record evidence, questions and decisions.
-8. Review the opportunity portfolio.
-9. Check value, confidence, risk and assumptions.
-10. Review the roadmap and delivery conditions.
-11. Generate an executive report.
-12. Check the report with a person before marking it final.
+2. Create a shared assessment.
+3. Open **Guided opportunity discovery** and choose a function or role.
+4. Review the suggested use cases and add the useful ones to your shortlist.
+5. Adapt the suggestions to your organisation's language and priorities.
+6. Ask the team for only the evidence and decisions needed to validate the
+   shortlist.
+7. Use the evidence advisor to identify gaps and recommendations.
+8. Generate an executive report.
+9. Check the report with a person before marking it final.
 
-The assessment progress rail shows the main stages:
+The synthetic demonstration includes a progress rail showing the longer-term
+method:
 
 1. Organisation
 2. Functions
@@ -220,6 +219,29 @@ Owners, Admins and Consultants can create shared assessments.
 
 Latitude opens the new assessment and adds it to the shared workspace.
 
+### Start with guided opportunity discovery
+
+The first screen in a new assessment is designed to help when you do not know
+where to start. It contains a prebuilt starter library of common functions,
+roles and AI or automation use cases.
+
+1. Under **Choose a function**, select the part of the organisation you want to
+   explore.
+2. Under **Choose a role**, select the role whose work is closest to the
+   problem.
+3. Review the suggested use cases. Each suggestion explains the work pattern
+   it addresses and includes a useful question to ask the team.
+4. Select **Add to shortlist** for ideas worth exploring.
+5. Select **Use this role** when the role is a useful starting point for the
+   assessment.
+6. Select **Adapt** in the shortlist to change the name, description or add an
+   assumption to validate.
+
+These suggestions are accelerators, not claims about how the organisation
+works. They do not replace validation, and you do not need to complete
+**Workspace admin -> Knowledge** before using them. The shortlist is saved to
+the assessment so everyone can see what is being explored.
+
 ### Select an existing assessment
 
 1. Open **Client portfolio**.
@@ -232,7 +254,8 @@ assessment is also used by the **Assessment** and **Executive report** areas.
 ## 9. Set up the organisational knowledge
 
 The knowledge area describes how the organisation works. It can be reused
-across assessments.
+across assessments and used to tailor future discovery suggestions. It is
+helpful context, but it is not a prerequisite for starting an assessment.
 
 Open **Workspace admin**, then select **Knowledge**.
 
@@ -295,7 +318,14 @@ unrelated. This keeps the history understandable.
 
 ## 10. Review functions, processes and activities
 
-Open **Assessment**.
+In an authenticated workspace, open **Workspace admin -> Knowledge** to review
+and edit organisation-owned functions, roles, processes and activities. The
+selected **Assessment** page starts with the guided discovery library, then
+shows the saved shortlist, evidence log and advisor output.
+
+The process sheet described below is available only in **Explore the synthetic
+demonstration**. Its example activities and answers are browser-local training
+content and never appear as production evidence.
 
 ### Operating model
 
@@ -342,7 +372,9 @@ fact.
 
 ## 11. Collaborate with other users
 
-The **Collaboration register** appears in a shared assessment.
+The **Evidence & decisions** log appears in a shared assessment. Older
+references in the product or training material may call this the
+**Evidence & decisions** log.
 
 Use it to record:
 
@@ -353,21 +385,22 @@ Use it to record:
 - missing information;
 - matters that need approval.
 
-### Add a comment
+### Add an entry
 
 1. Open the shared assessment.
-2. Find **Collaboration register**.
+2. Find **Evidence & decisions**.
 3. Enter the evidence, decision or question.
 4. Select the arrow button to add it.
 
-The entry records the author and date.
+The entry records the author and date. Write one clear fact, decision or
+question per entry so other people can understand and act on it.
 
-### Resolve or reopen a comment
+### Resolve or reopen an entry
 
 Select **Resolve** when the matter has been dealt with. Select **Reopen** if it
 needs further work.
 
-Resolving a comment does not delete it. The entry remains part of the shared
+Resolving an entry does not delete it. It remains part of the shared
 record.
 
 ### Refresh collaboration
@@ -375,7 +408,7 @@ record.
 Latitude checks for new collaboration activity while the page is open. Select
 the refresh icon if you need to check immediately.
 
-The **Recent trace** shows recent actions such as assessment creation, comments,
+The **Recent trace** shows recent actions such as assessment creation, entries,
 advisor requests and report activity.
 
 ## 12. Use the OpenRouter evidence advisor
@@ -395,7 +428,7 @@ questions.
 ### Ask a useful question
 
 1. Open a shared assessment.
-2. Find **OpenRouter evidence advisor**.
+2. Find **Evidence advisor**.
 3. Enter one clear question.
 4. Select **Ask evidence advisor**.
 5. Wait for the response.
@@ -427,7 +460,12 @@ The model route used for the latest response is shown in the advisor heading.
 
 ## 13. Review opportunities
 
-Open **Opportunities**.
+The opportunity portfolio is currently available only in **Explore the
+synthetic demonstration**. It is intentionally hidden from authenticated
+workspaces until opportunity records and calculations are stored in the shared
+database.
+
+In demonstration mode, open **Opportunities**.
 
 The opportunity portfolio helps compare possible initiatives by:
 
@@ -496,7 +534,11 @@ Do not invent a value when no reliable financial evidence exists.
 
 ## 15. Review the roadmap
 
-Open **Roadmap**.
+The roadmap is currently available only in **Explore the synthetic
+demonstration**. It is intentionally hidden from authenticated workspaces until
+initiatives and dependencies are stored in the shared database.
+
+In demonstration mode, open **Roadmap**.
 
 The roadmap places initiatives into time periods such as:
 
@@ -727,7 +769,7 @@ focus, then try again later.
 Do not finalise it.
 
 1. Check the supporting evidence.
-2. Record the problem in the collaboration register.
+2. Record the problem in the Evidence & decisions log.
 3. Correct or add the missing evidence.
 4. Generate a new draft.
 
@@ -736,11 +778,11 @@ Do not finalise it.
 | I want to... | Go to... |
 | --- | --- |
 | Create or select an assessment | **Client portfolio** |
-| Review functions and processes | **Assessment** |
-| Add evidence or a decision | **Assessment -> Collaboration register** |
-| Ask an evidence question | **Assessment -> OpenRouter evidence advisor** |
-| Compare opportunities | **Opportunities** |
-| Review delivery sequence | **Roadmap** |
+| Review functions and processes | **Workspace admin -> Knowledge** |
+| Add evidence or a decision | **Assessment -> Evidence & decisions** |
+| Ask an evidence question | **Assessment -> Evidence advisor** |
+| Compare example opportunities | **Synthetic demonstration -> Opportunities** |
+| Review an example delivery sequence | **Synthetic demonstration -> Roadmap** |
 | Generate or export a report | **Executive report** |
 | Edit functions, roles, processes or activities | **Workspace admin -> Knowledge** |
 | Invite a user or change a role | **Workspace admin -> Access** |

@@ -14,6 +14,7 @@ import {
   Filter,
   Layers3,
   LayoutDashboard,
+  Lightbulb,
   LogOut,
   Map,
   Menu,
@@ -32,7 +33,11 @@ import { ApiError, apiRequest } from './lib/api'
 import { SharedReports } from './platform/SharedReports'
 import { SharedWorkbench } from './platform/SharedWorkbench'
 import type { SharedAssessment } from './platform/types'
-import { WorkspaceAdmin } from './platform/WorkspaceAdmin'
+import { GuidedDiscovery } from './platform/GuidedDiscovery'
+import {
+  WorkspaceAdmin,
+  type AdminTab,
+} from './platform/WorkspaceAdmin'
 import {
   clients,
   functionAreas,
@@ -81,6 +86,7 @@ function App() {
     'dashboard',
   )
   const [mobileNavOpen, setMobileNavOpen] = useState(false)
+  const [adminTab, setAdminTab] = useState<AdminTab>('knowledge')
   const [toast, setToast] = useState<string | null>(null)
   const [selectedAssessment, setSelectedAssessment] =
     usePersistentState<SharedAssessment | null>(
@@ -88,13 +94,15 @@ function App() {
       null,
     )
   const primaryOrganisation = session.organisations[0]
+  const activeAssessment =
+    mode === 'authenticated' &&
+    primaryOrganisation &&
+    selectedAssessment?.organisationId === primaryOrganisation.id
+      ? selectedAssessment
+      : null
 
   useEffect(() => {
-    if (
-      mode !== 'authenticated' ||
-      !primaryOrganisation ||
-      selectedAssessment
-    ) {
+    if (mode !== 'authenticated' || !primaryOrganisation) {
       return
     }
     let cancelled = false
@@ -102,8 +110,16 @@ function App() {
       `/api/organisations/${primaryOrganisation.id}/assessments`,
     )
       .then((result) => {
-        if (!cancelled && result.assessments[0]) {
-          setSelectedAssessment(result.assessments[0])
+        if (!cancelled) {
+          const nextAssessment =
+            result.assessments.find(
+              (assessment) => assessment.id === selectedAssessment?.id,
+            ) ??
+            result.assessments[0] ??
+            null
+          if (nextAssessment?.id !== selectedAssessment?.id) {
+            setSelectedAssessment(nextAssessment)
+          }
         }
       })
       .catch((error) => {
@@ -123,12 +139,29 @@ function App() {
   }, [
     mode,
     primaryOrganisation,
-    selectedAssessment,
+    selectedAssessment?.id,
     setSelectedAssessment,
   ])
 
+  useEffect(() => {
+    if (
+      mode === 'authenticated' &&
+      (view === 'portfolio' || view === 'roadmap')
+    ) {
+      setView('dashboard')
+    }
+  }, [mode, setView, view])
+
   const navigate = (nextView: ViewId) => {
+    if (nextView === 'admin') setAdminTab('knowledge')
     setView(nextView)
+    setMobileNavOpen(false)
+    window.scrollTo({ top: 0, behavior: 'smooth' })
+  }
+
+  const navigateToAdmin = (tab: AdminTab) => {
+    setAdminTab(tab)
+    setView('admin')
     setMobileNavOpen(false)
     window.scrollTo({ top: 0, behavior: 'smooth' })
   }
@@ -154,6 +187,7 @@ function App() {
           onNavigate={navigate}
           mobileOpen={mobileNavOpen}
           onClose={() => setMobileNavOpen(false)}
+          assessmentProgress={activeAssessment?.progress}
         />
         <main className="main-canvas">
           <Topbar
@@ -165,35 +199,69 @@ function App() {
             <Dashboard
               onNavigate={navigate}
               onNotify={notify}
-              selectedAssessment={selectedAssessment}
+              selectedAssessment={activeAssessment}
               onSelectAssessment={setSelectedAssessment}
             />
           )}
           {view === 'assessment' && (
-            <Assessment
-              onNavigate={navigate}
-              sharedAssessment={
-                mode === 'authenticated' ? selectedAssessment : null
-              }
-            />
+            mode === 'authenticated' && !activeAssessment ? (
+              <ProductionStageNotice
+                title="No assessment selected"
+                description="Create your first assessment from the client portfolio before recording evidence."
+                actionLabel="Open client portfolio"
+                onAction={() => navigate('dashboard')}
+              />
+            ) : (
+              <Assessment
+                onNavigate={navigate}
+                onManageAccess={() => navigateToAdmin('access')}
+                sharedAssessment={activeAssessment}
+              />
+            )
           )}
           {view === 'portfolio' && (
-            <Portfolio onNavigate={navigate} />
+            mode === 'demo' ? (
+              <Portfolio onNavigate={navigate} />
+            ) : (
+              <ProductionStageNotice
+                title="Production opportunities are not available yet"
+                description="The opportunity portfolio remains isolated in demonstration mode until assessment opportunities are persisted."
+                actionLabel="Return to client portfolio"
+                onAction={() => navigate('dashboard')}
+              />
+            )
           )}
-          {view === 'roadmap' && <Roadmap onNavigate={navigate} />}
+          {view === 'roadmap' &&
+            (mode === 'demo' ? (
+              <Roadmap onNavigate={navigate} />
+            ) : (
+              <ProductionStageNotice
+                title="Production roadmaps are not available yet"
+                description="Roadmap planning remains isolated in demonstration mode until initiatives and dependencies are persisted."
+                actionLabel="Return to client portfolio"
+                onAction={() => navigate('dashboard')}
+              />
+            ))}
           {view === 'report' &&
             (mode === 'authenticated' &&
             primaryOrganisation &&
-            selectedAssessment ? (
+            activeAssessment ? (
               <SharedReports
-                key={selectedAssessment.id}
+                key={activeAssessment.id}
                 organisationId={primaryOrganisation.id}
                 organisationName={primaryOrganisation.name}
-                assessment={selectedAssessment}
+                assessment={activeAssessment}
                 canGenerate={['owner', 'admin', 'consultant'].includes(
                   primaryOrganisation.role,
                 )}
                 onNotify={notify}
+              />
+            ) : mode === 'authenticated' ? (
+              <ProductionStageNotice
+                title="No assessment selected"
+                description="Create or select an assessment before generating an executive report."
+                actionLabel="Open client portfolio"
+                onAction={() => navigate('dashboard')}
               />
             ) : (
               <Report onNotify={notify} />
@@ -206,12 +274,13 @@ function App() {
                 role={primaryOrganisation.role}
                 currentUserId={session.user.id}
                 onNotify={notify}
+                initialTab={adminTab}
               />
             ) : (
               <Dashboard
                 onNavigate={navigate}
                 onNotify={notify}
-                selectedAssessment={selectedAssessment}
+                selectedAssessment={activeAssessment}
                 onSelectAssessment={setSelectedAssessment}
               />
             ))}
@@ -232,6 +301,7 @@ interface SidebarProps {
   onNavigate: (view: ViewId) => void
   mobileOpen: boolean
   onClose: () => void
+  assessmentProgress?: number
 }
 
 function Sidebar({
@@ -239,6 +309,7 @@ function Sidebar({
   onNavigate,
   mobileOpen,
   onClose,
+  assessmentProgress,
 }: SidebarProps) {
   const { mode, session, signOut } = useAuth()
   const primaryOrganisation = session.organisations[0]
@@ -287,7 +358,12 @@ function Sidebar({
         <nav aria-label="Primary navigation">
           <p className="nav-label">Workspace</p>
           {navItems
-            .filter((item) => mode === 'authenticated' || item.id !== 'admin')
+            .filter(
+              (item) =>
+                (mode === 'authenticated' || item.id !== 'admin') &&
+                (mode === 'demo' ||
+                  (item.id !== 'portfolio' && item.id !== 'roadmap')),
+            )
             .map((item) => {
             const Icon = item.icon
             return (
@@ -298,7 +374,10 @@ function Sidebar({
               >
                 <Icon size={18} strokeWidth={1.8} aria-hidden="true" />
                 <span>{item.label}</span>
-                {item.id === 'assessment' && <em>68%</em>}
+                {item.id === 'assessment' &&
+                  assessmentProgress !== undefined && (
+                    <em>{assessmentProgress}%</em>
+                  )}
               </button>
             )
           })}
@@ -307,8 +386,16 @@ function Sidebar({
         <div className="sidebar-lower">
           <div className="method-mark">
             <div className="method-coordinates">51.5072° N · 0.1276° W</div>
-            <p>Your methodology library contains</p>
-            <strong>20 functions · 186 processes</strong>
+            <p>
+              {mode === 'authenticated'
+                ? 'Your organisation methodology'
+                : 'Your methodology library contains'}
+            </p>
+            <strong>
+              {mode === 'authenticated'
+                ? 'Shared knowledge workspace'
+                : '20 functions · 186 processes'}
+            </strong>
             <button
               onClick={() =>
                 onNavigate(mode === 'authenticated' ? 'admin' : 'assessment')
@@ -351,19 +438,19 @@ interface TopbarProps {
 }
 
 function Topbar({ onOpenMenu, onNotify, onNavigate }: TopbarProps) {
+  const { mode } = useAuth()
   const [query, setQuery] = useState('')
 
   const runSearch = (event: React.FormEvent) => {
     event.preventDefault()
     if (!query.trim()) return
-    const nextView: ViewId =
-      /roadmap|initiative|quarter/i.test(query)
+    const nextView: ViewId = /report|executive/i.test(query)
+      ? 'report'
+      : mode === 'demo' && /roadmap|initiative|quarter/i.test(query)
         ? 'roadmap'
-        : /report|executive/i.test(query)
-          ? 'report'
-          : /opportunit|value|score/i.test(query)
-            ? 'portfolio'
-            : 'assessment'
+        : mode === 'demo' && /opportunit|value|score/i.test(query)
+          ? 'portfolio'
+          : 'assessment'
     onNavigate(nextView)
     onNotify(`Showing the closest results for “${query.trim()}”`)
   }
@@ -405,6 +492,43 @@ function Topbar({ onOpenMenu, onNotify, onNavigate }: TopbarProps) {
         </button>
       </div>
     </header>
+  )
+}
+
+function ProductionStageNotice({
+  title,
+  description,
+  actionLabel,
+  onAction,
+}: {
+  title: string
+  description: string
+  actionLabel: string
+  onAction: () => void
+}) {
+  return (
+    <div className="page">
+      <PageHeading
+        title={title}
+        description={description}
+        dataLabel="Shared production records"
+        action={null}
+      />
+      <section className="production-stage-notice">
+        <Database size={25} aria-hidden="true" />
+        <div>
+          <h2>Start from an organisation-owned assessment</h2>
+          <p>
+            Demonstration records are kept separate from authenticated
+            workspaces so example findings cannot be mistaken for client
+            evidence.
+          </p>
+        </div>
+        <button className="primary-button" onClick={onAction}>
+          {actionLabel} <ArrowRight size={16} />
+        </button>
+      </section>
+    </div>
   )
 }
 
@@ -517,7 +641,16 @@ function Dashboard({
     <div className="page dashboard-page">
       <PageHeading
         title="Client portfolio"
-        description="Four active engagements, translated from operating detail into decisions."
+        description={
+          mode === 'authenticated'
+            ? 'Create an assessment, bring the right people in, and build a shared evidence record.'
+            : 'Four active engagements, translated from operating detail into decisions.'
+        }
+        dataLabel={
+          mode === 'authenticated'
+            ? 'Shared production records'
+            : 'Synthetic demonstration data'
+        }
         action={canCreateAssessment ? (
           <button
             className="primary-button"
@@ -546,10 +679,18 @@ function Dashboard({
                 ? 'Synchronising assessments...'
                 : `${sharedAssessments.length} shared assessment${sharedAssessments.length === 1 ? '' : 's'}`}
             </small>
+            <p>One shared place to organise assessment work and keep decisions traceable.</p>
           </div>
 
           {creating ? (
             <form onSubmit={createSharedAssessment} className="shared-create-form">
+              <div className="form-guidance">
+                <strong>Start a shared assessment</strong>
+                <small>
+                  Choose a depth that matches the time and evidence available.
+                  You can add contributors and build detail as the work progresses.
+                </small>
+              </div>
               <label>
                 Assessment name
                 <input
@@ -634,178 +775,353 @@ function Dashboard({
         </section>
       )}
 
+      {mode === 'authenticated' ? (
+        <ProductionPortfolio
+          assessments={sharedAssessments}
+          loading={sharedLoading}
+          error={sharedError}
+          canCreate={canCreateAssessment}
+          onCreate={() => setCreating(true)}
+          onOpen={(assessment) => {
+            onSelectAssessment(assessment)
+            onNavigate('assessment')
+          }}
+          onManageWorkspace={() => onNavigate('admin')}
+        />
+      ) : (
+        <>
+          <section className="portfolio-summary" aria-label="Portfolio summary">
+            <div>
+              <small>Active assessments</small>
+              <strong>4</strong>
+              <span>2 need a decision this week</span>
+            </div>
+            <div>
+              <small>Potential annual value</small>
+              <strong>{formatCurrency(activeValue, true)}</strong>
+              <span>Across modelled opportunities</span>
+            </div>
+            <div>
+              <small>Opportunities mapped</small>
+              <strong>71</strong>
+              <span>19 validated by clients</span>
+            </div>
+            <div>
+              <small>Evidence confidence</small>
+              <strong>74%</strong>
+              <span>Up 6 points this month</span>
+            </div>
+          </section>
+
+          <div className="dashboard-focus-grid">
+            <section className="atlas-panel">
+              <div className="panel-heading">
+                <div>
+                  <h2>Northstar operating model</h2>
+                  <p>Value contours across validated functions</p>
+                </div>
+                <button
+                  className="text-button"
+                  onClick={() => onNavigate('assessment')}
+                >
+                  Open assessment <ArrowUpRight size={15} />
+                </button>
+              </div>
+              <OperatingAtlas onNavigate={onNavigate} />
+              <div className="atlas-legend" aria-label="Map legend">
+                <span><i className="legend-value" /> Annual value</span>
+                <span><i className="legend-validated" /> Client validated</span>
+                <span><i className="legend-review" /> Evidence needed</span>
+                <span className="atlas-scale">0 — 25 — 50 processes</span>
+              </div>
+            </section>
+
+            <section className="decision-panel">
+              <div className="panel-heading">
+                <div>
+                  <h2>Decision register</h2>
+                  <p>Work that will change the recommendation</p>
+                </div>
+                <span className="count-badge">4 open</span>
+              </div>
+              <div className="decision-list">
+                <button onClick={() => onNavigate('assessment')}>
+                  <span className="decision-symbol urgent">!</span>
+                  <span>
+                    <strong>Confirm invoice exception rate</strong>
+                    <small>Northstar · Finance · Due today</small>
+                  </span>
+                  <ChevronRight size={16} />
+                </button>
+                <button onClick={() => onNavigate('portfolio')}>
+                  <span className="decision-symbol">?</span>
+                  <span>
+                    <strong>Approve opportunity shortlist</strong>
+                    <small>Hale Manufacturing · 8 items</small>
+                  </span>
+                  <ChevronRight size={16} />
+                </button>
+                <button onClick={() => onNavigate('assessment')}>
+                  <span className="decision-symbol">↗</span>
+                  <span>
+                    <strong>Invite operations participant</strong>
+                    <small>Meridian Living · Discovery gap</small>
+                  </span>
+                  <ChevronRight size={16} />
+                </button>
+                <button onClick={() => onNavigate('roadmap')}>
+                  <span className="decision-symbol">◇</span>
+                  <span>
+                    <strong>Review roadmap dependency</strong>
+                    <small>Northstar · Governance owner</small>
+                  </span>
+                  <ChevronRight size={16} />
+                </button>
+              </div>
+              <div className="advisor-note">
+                <Sparkles size={18} aria-hidden="true" />
+                <p>
+                  <strong>Advisor signal</strong>
+                  Finance validation would increase Northstar’s confidence-adjusted
+                  value by approximately {formatCurrency(92000)}.
+                </p>
+              </div>
+            </section>
+          </div>
+
+          <section className="client-ledger">
+            <div className="panel-heading">
+              <div>
+                <h2>Engagement ledger</h2>
+                <p>Assessment progress and next material decision</p>
+              </div>
+              <div className="ledger-tools">
+                <button className="icon-text-button">
+                  <Filter size={15} /> Filter
+                </button>
+                <button className="icon-text-button">
+                  <Layers3 size={15} /> All clients
+                </button>
+              </div>
+            </div>
+            <div className="table-scroll">
+              <table>
+                <thead>
+                  <tr>
+                    <th>Client</th>
+                    <th>Assessment</th>
+                    <th>Progress</th>
+                    <th>Potential value</th>
+                    <th>Next decision</th>
+                    <th><span className="sr-only">Open</span></th>
+                  </tr>
+                </thead>
+                <tbody>
+                  {clients.map((client) => (
+                    <tr
+                      key={client.id}
+                      onClick={() => onNavigate('assessment')}
+                      tabIndex={0}
+                      onKeyDown={(event) => {
+                        if (event.key === 'Enter') onNavigate('assessment')
+                      }}
+                    >
+                      <td>
+                        <div className="client-cell">
+                          <span className={`client-monogram ${client.id}`}>
+                            {client.monogram}
+                          </span>
+                          <span>
+                            <strong>{client.name}</strong>
+                            <small>{client.industry} · {client.employees} people</small>
+                          </span>
+                        </div>
+                      </td>
+                      <td>
+                        <strong>{client.depth}</strong>
+                        <small>{client.opportunities || '—'} opportunities</small>
+                      </td>
+                      <td>
+                        <div className="progress-cell">
+                          <span>
+                            <i style={{ width: `${client.progress}%` }} />
+                          </span>
+                          <small>{client.progress}%</small>
+                        </div>
+                      </td>
+                      <td>
+                        <strong>
+                          {client.potentialValue
+                            ? formatCurrency(client.potentialValue, true)
+                            : 'Not modelled'}
+                        </strong>
+                        <small className={`status-text ${client.status.toLowerCase().replaceAll(' ', '-')}`}>
+                          {client.status}
+                        </small>
+                      </td>
+                      <td>
+                        <strong>{client.nextDecision}</strong>
+                        <small>Lead: {client.lead}</small>
+                      </td>
+                      <td><ChevronRight size={17} /></td>
+                    </tr>
+                  ))}
+                </tbody>
+              </table>
+            </div>
+          </section>
+        </>
+      )}
+    </div>
+  )
+}
+
+function ProductionPortfolio({
+  assessments,
+  loading,
+  error,
+  canCreate,
+  onCreate,
+  onOpen,
+  onManageWorkspace,
+}: {
+  assessments: SharedAssessment[]
+  loading: boolean
+  error: string | null
+  canCreate: boolean
+  onCreate: () => void
+  onOpen: (assessment: SharedAssessment) => void
+  onManageWorkspace: () => void
+}) {
+  if (loading || error) return null
+
+  if (!assessments.length) {
+    return (
+      <section className="production-onboarding">
+        <div>
+          <h2>Your production workspace is ready</h2>
+          <p>
+            This workspace is empty by design. Start with the organisation
+            knowledge, create an assessment for a real piece of work, then
+            invite the people who can confirm facts and make decisions.
+          </p>
+          <ol>
+            <li><span>1</span> Check the organisation knowledge</li>
+            <li><span>2</span> Create the first assessment</li>
+            <li><span>3</span> Invite evidence contributors</li>
+          </ol>
+        </div>
+        <div className="production-onboarding-actions">
+          {canCreate && (
+            <button className="primary-button" onClick={onCreate}>
+              <Plus size={16} /> Create assessment
+            </button>
+          )}
+          <button className="secondary-button" onClick={onManageWorkspace}>
+            <Settings2 size={16} /> Review workspace
+          </button>
+        </div>
+      </section>
+    )
+  }
+
+  const active = assessments.filter(
+    (assessment) => !['complete', 'archived'].includes(assessment.status),
+  )
+  const averageProgress = Math.round(
+    assessments.reduce((total, assessment) => total + assessment.progress, 0) /
+      assessments.length,
+  )
+  const inReview = assessments.filter(
+    (assessment) => assessment.status === 'review',
+  ).length
+  const latestUpdate = assessments.reduce((latest, assessment) =>
+    new Date(assessment.updatedAt) > new Date(latest.updatedAt)
+      ? assessment
+      : latest,
+  )
+
+  return (
+    <>
       <section className="portfolio-summary" aria-label="Portfolio summary">
         <div>
           <small>Active assessments</small>
-          <strong>4</strong>
-          <span>2 need a decision this week</span>
+          <strong>{active.length}</strong>
+          <span>{assessments.length} total production records</span>
         </div>
         <div>
-          <small>Potential annual value</small>
-          <strong>{formatCurrency(activeValue, true)}</strong>
-          <span>Across modelled opportunities</span>
+          <small>Average progress</small>
+          <strong>{averageProgress}%</strong>
+          <span>Across shared assessments</span>
         </div>
         <div>
-          <small>Opportunities mapped</small>
-          <strong>71</strong>
-          <span>19 validated by clients</span>
+          <small>In review</small>
+          <strong>{inReview}</strong>
+          <span>Awaiting assessment decisions</span>
         </div>
         <div>
-          <small>Evidence confidence</small>
-          <strong>74%</strong>
-          <span>Up 6 points this month</span>
+          <small>Last updated</small>
+          <strong>{new Date(latestUpdate.updatedAt).toLocaleDateString()}</strong>
+          <span>{latestUpdate.name}</span>
         </div>
       </section>
 
-      <div className="dashboard-focus-grid">
-        <section className="atlas-panel">
-          <div className="panel-heading">
-            <div>
-              <h2>Northstar operating model</h2>
-              <p>Value contours across validated functions</p>
-            </div>
-            <button
-              className="text-button"
-              onClick={() => onNavigate('assessment')}
-            >
-              Open assessment <ArrowUpRight size={15} />
-            </button>
-          </div>
-          <OperatingAtlas onNavigate={onNavigate} />
-          <div className="atlas-legend" aria-label="Map legend">
-            <span><i className="legend-value" /> Annual value</span>
-            <span><i className="legend-validated" /> Client validated</span>
-            <span><i className="legend-review" /> Evidence needed</span>
-            <span className="atlas-scale">0 — 25 — 50 processes</span>
-          </div>
-        </section>
-
-        <section className="decision-panel">
-          <div className="panel-heading">
-            <div>
-              <h2>Decision register</h2>
-              <p>Work that will change the recommendation</p>
-            </div>
-            <span className="count-badge">4 open</span>
-          </div>
-          <div className="decision-list">
-            <button onClick={() => onNavigate('assessment')}>
-              <span className="decision-symbol urgent">!</span>
-              <span>
-                <strong>Confirm invoice exception rate</strong>
-                <small>Northstar · Finance · Due today</small>
-              </span>
-              <ChevronRight size={16} />
-            </button>
-            <button onClick={() => onNavigate('portfolio')}>
-              <span className="decision-symbol">?</span>
-              <span>
-                <strong>Approve opportunity shortlist</strong>
-                <small>Hale Manufacturing · 8 items</small>
-              </span>
-              <ChevronRight size={16} />
-            </button>
-            <button onClick={() => onNavigate('assessment')}>
-              <span className="decision-symbol">↗</span>
-              <span>
-                <strong>Invite operations participant</strong>
-                <small>Meridian Living · Discovery gap</small>
-              </span>
-              <ChevronRight size={16} />
-            </button>
-            <button onClick={() => onNavigate('roadmap')}>
-              <span className="decision-symbol">◇</span>
-              <span>
-                <strong>Review roadmap dependency</strong>
-                <small>Northstar · Governance owner</small>
-              </span>
-              <ChevronRight size={16} />
-            </button>
-          </div>
-          <div className="advisor-note">
-            <Sparkles size={18} aria-hidden="true" />
-            <p>
-              <strong>Advisor signal</strong>
-              Finance validation would increase Northstar’s confidence-adjusted
-              value by approximately {formatCurrency(92000)}.
-            </p>
-          </div>
-        </section>
-      </div>
-
-      <section className="client-ledger">
+      <section className="client-ledger production-assessment-ledger">
         <div className="panel-heading">
           <div>
-            <h2>Engagement ledger</h2>
-            <p>Assessment progress and next material decision</p>
+            <h2>Assessment register</h2>
+            <p>Organisation-owned records, ordered by latest update</p>
           </div>
-          <div className="ledger-tools">
-            <button className="icon-text-button">
-              <Filter size={15} /> Filter
-            </button>
-            <button className="icon-text-button">
-              <Layers3 size={15} /> All clients
-            </button>
-          </div>
+          <span className="production-data-mark">Shared production records</span>
         </div>
         <div className="table-scroll">
           <table>
             <thead>
               <tr>
-                <th>Client</th>
                 <th>Assessment</th>
+                <th>Depth</th>
                 <th>Progress</th>
-                <th>Potential value</th>
-                <th>Next decision</th>
+                <th>Status</th>
+                <th>Last updated</th>
                 <th><span className="sr-only">Open</span></th>
               </tr>
             </thead>
             <tbody>
-              {clients.map((client) => (
+              {assessments.map((assessment) => (
                 <tr
-                  key={client.id}
-                  onClick={() => onNavigate('assessment')}
+                  key={assessment.id}
+                  onClick={() => onOpen(assessment)}
                   tabIndex={0}
                   onKeyDown={(event) => {
-                    if (event.key === 'Enter') onNavigate('assessment')
+                    if (event.key === 'Enter') onOpen(assessment)
                   }}
                 >
                   <td>
-                    <div className="client-cell">
-                      <span className={`client-monogram ${client.id}`}>
-                        {client.monogram}
-                      </span>
-                      <span>
-                        <strong>{client.name}</strong>
-                        <small>{client.industry} · {client.employees} people</small>
-                      </span>
-                    </div>
+                    <strong>{assessment.name}</strong>
+                    <small>Version {assessment.version}</small>
                   </td>
-                  <td>
-                    <strong>{client.depth}</strong>
-                    <small>{client.opportunities || '—'} opportunities</small>
-                  </td>
+                  <td><strong>{assessment.depth}</strong></td>
                   <td>
                     <div className="progress-cell">
-                      <span>
-                        <i style={{ width: `${client.progress}%` }} />
-                      </span>
-                      <small>{client.progress}%</small>
+                      <span><i style={{ width: `${assessment.progress}%` }} /></span>
+                      <small>{assessment.progress}%</small>
                     </div>
+                  </td>
+                  <td>
+                    <span className="assessment-status">
+                      {assessment.status}
+                    </span>
                   </td>
                   <td>
                     <strong>
-                      {client.potentialValue
-                        ? formatCurrency(client.potentialValue, true)
-                        : 'Not modelled'}
+                      {new Date(assessment.updatedAt).toLocaleDateString()}
                     </strong>
-                    <small className={`status-text ${client.status.toLowerCase().replaceAll(' ', '-')}`}>
-                      {client.status}
+                    <small>
+                      {new Date(assessment.updatedAt).toLocaleTimeString([], {
+                        hour: '2-digit',
+                        minute: '2-digit',
+                      })}
                     </small>
-                  </td>
-                  <td>
-                    <strong>{client.nextDecision}</strong>
-                    <small>Lead: {client.lead}</small>
                   </td>
                   <td><ChevronRight size={17} /></td>
                 </tr>
@@ -814,7 +1130,7 @@ function Dashboard({
           </table>
         </div>
       </section>
-    </div>
+    </>
   )
 }
 
@@ -891,11 +1207,13 @@ function OperatingAtlas({
 
 interface AssessmentProps {
   onNavigate: (view: ViewId) => void
+  onManageAccess: () => void
   sharedAssessment: SharedAssessment | null
 }
 
 function Assessment({
   onNavigate,
+  onManageAccess,
   sharedAssessment,
 }: AssessmentProps) {
   const { mode, session } = useAuth()
@@ -970,38 +1288,34 @@ function Assessment({
             {canManageAccess && (
               <button
                 className="secondary-button"
-                onClick={() => onNavigate('admin')}
+                onClick={onManageAccess}
               >
                 <Users size={16} /> Invite participant
               </button>
             )}
             <button
               className="primary-button"
-              onClick={() => onNavigate('portfolio')}
+              onClick={() => {
+                if (mode === 'demo') {
+                  onNavigate('portfolio')
+                  return
+                }
+                document
+                  .getElementById('guided-discovery')
+                  ?.scrollIntoView({ behavior: 'smooth', block: 'start' })
+              }}
             >
-              Review opportunities <ArrowRight size={16} />
+              {mode === 'demo' ? 'Review opportunities' : 'Review shortlist'}
+              <ArrowRight size={16} />
             </button>
           </div>
         }
       />
 
-      <AssessmentRail activeStep={3} />
+      {mode === 'demo' && <AssessmentRail activeStep={3} />}
 
-      {mode === 'authenticated' &&
-        primaryOrganisation &&
-        sharedAssessment && (
-          <SharedWorkbench
-            organisationId={primaryOrganisation.id}
-            assessment={sharedAssessment}
-            userId={session.user.id}
-            canContribute={primaryOrganisation.role !== 'viewer'}
-            canResolveAll={['owner', 'admin', 'consultant'].includes(
-              primaryOrganisation.role,
-            )}
-          />
-        )}
-
-      <div className="assessment-workspace">
+      {mode === 'demo' ? (
+        <div className="assessment-workspace">
         <aside className="function-index">
           <div className="index-heading">
             <div>
@@ -1241,8 +1555,99 @@ function Assessment({
             </p>
           </div>
         </aside>
-      </div>
+        </div>
+      ) : sharedAssessment ? (
+        <ProductionAssessmentOverview
+          assessment={sharedAssessment}
+          onManageWorkspace={() => onNavigate('admin')}
+          organisationId={primaryOrganisation?.id ?? ''}
+          canEdit={
+            primaryOrganisation
+              ? ['owner', 'admin', 'consultant', 'participant'].includes(
+                  primaryOrganisation.role,
+                )
+              : false
+          }
+        />
+      ) : null}
+
+      {mode === 'authenticated' &&
+        primaryOrganisation &&
+        sharedAssessment && (
+          <SharedWorkbench
+            organisationId={primaryOrganisation.id}
+            assessment={sharedAssessment}
+            userId={session.user.id}
+            canContribute={primaryOrganisation.role !== 'viewer'}
+            canResolveAll={['owner', 'admin', 'consultant'].includes(
+              primaryOrganisation.role,
+            )}
+          />
+        )}
     </div>
+  )
+}
+
+function ProductionAssessmentOverview({
+  assessment,
+  onManageWorkspace,
+  organisationId,
+  canEdit,
+}: {
+  assessment: SharedAssessment
+  onManageWorkspace: () => void
+  organisationId: string
+  canEdit: boolean
+}) {
+  return (
+    <>
+      <section
+        className="portfolio-summary production-assessment-summary"
+        aria-label="Assessment summary"
+      >
+        <div>
+          <small>Progress</small>
+          <strong>{assessment.progress}%</strong>
+          <span>Recorded assessment completion</span>
+        </div>
+        <div>
+          <small>Status</small>
+          <strong>{assessment.status}</strong>
+          <span>Current workflow state</span>
+        </div>
+        <div>
+          <small>Depth</small>
+          <strong>{assessment.depth}</strong>
+          <span>Assessment method</span>
+        </div>
+        <div>
+          <small>Version</small>
+          <strong>{assessment.version}</strong>
+          <span>
+            Updated {new Date(assessment.updatedAt).toLocaleDateString()}
+          </span>
+        </div>
+      </section>
+      <section className="production-stage-notice production-evidence-note">
+        <Lightbulb size={25} aria-hidden="true" />
+        <div>
+          <h2>Start with suggestions, not a blank page</h2>
+          <p>
+            Review the guided library above to find roles and use cases worth
+            discussing. Add evidence only after you know which opportunities
+            are relevant.
+          </p>
+        </div>
+        <button className="secondary-button" onClick={onManageWorkspace}>
+          Edit organisation library
+        </button>
+      </section>
+      <GuidedDiscovery
+        organisationId={organisationId}
+        assessmentId={assessment.id}
+        canEdit={canEdit}
+      />
+    </>
   )
 }
 

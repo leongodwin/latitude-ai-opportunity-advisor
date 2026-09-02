@@ -29,6 +29,25 @@ export interface KnowledgeItem {
   updatedAt: string
 }
 
+export interface DiscoveryItem {
+  id: string
+  templateId: string
+  kind: 'role' | 'use_case'
+  functionId: string
+  roleId: string
+  name: string
+  description: string
+  pattern: string
+  opportunityType: 'AI' | 'Automation' | 'AI + Automation' | null
+  status: 'selected' | 'dismissed'
+  notes: string
+  version: number
+  createdBy?: string | null
+  updatedBy?: string | null
+  createdAt: string
+  updatedAt: string
+}
+
 export interface AdvisorResult {
   executiveSummary: string
   recommendations: Array<{

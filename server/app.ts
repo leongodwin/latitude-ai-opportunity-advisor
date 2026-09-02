@@ -11,6 +11,7 @@ import { assessmentRouter } from './routes/assessments'
 import { advisorRouter } from './routes/advisor'
 import { authRouter } from './routes/auth'
 import { collaborationRouter } from './routes/collaboration'
+import { discoveryRouter } from './routes/discovery'
 import { integrationRouter } from './routes/integrations'
 import { knowledgeRouter } from './routes/knowledge'
 import { organisationRouter } from './routes/organisations'
@@ -46,6 +47,12 @@ export function createApp() {
       limit: 240,
       standardHeaders: 'draft-8',
       legacyHeaders: false,
+      message: {
+        error: {
+          code: 'rate_limited',
+          message: 'Too many requests. Wait one minute, then try again.',
+        },
+      },
     }),
   )
   app.use(requireTrustedOrigin)
@@ -62,6 +69,7 @@ export function createApp() {
   app.use('/api', assessmentRouter)
   app.use('/api', knowledgeRouter)
   app.use('/api', collaborationRouter)
+  app.use('/api', discoveryRouter)
   app.use('/api', advisorRouter)
   app.use('/api', reportRouter)
   app.use('/api', integrationRouter)

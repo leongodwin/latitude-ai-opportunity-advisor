@@ -352,8 +352,10 @@ selected **Assessment** page starts with the guided discovery library, then
 shows the saved shortlist, evidence log and advisor output.
 
 In an authenticated workspace, select **Process** in the left navigation to review
-the organisation-owned process register. This view is read-only; edit the source
-functions, roles and processes in **Workspace admin -> Knowledge**.
+the organisation-owned process register. Open **Process library** to choose a
+function and add editable starter processes. Select **Add activity** to capture
+client-specific work inside a process. Use **Workspace admin -> Knowledge** when
+you need to restructure or archive the wider hierarchy.
 
 The richer process sheet described below is available in **Explore the synthetic
 demonstration**. Its example activities and answers are browser-local training

@@ -46,6 +46,49 @@ interface RoadmapMember {
   email: string
 }
 
+const processLibrary: Record<string, Array<{ name: string; description: string }>> = {
+  finance: [
+    { name: 'Accounts payable', description: 'Receive, validate and approve supplier invoices.' },
+    { name: 'Expense processing', description: 'Capture, review and reimburse employee expenses.' },
+    { name: 'Management reporting', description: 'Assemble performance information for leadership decisions.' },
+  ],
+  sales: [
+    { name: 'Lead qualification', description: 'Assess incoming demand and route viable opportunities.' },
+    { name: 'Bid and proposal management', description: 'Find evidence and prepare responses for prospective work.' },
+    { name: 'Pipeline review', description: 'Review commercial opportunities, risks and next actions.' },
+  ],
+  operations: [
+    { name: 'Service delivery planning', description: 'Plan capacity, work allocation and delivery commitments.' },
+    { name: 'Quality assurance', description: 'Check delivered work against standards and resolve exceptions.' },
+    { name: 'Incident management', description: 'Record, triage and resolve operational incidents.' },
+  ],
+  'customer service': [
+    { name: 'Case intake and routing', description: 'Classify incoming requests and route them to the right team.' },
+    { name: 'Customer enquiry resolution', description: 'Investigate questions, provide answers and close cases.' },
+    { name: 'Service feedback review', description: 'Analyse feedback and turn recurring issues into improvements.' },
+  ],
+  'people & culture': [
+    { name: 'Recruitment and onboarding', description: 'Move candidates through selection and prepare new starters.' },
+    { name: 'Absence and leave management', description: 'Capture leave requests, approvals and workforce coverage.' },
+    { name: 'Performance review cycle', description: 'Coordinate goals, conversations and development actions.' },
+  ],
+  it: [
+    { name: 'Service request management', description: 'Receive, prioritise and fulfil internal technology requests.' },
+    { name: 'Access management', description: 'Approve, provision and review access to systems and data.' },
+    { name: 'Change management', description: 'Assess, schedule and communicate technology changes.' },
+  ],
+  marketing: [
+    { name: 'Campaign planning and execution', description: 'Plan campaigns, coordinate content and track performance.' },
+    { name: 'Content production', description: 'Create, review and publish approved marketing content.' },
+    { name: 'Market insight review', description: 'Collect and synthesise market, customer and competitor insight.' },
+  ],
+  'legal & compliance': [
+    { name: 'Contract review', description: 'Review agreements, identify risks and route approvals.' },
+    { name: 'Policy management', description: 'Draft, approve, publish and review organisational policies.' },
+    { name: 'Regulatory monitoring', description: 'Track obligations, changes and required actions.' },
+  ],
+}
+
 const pathFor = (organisationId: string, assessmentId: string) =>
   `/api/organisations/${organisationId}/assessments/${assessmentId}`
 
@@ -220,8 +263,13 @@ export function ProductionProcessStage(props: ProductionStageProps) {
     props.assessment.id,
   )
   const [selectedProcessId, setSelectedProcessId] = useState<string | null>(null)
+  const [selectedFunctionId, setSelectedFunctionId] = useState<string | null>(null)
+  const [libraryOpen, setLibraryOpen] = useState(false)
+  const [activityName, setActivityName] = useState('')
+  const [activityDescription, setActivityDescription] = useState('')
   const { saving, error: saveError, run } = useMutation(refresh)
   const processes = data?.knowledge.filter((item) => item.kind === 'process') ?? []
+  const functions = data?.knowledge.filter((item) => item.kind === 'function') ?? []
   const parentNames = useMemo(
     () => new Map((data?.knowledge ?? []).map((item) => [item.id, item.name])),
     [data?.knowledge],
@@ -229,9 +277,28 @@ export function ProductionProcessStage(props: ProductionStageProps) {
   const validations = data?.validations ?? []
   const selectedProcess =
     processes.find((item) => item.id === selectedProcessId) ?? processes[0]
+  const activities = selectedProcess
+    ? data?.knowledge.filter(
+        (item) => item.kind === 'activity' && item.parentId === selectedProcess.id,
+      ) ?? []
+    : []
   const existingValidation = selectedProcess
     ? validations.find((item) => item.knowledgeItemId === selectedProcess.id)
     : undefined
+  const selectedFunction =
+    functions.find((item) => item.id === selectedFunctionId) ??
+    (selectedProcess?.parentId
+      ? data?.knowledge.find(
+          (item) => item.id === selectedProcess.parentId && item.kind === 'function',
+        )
+      : undefined) ??
+    functions[0]
+  const suggestedProcesses =
+    processLibrary[selectedFunction?.name.toLowerCase() ?? ''] ?? [
+      { name: 'Core service process', description: 'Describe the repeatable work that produces an important outcome.' },
+      { name: 'Exception and escalation handling', description: 'Record how exceptions are identified, resolved and escalated.' },
+      { name: 'Performance and reporting', description: 'Track performance information and decide what needs attention.' },
+    ]
 
   return (
     <div className="page production-stage-page">
@@ -250,9 +317,14 @@ export function ProductionProcessStage(props: ProductionStageProps) {
               traceable.
             </p>
           </div>
-          <button className="secondary-button" onClick={() => props.onNavigate('admin')}>
-            Edit knowledge base <ArrowRight size={15} />
-          </button>
+          <div className="heading-actions">
+            <button className="secondary-button" onClick={() => setLibraryOpen((value) => !value)} aria-expanded={libraryOpen}>
+              <Layers3 size={15} /> Process library
+            </button>
+            <button className="secondary-button" onClick={() => props.onNavigate('admin')}>
+              Edit knowledge base <ArrowRight size={15} />
+            </button>
+          </div>
         </section>
         <div className="production-stage-metrics">
           <div><small>Processes</small><strong>{processes.length}</strong><span>Organisation-owned work</span></div>
@@ -260,6 +332,68 @@ export function ProductionProcessStage(props: ProductionStageProps) {
           <div><small>Needs review</small><strong>{validations.filter((item) => item.outcome === 'review' || item.outcome === 'partial').length}</strong><span>Open evidence</span></div>
         </div>
         {saveError && <div className="workbench-error" role="alert"><CircleAlert size={14} /> {saveError}</div>}
+        {libraryOpen && (
+          <section className="production-process-library">
+            <header>
+              <div><Layers3 size={16} /><strong>Starter process library</strong></div>
+              <label className="production-library-function">
+                Function
+                <select
+                  value={selectedFunction?.id ?? ''}
+                  onChange={(event) => {
+                    setSelectedFunctionId(event.target.value)
+                    setSelectedProcessId(
+                      processes.find((item) => item.parentId === event.target.value)?.id ?? null,
+                    )
+                  }}
+                >
+                  {functions.map((item) => <option key={item.id} value={item.id}>{item.name}</option>)}
+                </select>
+              </label>
+            </header>
+            <p>
+              These are editable starting points, not facts about the organisation.
+              Add one to the shared knowledge base, then validate it with the people who do the work.
+            </p>
+            <div className="production-library-grid">
+              {suggestedProcesses.map((suggestion) => {
+                const existing = processes.find(
+                  (item) =>
+                    item.parentId === selectedFunction?.id &&
+                    item.name.toLowerCase() === suggestion.name.toLowerCase(),
+                )
+                return (
+                  <article key={suggestion.name}>
+                    <div><strong>{suggestion.name}</strong><small>{suggestion.description}</small></div>
+                    {existing ? (
+                      <span className="production-status">Added</span>
+                    ) : (
+                      props.canEdit && selectedFunction && (
+                        <button
+                          className="text-button"
+                          disabled={saving}
+                          onClick={() => void run(async () => {
+                            await apiRequest(`/api/organisations/${props.organisationId}/knowledge`, {
+                              method: 'POST',
+                              body: JSON.stringify({
+                                parentId: selectedFunction.id,
+                                kind: 'process',
+                                name: suggestion.name,
+                                description: suggestion.description,
+                              }),
+                            })
+                          })}
+                        >
+                          Add process
+                        </button>
+                      )
+                    )}
+                  </article>
+                )
+              })}
+            </div>
+          </section>
+        )}
         <section className="production-data-sheet">
           <header><div><Layers3 size={16} /><strong>Process validation register</strong></div><small>Assessment evidence · shared</small></header>
           {processes.length ? (
@@ -271,7 +405,10 @@ export function ProductionProcessStage(props: ProductionStageProps) {
                   <button
                     key={process.id}
                     className={`production-process-row ${selectedProcess?.id === process.id ? 'active' : ''}`}
-                    onClick={() => setSelectedProcessId(process.id)}
+                    onClick={() => {
+                      setSelectedProcessId(process.id)
+                      setSelectedFunctionId(process.parentId)
+                    }}
                   >
                     <span><strong>{process.name}</strong><small>{parentNames.get(process.parentId ?? '') ?? 'Function not assigned'}</small></span>
                     <span>{latest?.outcome ?? 'Not validated'}</span>
@@ -284,27 +421,60 @@ export function ProductionProcessStage(props: ProductionStageProps) {
           )}
         </section>
         {selectedProcess && (
-          <ProcessValidationForm
-            key={`${selectedProcess.id}-${existingValidation?.id ?? 'new'}-${existingValidation?.version ?? 0}`}
-            process={selectedProcess}
-            existing={existingValidation}
-            canEdit={props.canContribute ?? props.canEdit ?? false}
-            saving={saving}
-            onSave={(input) => void run(async () => {
-              const endpoint = existingValidation
-                ? `${pathFor(props.organisationId, props.assessment.id)}/validations/${existingValidation.id}`
-                : `${pathFor(props.organisationId, props.assessment.id)}/validations`
-              await apiRequest(endpoint, {
-                method: existingValidation ? 'PATCH' : 'POST',
-                body: JSON.stringify({
-                  ...input,
-                  knowledgeItemId: selectedProcess.id,
-                  subjectType: 'process',
-                  ...(existingValidation ? { expectedVersion: existingValidation.version } : {}),
-                }),
-              })
-            })}
-          />
+          <>
+            <section className="production-data-sheet production-activity-sheet">
+              <header><div><Target size={16} /><strong>Activities in this process</strong></div><small>{activities.length} recorded</small></header>
+              {activities.length ? (
+                <div className="production-activity-list">
+                  {activities.map((activity) => <article key={activity.id}><strong>{activity.name}</strong><small>{activity.description || 'No activity description recorded'}</small></article>)}
+                </div>
+              ) : <p className="production-sheet-note">No activities have been added yet. Start with the repeatable tasks people perform inside this process.</p>}
+              {props.canEdit && (
+                <form className="production-add-activity" onSubmit={(event) => {
+                  event.preventDefault()
+                  if (activityName.trim().length < 2) return
+                  void run(async () => {
+                    await apiRequest(`/api/organisations/${props.organisationId}/knowledge`, {
+                      method: 'POST',
+                      body: JSON.stringify({
+                        parentId: selectedProcess.id,
+                        kind: 'activity',
+                        name: activityName.trim(),
+                        description: activityDescription.trim(),
+                      }),
+                    })
+                    setActivityName('')
+                    setActivityDescription('')
+                  })
+                }}>
+                  <input value={activityName} onChange={(event) => setActivityName(event.target.value)} placeholder="Add an activity name" minLength={2} required />
+                  <input value={activityDescription} onChange={(event) => setActivityDescription(event.target.value)} placeholder="Current state or outcome (optional)" />
+                  <button className="primary-button" disabled={saving || activityName.trim().length < 2}><Plus size={14} /> Add activity</button>
+                </form>
+              )}
+            </section>
+            <ProcessValidationForm
+              key={`${selectedProcess.id}-${existingValidation?.id ?? 'new'}-${existingValidation?.version ?? 0}`}
+              process={selectedProcess}
+              existing={existingValidation}
+              canEdit={props.canContribute ?? props.canEdit ?? false}
+              saving={saving}
+              onSave={(input) => void run(async () => {
+                const endpoint = existingValidation
+                  ? `${pathFor(props.organisationId, props.assessment.id)}/validations/${existingValidation.id}`
+                  : `${pathFor(props.organisationId, props.assessment.id)}/validations`
+                await apiRequest(endpoint, {
+                  method: existingValidation ? 'PATCH' : 'POST',
+                  body: JSON.stringify({
+                    ...input,
+                    knowledgeItemId: selectedProcess.id,
+                    subjectType: 'process',
+                    ...(existingValidation ? { expectedVersion: existingValidation.version } : {}),
+                  }),
+                })
+              })}
+            />
+          </>
         )}
       </StageState>
     </div>

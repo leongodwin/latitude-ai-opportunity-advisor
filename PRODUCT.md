@@ -31,6 +31,7 @@ The product combines a complete interactive demonstration with a production appl
 - Support rapid, standard, and deep/consultancy assessment depths using the same underlying methodology.
 - Start every assessment with a prebuilt, editable discovery library of organisational functions, roles, and common AI or automation use cases so users can build a shortlist before supplying detailed evidence.
 - Let users define a role that is not in the starter library and use the enabled AI service to draft reviewable, evidence-disciplined use cases for that role.
+- Let users add their own use cases to any selected role, with a clear description, approach, working pattern, and validation question.
 - Cover organisation setup, maturity assessment, functional mapping, process and activity validation, opportunity discovery, quantification, scoring, Microsoft solution mapping, portfolio analysis, roadmap generation, and executive reporting.
 - Permit consultant and leadership overrides while preserving provenance for organisation-provided data, calculations, AI estimates, benchmarks, and assumptions.
 - Treat automation, AI, AI plus automation, and no-opportunity outcomes as equally valid.

@@ -233,10 +233,14 @@ roles and AI or automation use cases.
 3. For a new role, review the AI-drafted use cases. For a starter role, review
    the prebuilt use cases. Each suggestion explains the work pattern
    it addresses and includes a useful question to ask the team.
-4. Select **Add to shortlist** for ideas worth exploring.
-5. Select **Use this role** when the role is a useful starting point for the
+4. If you already have an idea that is not shown, select **Add a use case**.
+   Give it a name, describe what it should help with, choose whether it is AI,
+   Automation or both, and add any useful working pattern or question to validate.
+   It is added to the shortlist for the selected role.
+5. Select **Add to shortlist** for other ideas worth exploring.
+6. Select **Use this role** when the role is a useful starting point for the
    assessment.
-6. Select **Adapt** in the shortlist to change the name, description or add an
+7. Select **Adapt** in the shortlist to change the name, description or add an
    assumption to validate.
 
 These suggestions are accelerators, not claims about how the organisation

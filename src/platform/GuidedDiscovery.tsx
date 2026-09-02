@@ -7,7 +7,12 @@ import {
   Pencil,
   Sparkles,
 } from 'lucide-react'
-import { discoveryFunctions, type DiscoveryRole, type DiscoveryUseCase } from '../data/discovery'
+import {
+  discoveryFunctions,
+  type DiscoveryRole,
+  type DiscoveryType,
+  type DiscoveryUseCase,
+} from '../data/discovery'
 import { ApiError, apiRequest } from '../lib/api'
 import type { DiscoveryItem } from './types'
 
@@ -25,6 +30,8 @@ type DiscoveryDraft = Pick<
   DiscoveryItem,
   'kind' | 'functionId' | 'roleId' | 'name' | 'description' | 'pattern' | 'suggestedQuestion' | 'opportunityType' | 'status' | 'notes'
 >
+
+type CustomUseCaseDraft = Omit<DiscoveryUseCase, 'id'>
 
 export function GuidedDiscovery({
   organisationId,
@@ -44,6 +51,14 @@ export function GuidedDiscovery({
   const [customRoleDraft, setCustomRoleDraft] = useState({
     name: '',
     description: '',
+  })
+  const [customUseCaseOpen, setCustomUseCaseOpen] = useState(false)
+  const [customUseCaseDraft, setCustomUseCaseDraft] = useState<CustomUseCaseDraft>({
+    title: '',
+    description: '',
+    pattern: '',
+    type: 'AI + Automation',
+    suggestedQuestion: '',
   })
   const [generatedRole, setGeneratedRole] = useState<GeneratedRole | null>(null)
   const [loading, setLoading] = useState(true)
@@ -102,6 +117,29 @@ export function GuidedDiscovery({
   const selectedRole =
     availableRoles.find((item) => item.id === selectedRoleId) ??
     availableRoles[0]
+  const selectedRoleWithCustomUseCases = useMemo(() => {
+    if (!selectedRole) return undefined
+    const starterUseCaseIds = new Set(selectedRole.useCases.map((useCase) => useCase.id))
+    const customUseCases = items
+      .filter(
+        (item) =>
+          item.kind === 'use_case' &&
+          item.roleId === selectedRole.id &&
+          !starterUseCaseIds.has(item.templateId),
+      )
+      .map<DiscoveryUseCase>((item) => ({
+        id: item.templateId,
+        title: item.name,
+        description: item.description,
+        pattern: item.pattern,
+        type: item.opportunityType ?? 'AI',
+        suggestedQuestion: item.suggestedQuestion,
+      }))
+    return {
+      ...selectedRole,
+      useCases: [...selectedRole.useCases, ...customUseCases],
+    }
+  }, [items, selectedRole])
 
   const selectedItems = useMemo(
     () => items.filter((item) => item.status === 'selected'),
@@ -288,6 +326,36 @@ export function GuidedDiscovery({
       status: existing?.status === 'selected' ? 'dismissed' : 'selected',
       notes: existing?.notes ?? '',
     })
+  }
+
+  const addCustomUseCase = async (event: React.FormEvent) => {
+    event.preventDefault()
+    if (!canEdit || !selectedFunction || !selectedRole) return
+    const title = customUseCaseDraft.title.trim()
+    const description = customUseCaseDraft.description.trim()
+    if (title.length < 2 || description.length < 2) return
+
+    const templateId = `custom-use-case-${selectedRole.id}-${slugify(title)}`
+    await saveItem(templateId, {
+      kind: 'use_case',
+      functionId: selectedFunction.id,
+      roleId: selectedRole.id,
+      name: title,
+      description,
+      pattern: customUseCaseDraft.pattern.trim(),
+      suggestedQuestion: customUseCaseDraft.suggestedQuestion.trim(),
+      opportunityType: customUseCaseDraft.type,
+      status: 'selected',
+      notes: '',
+    })
+    setCustomUseCaseDraft({
+      title: '',
+      description: '',
+      pattern: '',
+      type: 'AI + Automation',
+      suggestedQuestion: '',
+    })
+    setCustomUseCaseOpen(false)
   }
 
   const beginEditing = (item: DiscoveryItem) => {
@@ -497,7 +565,7 @@ export function GuidedDiscovery({
             These are common patterns. Select the ones worth discussing and
             adapt the wording to fit your organisation.
           </p>
-          {selectedRole?.useCases.length ? selectedRole.useCases.map((useCase) => {
+          {selectedRoleWithCustomUseCases?.useCases.length ? selectedRoleWithCustomUseCases.useCases.map((useCase) => {
             const saved = items.find((item) => item.templateId === useCase.id)
             const selected = saved?.status === 'selected'
             return (
@@ -534,6 +602,131 @@ export function GuidedDiscovery({
                   : 'Choose a role to see the common AI and automation patterns for that work.'}
               </p>
             </div>
+          )}
+          {selectedRole && canEdit && !customUseCaseOpen && (
+            <button
+              type="button"
+              className="discovery-add-use-case"
+              onClick={() => setCustomUseCaseOpen(true)}
+              disabled={loading || saving || generating}
+            >
+              <PlusIcon />
+              <span>
+                <strong>Add a use case</strong>
+                <small>Capture an opportunity you already know about.</small>
+              </span>
+            </button>
+          )}
+          {selectedRole && canEdit && customUseCaseOpen && (
+            <form className="discovery-custom-use-case" onSubmit={addCustomUseCase}>
+              <div className="discovery-custom-use-case-heading">
+                <Lightbulb size={14} aria-hidden="true" />
+                <div>
+                  <strong>Add a use case</strong>
+                  <small>Describe the work opportunity in your own words.</small>
+                </div>
+              </div>
+              <label>
+                Use case name
+                <input
+                  value={customUseCaseDraft.title}
+                  onChange={(event) =>
+                    setCustomUseCaseDraft((current) => ({
+                      ...current,
+                      title: event.target.value,
+                    }))
+                  }
+                  placeholder="e.g. Supplier query triage"
+                  minLength={2}
+                  maxLength={180}
+                  required
+                />
+              </label>
+              <label>
+                What should it help with?
+                <textarea
+                  value={customUseCaseDraft.description}
+                  onChange={(event) =>
+                    setCustomUseCaseDraft((current) => ({
+                      ...current,
+                      description: event.target.value,
+                    }))
+                  }
+                  placeholder="Describe the work, outcome or decision it could support."
+                  minLength={2}
+                  maxLength={1000}
+                  rows={3}
+                  required
+                />
+              </label>
+              <label>
+                Approach
+                <select
+                  value={customUseCaseDraft.type}
+                  onChange={(event) => {
+                    const type = event.target.value
+                    if (!isDiscoveryType(type)) return
+                    setCustomUseCaseDraft((current) => ({
+                      ...current,
+                      type,
+                    }))
+                  }}
+                >
+                  <option value="AI">AI</option>
+                  <option value="Automation">Automation</option>
+                  <option value="AI + Automation">AI + Automation</option>
+                </select>
+              </label>
+              <label>
+                How might it work?
+                <input
+                  value={customUseCaseDraft.pattern}
+                  onChange={(event) =>
+                    setCustomUseCaseDraft((current) => ({
+                      ...current,
+                      pattern: event.target.value,
+                    }))
+                  }
+                  placeholder="e.g. Classify requests, find answers, draft a reply"
+                  maxLength={300}
+                />
+              </label>
+              <label>
+                Question to validate
+                <input
+                  value={customUseCaseDraft.suggestedQuestion}
+                  onChange={(event) =>
+                    setCustomUseCaseDraft((current) => ({
+                      ...current,
+                      suggestedQuestion: event.target.value,
+                    }))
+                  }
+                  placeholder="e.g. Which requests take the most time today?"
+                  maxLength={500}
+                />
+              </label>
+              <div className="discovery-custom-use-case-actions">
+                <button
+                  type="submit"
+                  className="primary-button"
+                  disabled={
+                    saving ||
+                    customUseCaseDraft.title.trim().length < 2 ||
+                    customUseCaseDraft.description.trim().length < 2
+                  }
+                >
+                  Add to shortlist <ArrowRight size={14} />
+                </button>
+                <button
+                  type="button"
+                  className="text-button"
+                  onClick={() => setCustomUseCaseOpen(false)}
+                  disabled={saving}
+                >
+                  Cancel
+                </button>
+              </div>
+            </form>
           )}
         </section>
       </div>
@@ -676,4 +869,8 @@ function slugify(value: string) {
     .replace(/[^a-z0-9]+/g, '-')
     .replace(/^-|-$/g, '')
     .slice(0, 80)
+}
+
+function isDiscoveryType(value: string): value is DiscoveryType {
+  return value === 'AI' || value === 'Automation' || value === 'AI + Automation'
 }

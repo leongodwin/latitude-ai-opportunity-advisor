@@ -217,6 +217,7 @@ export function GuidedDiscovery({
   }
 
   const saveRole = (role: DiscoveryRole) => {
+    const existing = items.find((item) => item.templateId === role.id)
     void saveItem(role.id, {
       kind: 'role',
       functionId: selectedFunction?.id ?? '',
@@ -226,7 +227,7 @@ export function GuidedDiscovery({
       pattern: 'Starting point for guided discovery',
       suggestedQuestion: '',
       opportunityType: null,
-      status: 'selected',
+      status: existing?.status === 'selected' ? 'dismissed' : 'selected',
       notes: '',
     })
   }
@@ -463,9 +464,10 @@ export function GuidedDiscovery({
                   className={`discovery-select-button ${roleSelected ? 'selected' : ''}`}
                   disabled={!canEdit || loading || saving}
                   onClick={() => saveRole(role)}
+                  aria-pressed={roleSelected}
                 >
                   {roleSelected ? <Check size={13} /> : <PlusIcon />}
-                  {roleSelected ? 'Selected' : 'Use this role'}
+                  {roleSelected ? 'Remove role' : 'Use this role'}
                 </button>
               </article>
             )

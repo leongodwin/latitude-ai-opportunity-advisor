@@ -240,6 +240,8 @@ roles and AI or automation use cases.
 5. Select **Add to shortlist** for other ideas worth exploring.
 6. Select **Use this role** when the role is a useful starting point for the
    assessment.
+   If you selected it by mistake, select **Remove role** on the same role to
+   take it off the shortlist.
 7. Select **Adapt** in the shortlist to change the name, description or add an
    assumption to validate.
 

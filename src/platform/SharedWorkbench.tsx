@@ -285,14 +285,14 @@ export function SharedWorkbench({
             <small>
               {advisorModel
                 ? `Last response · ${advisorModel}`
-                : 'Uses organisation knowledge + shared evidence'}
+                : 'Uses profile, opportunities + shared evidence'}
             </small>
           </div>
         </header>
         <p className="advisor-help">
         Ask one specific question about the next decision. The advisor uses
-        this assessment and the evidence log; it does not replace human
-        judgement.
+        the organisation profile, structured opportunity records, roadmap and
+        evidence log; it does not replace human judgement.
         </p>
         <form onSubmit={askAdvisor}>
         <label htmlFor="advisor-question">Question that needs an answer</label>

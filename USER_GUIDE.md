@@ -134,9 +134,11 @@ The main navigation is on the left.
 | Area | What it is for |
 | --- | --- |
 | **Client portfolio** | View and select shared assessments, or create a new one. |
-| **Assessment** | Review the selected production assessment, evidence, collaboration record and advisor output. |
-| **Opportunities** | Compare example AI and automation opportunities in demonstration mode. |
-| **Roadmap** | Explore an example delivery sequence and dependencies in demonstration mode. |
+| **Assessment** | Start guided discovery, review the shortlist, record evidence and ask the advisor questions. |
+| **Process** | Review the organisation-owned process context from the shared knowledge base. |
+| **Opportunities** | Review the selected use-case shortlist for the active assessment. |
+| **Value** | Check whether shortlisted opportunities have enough classification and evidence for value modelling. |
+| **Roadmap** | Discuss a working sequence for shortlisted opportunities; confirm ownership and dependencies in the evidence log. |
 | **Executive report** | Generate, review, finalise and export a report. |
 | **Workspace admin** | Manage knowledge, people, permissions and integrations. |
 
@@ -226,7 +228,8 @@ where to start. It contains a prebuilt starter library of common functions,
 roles and AI or automation use cases.
 
 1. Under **Choose a function**, select the part of the organisation you want to
-   explore.
+   explore. If it is not listed, select **Add a function**, enter the function
+   name and describe the main work it covers, then select **Add function**.
 2. Under **Choose a role**, select the role whose work is closest to the
    problem. If it is not listed, select **Add a role not listed**, describe the
    role in plain English, and select **Draft use cases with AI**.
@@ -252,6 +255,13 @@ the assessment so everyone can see what is being explored. AI-drafted roles and
 use cases require OpenRouter to be enabled under **Workspace admin ->
 Integrations**. If AI is not enabled, use the prebuilt roles or ask an Owner or
 Admin to enable the integration.
+
+The function list and starting shortlist are saved to the assessment, so your
+custom function is available to everyone with access. The starting shortlist is
+shared across the whole assessment, even when you
+change the function or role currently shown above it. Each use case in the
+shortlist shows its linked role. Select **Remove** on a shortlist item when you
+no longer want to explore it.
 
 ### Select an existing assessment
 
@@ -329,12 +339,23 @@ unrelated. This keeps the history understandable.
 
 ## 10. Review functions, processes and activities
 
+Before discovery, use **Workspace admin -> Profile** to record only the
+organisation context you already know: what the organisation does, how it
+operates, its priorities, constraints, technology landscape and directional
+maturity signals. This is optional context, not a form you must complete before
+starting. It helps Latitude tailor questions and Microsoft solution mapping.
+Leave unknown fields blank rather than guessing.
+
 In an authenticated workspace, open **Workspace admin -> Knowledge** to review
 and edit organisation-owned functions, roles, processes and activities. The
 selected **Assessment** page starts with the guided discovery library, then
 shows the saved shortlist, evidence log and advisor output.
 
-The process sheet described below is available only in **Explore the synthetic
+In an authenticated workspace, select **Process** in the left navigation to review
+the organisation-owned process register. This view is read-only; edit the source
+functions, roles and processes in **Workspace admin -> Knowledge**.
+
+The richer process sheet described below is available in **Explore the synthetic
 demonstration**. Its example activities and answers are browser-local training
 content and never appear as production evidence.
 
@@ -471,12 +492,12 @@ The model route used for the latest response is shown in the advisor heading.
 
 ## 13. Review opportunities
 
-The opportunity portfolio is currently available only in **Explore the
-synthetic demonstration**. It is intentionally hidden from authenticated
-workspaces until opportunity records and calculations are stored in the shared
-database.
+In an authenticated workspace, select **Opportunities** to review the selected
+use cases for the active assessment. Use **Assessment** to adjust the shortlist.
+Production opportunities are intentionally shown as discovery hypotheses until
+the team has validated the problem, evidence and owner.
 
-In demonstration mode, open **Opportunities**.
+In demonstration mode, open **Opportunities** to explore the synthetic portfolio.
 
 The opportunity portfolio helps compare possible initiatives by:
 
@@ -545,11 +566,25 @@ Do not invent a value when no reliable financial evidence exists.
 
 ## 15. Review the roadmap
 
-The roadmap is currently available only in **Explore the synthetic
-demonstration**. It is intentionally hidden from authenticated workspaces until
-initiatives and dependencies are stored in the shared database.
+In an authenticated workspace, select **Roadmap** to see and edit persisted
+initiatives linked to the current opportunity portfolio. It is a discussion
+aid, not a delivery commitment: confirm timing, ownership and dependencies
+with the team.
 
-In demonstration mode, open **Roadmap**.
+Owners, Admins and Consultants can select **Add initiative** or **Edit**. Each
+initiative can record:
+
+- stage and status;
+- linked opportunity and owner;
+- period, start date and target date;
+- expected value and success measures;
+- risks, dependencies and governance notes.
+
+Keep an initiative in **Draft** or **Validate** while its evidence is
+incomplete. Move it to **Ready**, **In progress** or **Complete** only when the
+named owner agrees the delivery conditions.
+
+In demonstration mode, open **Roadmap** to explore the synthetic delivery plan.
 
 The roadmap places initiatives into time periods such as:
 
@@ -789,11 +824,12 @@ Do not finalise it.
 | I want to... | Go to... |
 | --- | --- |
 | Create or select an assessment | **Client portfolio** |
-| Review functions and processes | **Workspace admin -> Knowledge** |
+| Review functions and processes | **Process** or **Workspace admin -> Knowledge** |
 | Add evidence or a decision | **Assessment -> Evidence & decisions** |
 | Ask an evidence question | **Assessment -> Evidence advisor** |
-| Compare example opportunities | **Synthetic demonstration -> Opportunities** |
-| Review an example delivery sequence | **Synthetic demonstration -> Roadmap** |
+| Review shortlisted opportunities | **Opportunities** |
+| Review value readiness | **Value** |
+| Review a working delivery sequence | **Roadmap** |
 | Generate or export a report | **Executive report** |
 | Edit functions, roles, processes or activities | **Workspace admin -> Knowledge** |
 | Invite a user or change a role | **Workspace admin -> Access** |

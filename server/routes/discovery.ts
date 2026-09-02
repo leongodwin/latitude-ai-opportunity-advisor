@@ -22,7 +22,7 @@ const writableRoles: MembershipRole[] = [
 ]
 
 const discoverySchema = z.object({
-  kind: z.enum(['role', 'use_case']),
+  kind: z.enum(['function', 'role', 'use_case']),
   functionId: z.string().trim().min(2).max(120),
   roleId: z.string().trim().min(2).max(120),
   name: z.string().trim().min(2).max(160),

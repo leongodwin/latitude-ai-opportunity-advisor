@@ -22,8 +22,167 @@ const acceptInvitationSchema = z.object({
 const membershipRoleSchema = z.object({
   role: z.enum(['owner', 'admin', 'consultant', 'participant', 'viewer']),
 })
+const profileListSchema = z.array(
+  z.string().trim().min(1).max(500),
+).max(100)
+const maturitySchema = z.number().min(1).max(5).multipleOf(0.1).nullable()
+const updateProfileSchema = z.object({
+  name: z.string().trim().min(2).max(160).optional(),
+  industry: z.string().trim().min(1).max(160).nullable().optional(),
+  employeeCount: z.number().int().positive().nullable().optional(),
+  profileSummary: z.string().trim().max(4000).optional(),
+  operatingModel: z.string().trim().max(4000).optional(),
+  primaryLocation: z.string().trim().max(160).optional(),
+  annualRevenueBand: z.string().trim().max(120).optional(),
+  technologyLandscape: z.string().trim().max(4000).optional(),
+  strategicPriorities: profileListSchema.optional(),
+  businessConstraints: profileListSchema.optional(),
+  microsoftContext: z.record(z.string(), z.unknown()).optional(),
+  aiMaturity: maturitySchema.optional(),
+  dataMaturity: maturitySchema.optional(),
+  automationMaturity: maturitySchema.optional(),
+  governanceMaturity: maturitySchema.optional(),
+  maturityNotes: z.string().trim().max(4000).optional(),
+  expectedVersion: z.number().int().positive(),
+}).refine(
+  (value) => Object.keys(value).some((key) => key !== 'expectedVersion'),
+  { message: 'At least one organisation profile field must be updated' },
+)
+
+const profileSelect = `
+  id, name, slug::text, industry, employee_count AS "employeeCount",
+  profile_summary AS "profileSummary", operating_model AS "operatingModel",
+  primary_location AS "primaryLocation",
+  annual_revenue_band AS "annualRevenueBand",
+  technology_landscape AS "technologyLandscape",
+  strategic_priorities AS "strategicPriorities",
+  business_constraints AS "businessConstraints",
+  microsoft_context AS "microsoftContext",
+  ai_maturity::float8 AS "aiMaturity",
+  data_maturity::float8 AS "dataMaturity",
+  automation_maturity::float8 AS "automationMaturity",
+  governance_maturity::float8 AS "governanceMaturity",
+  maturity_notes AS "maturityNotes", profile_version AS "version",
+  profile_updated_by AS "updatedBy", created_at AS "createdAt",
+  updated_at AS "updatedAt"`
 
 router.use(authenticate)
+
+router.get(
+  [
+    '/organisations/:organisationId/profile',
+    '/organisations/:organisationId/maturity',
+  ],
+  asyncHandler(async (request, response) => {
+    const organisationId = uuidSchema.parse(request.params.organisationId)
+    const auth = (request as AuthenticatedRequest).auth
+    await requireOrganisationRole(organisationId, auth.user.id, [
+      'owner',
+      'admin',
+      'consultant',
+      'participant',
+      'viewer',
+    ])
+    const result = await pool.query(
+      `SELECT ${profileSelect}
+       FROM organisations WHERE id = $1`,
+      [organisationId],
+    )
+    response.json({ profile: result.rows[0] })
+  }),
+)
+
+const updateProfileHandler = asyncHandler(async (request, response) => {
+    const organisationId = uuidSchema.parse(request.params.organisationId)
+    const input = updateProfileSchema.parse(request.body)
+    const auth = (request as AuthenticatedRequest).auth
+    await requireOrganisationRole(organisationId, auth.user.id, [
+      'owner',
+      'admin',
+      'consultant',
+    ])
+
+    const profile = await withTransaction(async (client) => {
+      const assignments: string[] = []
+      const values: unknown[] = []
+      const add = (column: string, value: unknown, cast = '') => {
+        values.push(value)
+        assignments.push(`${column} = $${values.length}${cast}`)
+      }
+      if (input.name !== undefined) add('name', input.name, '::text')
+      if (input.industry !== undefined) add('industry', input.industry, '::text')
+      if (input.employeeCount !== undefined) add('employee_count', input.employeeCount, '::integer')
+      if (input.profileSummary !== undefined) add('profile_summary', input.profileSummary, '::text')
+      if (input.operatingModel !== undefined) add('operating_model', input.operatingModel, '::text')
+      if (input.primaryLocation !== undefined) add('primary_location', input.primaryLocation, '::text')
+      if (input.annualRevenueBand !== undefined) add('annual_revenue_band', input.annualRevenueBand, '::text')
+      if (input.technologyLandscape !== undefined) add('technology_landscape', input.technologyLandscape, '::text')
+      if (input.strategicPriorities !== undefined) add('strategic_priorities', JSON.stringify(input.strategicPriorities), '::jsonb')
+      if (input.businessConstraints !== undefined) add('business_constraints', JSON.stringify(input.businessConstraints), '::jsonb')
+      if (input.microsoftContext !== undefined) add('microsoft_context', JSON.stringify(input.microsoftContext), '::jsonb')
+      if (input.aiMaturity !== undefined) add('ai_maturity', input.aiMaturity, '::numeric')
+      if (input.dataMaturity !== undefined) add('data_maturity', input.dataMaturity, '::numeric')
+      if (input.automationMaturity !== undefined) add('automation_maturity', input.automationMaturity, '::numeric')
+      if (input.governanceMaturity !== undefined) add('governance_maturity', input.governanceMaturity, '::numeric')
+      if (input.maturityNotes !== undefined) add('maturity_notes', input.maturityNotes, '::text')
+      add('profile_updated_by', auth.user.id, '::uuid')
+      values.push(organisationId, input.expectedVersion)
+      const idIndex = values.length - 1
+      const updated = await client.query(
+        `UPDATE organisations
+         SET ${assignments.join(', ')},
+           profile_version = profile_version + 1, updated_at = now()
+         WHERE id = $${idIndex}::uuid
+           AND profile_version = $${idIndex + 1}::integer
+         RETURNING ${profileSelect}`,
+        values,
+      )
+      if (!updated.rowCount) {
+        const exists = await client.query(
+          'SELECT 1 FROM organisations WHERE id = $1',
+          [organisationId],
+        )
+        if (!exists.rowCount) {
+          throw new AppError(404, 'organisation_not_found', 'Organisation not found')
+        }
+        throw new AppError(
+          409,
+          'version_conflict',
+          'This organisation profile changed elsewhere. Refresh before saving again.',
+        )
+      }
+      await client.query(
+        `INSERT INTO audit_events
+          (organisation_id, actor_user_id, action, entity_type, entity_id, metadata)
+         VALUES ($1, $2, 'organisation.profile_updated', 'organisation', $1, $3::jsonb)`,
+        [
+          organisationId,
+          auth.user.id,
+          JSON.stringify({
+            fields: Object.keys(input).filter((key) => key !== 'expectedVersion'),
+            fromVersion: input.expectedVersion,
+          }),
+        ],
+      )
+      return updated.rows[0]
+    })
+    response.json({ profile })
+})
+
+router.patch(
+  [
+    '/organisations/:organisationId/profile',
+    '/organisations/:organisationId/maturity',
+  ],
+  updateProfileHandler,
+)
+router.put(
+  [
+    '/organisations/:organisationId/profile',
+    '/organisations/:organisationId/maturity',
+  ],
+  updateProfileHandler,
+)
 
 router.get(
   '/organisations/:organisationId/members',

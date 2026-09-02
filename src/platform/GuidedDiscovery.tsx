@@ -9,6 +9,7 @@ import {
 } from 'lucide-react'
 import {
   discoveryFunctions,
+  type DiscoveryFunction,
   type DiscoveryRole,
   type DiscoveryType,
   type DiscoveryUseCase,
@@ -32,6 +33,7 @@ type DiscoveryDraft = Pick<
 >
 
 type CustomUseCaseDraft = Omit<DiscoveryUseCase, 'id'>
+type CustomFunctionDraft = Pick<DiscoveryFunction, 'name' | 'description'>
 
 export function GuidedDiscovery({
   organisationId,
@@ -52,6 +54,11 @@ export function GuidedDiscovery({
     name: '',
     description: '',
   })
+  const [customFunctionOpen, setCustomFunctionOpen] = useState(false)
+  const [customFunctionDraft, setCustomFunctionDraft] = useState<CustomFunctionDraft>({
+    name: '',
+    description: '',
+  })
   const [customUseCaseOpen, setCustomUseCaseOpen] = useState(false)
   const [customUseCaseDraft, setCustomUseCaseDraft] = useState<CustomUseCaseDraft>({
     title: '',
@@ -66,9 +73,35 @@ export function GuidedDiscovery({
   const [generating, setGenerating] = useState(false)
   const [error, setError] = useState<string | null>(null)
 
+  const customFunctions = useMemo(
+    () =>
+      items
+        .filter((item) => item.kind === 'function')
+        .map<DiscoveryFunction>((item) => ({
+          id: item.templateId,
+          name: item.name,
+          description: item.description,
+          roles: items
+            .filter(
+              (role) =>
+                role.kind === 'role' && role.functionId === item.templateId,
+            )
+            .map<DiscoveryRole>((role) => ({
+              id: role.templateId,
+              name: role.name,
+              description: role.description,
+              useCases: [],
+            })),
+        })),
+    [items],
+  )
+  const availableFunctions = useMemo(
+    () => [...discoveryFunctions, ...customFunctions],
+    [customFunctions],
+  )
   const selectedFunction =
-    discoveryFunctions.find((item) => item.id === selectedFunctionId) ??
-    discoveryFunctions[0]
+    availableFunctions.find((item) => item.id === selectedFunctionId) ??
+    availableFunctions[0]
   const customRoles = useMemo(() => {
     if (!selectedFunction) return []
     const builtInRoleIds = new Set(selectedFunction.roles.map((role) => role.id))
@@ -142,11 +175,24 @@ export function GuidedDiscovery({
   }, [items, selectedRole])
 
   const selectedItems = useMemo(
-    () => items.filter((item) => item.status === 'selected'),
+    () =>
+      items.filter(
+        (item) => item.status === 'selected' && item.kind !== 'function',
+      ),
     [items],
   )
   const selectedRoleItems = selectedItems.filter((item) => item.kind === 'role')
   const selectedUseCases = selectedItems.filter((item) => item.kind === 'use_case')
+  const roleNames = useMemo(() => {
+    const names = new Map<string, string>()
+    discoveryFunctions.forEach((discoveryFunction) => {
+      discoveryFunction.roles.forEach((role) => names.set(role.id, role.name))
+    })
+    items
+      .filter((item) => item.kind === 'role')
+      .forEach((item) => names.set(item.roleId, item.name))
+    return names
+  }, [items])
 
   useEffect(() => {
     let cancelled = false
@@ -174,10 +220,11 @@ export function GuidedDiscovery({
   }, [assessmentId, organisationId])
 
   const selectFunction = (functionId: string) => {
-    const nextFunction = discoveryFunctions.find((item) => item.id === functionId)
+    const nextFunction = availableFunctions.find((item) => item.id === functionId)
     setSelectedFunctionId(functionId)
     setSelectedRoleId(nextFunction?.roles[0]?.id ?? '')
     setCustomRoleOpen(false)
+    setCustomFunctionOpen(false)
   }
 
   const saveItem = async (
@@ -230,6 +277,33 @@ export function GuidedDiscovery({
       status: existing?.status === 'selected' ? 'dismissed' : 'selected',
       notes: '',
     })
+  }
+
+  const addCustomFunction = async (event: React.FormEvent) => {
+    event.preventDefault()
+    if (!canEdit) return
+    const name = customFunctionDraft.name.trim()
+    const description = customFunctionDraft.description.trim()
+    if (name.length < 2 || description.length < 2) return
+
+    const functionId = `custom-function-${slugify(name)}`
+    await saveItem(functionId, {
+      kind: 'function',
+      functionId,
+      roleId: functionId,
+      name,
+      description,
+      pattern: 'Custom organisational function',
+      suggestedQuestion: '',
+      opportunityType: null,
+      status: 'selected',
+      notes: '',
+    })
+    setSelectedFunctionId(functionId)
+    setSelectedRoleId('')
+    setCustomFunctionDraft({ name: '', description: '' })
+    setCustomFunctionOpen(false)
+    setCustomRoleOpen(false)
   }
 
   const generateRoleSuggestions = async (event: React.FormEvent) => {
@@ -329,6 +403,21 @@ export function GuidedDiscovery({
     })
   }
 
+  const removeFromShortlist = (item: DiscoveryItem) => {
+    void saveItem(item.templateId, {
+      kind: item.kind,
+      functionId: item.functionId,
+      roleId: item.roleId,
+      name: item.name,
+      description: item.description,
+      pattern: item.pattern,
+      suggestedQuestion: item.suggestedQuestion,
+      opportunityType: item.opportunityType,
+      status: 'dismissed',
+      notes: item.notes,
+    })
+  }
+
   const addCustomUseCase = async (event: React.FormEvent) => {
     event.preventDefault()
     if (!canEdit || !selectedFunction || !selectedRole) return
@@ -417,7 +506,7 @@ export function GuidedDiscovery({
               <small>Where does the work happen?</small>
             </div>
           </div>
-          {discoveryFunctions.map((item) => (
+          {availableFunctions.map((item) => (
             <button
               key={item.id}
               type="button"
@@ -428,6 +517,88 @@ export function GuidedDiscovery({
               <small>{item.description}</small>
             </button>
           ))}
+          {!customFunctionOpen && (
+            <button
+              type="button"
+              className="discovery-add-function"
+              onClick={() => setCustomFunctionOpen(true)}
+              disabled={loading || saving || generating}
+            >
+              <PlusIcon />
+              <span>
+                <strong>Add a function</strong>
+                <small>Describe an area of work not listed above.</small>
+              </span>
+            </button>
+          )}
+          {customFunctionOpen && (
+            <form
+              className="discovery-custom-function"
+              onSubmit={addCustomFunction}
+            >
+              <div className="discovery-custom-function-heading">
+                <PlusIcon />
+                <div>
+                  <strong>Define a function</strong>
+                  <small>Add an area of work to this assessment.</small>
+                </div>
+              </div>
+              <label>
+                Function name
+                <input
+                  value={customFunctionDraft.name}
+                  onChange={(event) =>
+                    setCustomFunctionDraft((current) => ({
+                      ...current,
+                      name: event.target.value,
+                    }))
+                  }
+                  placeholder="e.g. Procurement"
+                  minLength={2}
+                  maxLength={120}
+                  required
+                />
+              </label>
+              <label>
+                What happens in this function?
+                <textarea
+                  value={customFunctionDraft.description}
+                  onChange={(event) =>
+                    setCustomFunctionDraft((current) => ({
+                      ...current,
+                      description: event.target.value,
+                    }))
+                  }
+                  placeholder="Describe the main work, outcomes or responsibilities."
+                  minLength={2}
+                  maxLength={500}
+                  rows={3}
+                  required
+                />
+              </label>
+              <div className="discovery-custom-function-actions">
+                <button
+                  type="submit"
+                  className="primary-button"
+                  disabled={
+                    saving ||
+                    customFunctionDraft.name.trim().length < 2 ||
+                    customFunctionDraft.description.trim().length < 2
+                  }
+                >
+                  Add function <ArrowRight size={14} />
+                </button>
+                <button
+                  type="button"
+                  className="text-button"
+                  onClick={() => setCustomFunctionOpen(false)}
+                  disabled={saving}
+                >
+                  Cancel
+                </button>
+              </div>
+            </form>
+          )}
         </nav>
 
         <section className="discovery-role-index">
@@ -743,7 +914,7 @@ export function GuidedDiscovery({
                 : `${selectedUseCases.length} use case${selectedUseCases.length === 1 ? '' : 's'} selected`}
             </small>
           </div>
-          <span>Next: validate only the assumptions that matter</span>
+          <span>Shared across this assessment · Next: validate only the assumptions that matter</span>
         </div>
         {!selectedUseCases.length && !selectedRoleItems.length ? (
           <p className="discovery-empty">
@@ -758,16 +929,30 @@ export function GuidedDiscovery({
                 </span>
                 <div>
                   <strong>{item.name}</strong>
-                  <small>{item.kind === 'role' ? 'Role starting point' : item.opportunityType}</small>
+                  <small>
+                    {item.kind === 'role'
+                      ? 'Role starting point'
+                      : `Use case · ${roleNames.get(item.roleId) ?? 'Role not specified'}`}
+                  </small>
                 </div>
                 {canEdit && (
-                  <button
-                    type="button"
-                    className="text-button"
-                    onClick={() => beginEditing(item)}
-                  >
-                    <Pencil size={13} /> Adapt
-                  </button>
+                  <div className="shortlist-actions">
+                    <button
+                      type="button"
+                      className="text-button"
+                      onClick={() => beginEditing(item)}
+                    >
+                      <Pencil size={13} /> Adapt
+                    </button>
+                    <button
+                      type="button"
+                      className="text-button"
+                      onClick={() => removeFromShortlist(item)}
+                      disabled={saving}
+                    >
+                      Remove
+                    </button>
+                  </div>
                 )}
               </article>
             ))}

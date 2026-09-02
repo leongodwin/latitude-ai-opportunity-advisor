@@ -177,8 +177,9 @@ export function SharedReports({
               <strong>Generate a draft from the assessment evidence</strong>
               <small>
                 The draft uses assessment metadata, organisation knowledge and
-                the evidence & decisions log. Review every recommendation before
-                sharing it.
+                the evidence & decisions log, plus validated opportunities,
+                Microsoft solution mappings, value models and roadmap records.
+                Review every recommendation before sharing it.
               </small>
             </span>
           </div>

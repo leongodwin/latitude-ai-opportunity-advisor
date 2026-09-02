@@ -29,7 +29,7 @@ The product combines a complete interactive demonstration with a production appl
 ## Capabilities and Constraints
 
 - Support rapid, standard, and deep/consultancy assessment depths using the same underlying methodology.
-- Start every assessment with a prebuilt, editable discovery library of organisational functions, roles, and common AI or automation use cases so users can build a shortlist before supplying detailed evidence.
+- Start every assessment with a prebuilt, editable discovery library of organisational functions, roles, and common AI or automation use cases so users can build a shortlist before supplying detailed evidence. Let users add missing functions, roles, and use cases to fit their organisation.
 - Let users define a role that is not in the starter library and use the enabled AI service to draft reviewable, evidence-disciplined use cases for that role.
 - Let users add their own use cases to any selected role, with a clear description, approach, working pattern, and validation question.
 - Cover organisation setup, maturity assessment, functional mapping, process and activity validation, opportunity discovery, quantification, scoring, Microsoft solution mapping, portfolio analysis, roadmap generation, and executive reporting.
@@ -40,6 +40,8 @@ The product combines a complete interactive demonstration with a production appl
 - The product includes a self-hosted Node API, PostgreSQL organisation tenancy, role-based membership, Argon2id credentials, revocable server-side sessions, invitations, audit events, and optimistic concurrency for shared assessments.
 - Organisation knowledge is editable, hierarchical, versioned, and reusable across assessments.
 - Shared assessments support attributable comments, resolution state, and an audit-derived activity trace.
+- Authenticated assessments expose Process, Opportunities, Value, and Roadmap stages from organisation-owned knowledge and discovery records; provisional value and sequencing must be clearly labelled until validated.
+- Workspace profile and maturity context are optional, versioned inputs that tailor discovery and keep unknowns explicit; assessment progress is recalculated from persisted discovery, validation, solution, value, priority, and roadmap records.
 - OpenRouter provides evidence-grounded advisor and report generation through server-only credentials, organisation-level enablement, structured outputs, and configured model fallback.
 - Executive reports are persisted, versioned, finalisable, and printable; recommendations must retain evidence and confidence labels.
 - The methodology demonstration continues to use realistic synthetic content and browser-local workflow state, clearly labelled and isolated from production records.

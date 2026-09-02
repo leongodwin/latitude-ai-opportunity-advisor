@@ -83,7 +83,25 @@ router.post(
       input.assessmentId,
     )
     await requireOpenRouterEnabled(organisationId)
-    const [knowledge, comments, members] = await Promise.all([
+    const [organisation, knowledge, comments, members, opportunities, validations, roadmap] = await Promise.all([
+      pool.query(
+        `SELECT profile_summary AS "profileSummary",
+                operating_model AS "operatingModel",
+                primary_location AS "primaryLocation",
+                annual_revenue_band AS "annualRevenueBand",
+                technology_landscape AS "technologyLandscape",
+                strategic_priorities AS "strategicPriorities",
+                business_constraints AS "businessConstraints",
+                microsoft_context AS "microsoftContext",
+                ai_maturity AS "aiMaturity",
+                data_maturity AS "dataMaturity",
+                automation_maturity AS "automationMaturity",
+                governance_maturity AS "governanceMaturity",
+                maturity_notes AS "maturityNotes"
+         FROM organisations
+         WHERE id = $1`,
+        [organisationId],
+      ),
       pool.query(
         `SELECT kind, count(*)::int AS count
          FROM knowledge_items
@@ -105,15 +123,72 @@ router.post(
          WHERE assessment_id = $1`,
         [input.assessmentId],
       ),
+      pool.query(
+        `SELECT title, description, desired_outcome AS "desiredOutcome",
+                opportunity_type AS "opportunityType", status,
+                microsoft_solution_area AS "microsoftSolutionArea",
+                microsoft_products AS "microsoftProducts",
+                microsoft_capability AS "microsoftCapability",
+                solution_rationale AS "solutionRationale",
+                solution_confidence AS "solutionConfidence",
+                currency, annual_value AS "annualValue",
+                investment_required AS "investmentRequired",
+                annual_hours_saved AS "annualHoursSaved",
+                payback_months AS "paybackMonths",
+                value_confidence AS "valueConfidence",
+                value_assumptions AS "valueAssumptions",
+                value_validated AS "valueValidated",
+                value_score AS "valueScore",
+                feasibility_score AS "feasibilityScore",
+                readiness_score AS "readinessScore",
+                strategic_alignment_score AS "strategicAlignmentScore",
+                risk_score AS "riskScore",
+                weighted_score AS "weightedScore",
+                priority_band AS "priorityBand",
+                next_step AS "nextStep",
+                provenance
+         FROM assessment_opportunities
+         WHERE organisation_id = $1 AND assessment_id = $2
+           AND status <> 'archived'
+         ORDER BY weighted_score DESC NULLS LAST, updated_at DESC
+         LIMIT 80`,
+        [organisationId, input.assessmentId],
+      ),
+      pool.query(
+        `SELECT subject_type AS "subjectType", question, response, outcome,
+                evidence_type AS "evidenceType",
+                source_reference AS "sourceReference", confidence, provenance,
+                observed_on AS "observedOn", status
+         FROM assessment_validation_records
+         WHERE organisation_id = $1 AND assessment_id = $2
+         ORDER BY updated_at DESC
+         LIMIT 100`,
+        [organisationId, input.assessmentId],
+      ),
+      pool.query(
+        `SELECT title, description, stage, period, start_date AS "startDate",
+                target_date AS "targetDate", status, expected_value AS "expectedValue",
+                currency, success_measures AS "successMeasures",
+                risks, notes
+         FROM roadmap_initiatives
+         WHERE organisation_id = $1 AND assessment_id = $2
+         ORDER BY sequence, target_date NULLS LAST, updated_at DESC
+         LIMIT 80`,
+        [organisationId, input.assessmentId],
+      ),
     ])
 
     const generated = await requestAdvisor(input.focus, {
       assessment,
+      organisationProfile: organisation.rows[0] ?? null,
       knowledgeCoverage: knowledge.rows,
       collaborationNotes: comments.rows,
       participantCount: members.rows[0]?.count ?? 0,
+      opportunities: opportunities.rows,
+      validationRecords: validations.rows,
+      roadmapInitiatives: roadmap.rows,
       instruction:
-        'Write only from these records. Call out missing evidence and do not estimate financial value unless it is explicitly present.',
+        'Write only from these records. Call out missing evidence and do not estimate financial value unless it is explicitly present. For every recommended opportunity, preserve its Microsoft solution mapping, value confidence, priority band, provenance and next step. Clearly distinguish validated findings from hypotheses.',
     })
 
     const report = await withTransaction(async (client) => {

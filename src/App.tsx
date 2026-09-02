@@ -2,6 +2,7 @@ import { useEffect, useMemo, useState } from 'react'
 import {
   ArrowRight,
   ArrowUpRight,
+  BarChart3,
   Bell,
   Check,
   ChevronDown,
@@ -35,6 +36,12 @@ import { SharedWorkbench } from './platform/SharedWorkbench'
 import type { SharedAssessment } from './platform/types'
 import { GuidedDiscovery } from './platform/GuidedDiscovery'
 import {
+  ProductionOpportunitiesStage,
+  ProductionProcessStage,
+  ProductionRoadmapStage,
+  ProductionValueStage,
+} from './platform/ProductionStages'
+import {
   WorkspaceAdmin,
   type AdminTab,
 } from './platform/WorkspaceAdmin'
@@ -63,7 +70,9 @@ const navItems: Array<{
 }> = [
   { id: 'dashboard', label: 'Client portfolio', icon: LayoutDashboard },
   { id: 'assessment', label: 'Assessment', icon: Map },
+  { id: 'process', label: 'Process', icon: Layers3 },
   { id: 'portfolio', label: 'Opportunities', icon: Target },
+  { id: 'value', label: 'Value', icon: BarChart3 },
   { id: 'roadmap', label: 'Roadmap', icon: Route },
   { id: 'report', label: 'Executive report', icon: FileText },
   { id: 'admin', label: 'Workspace admin', icon: Settings2 },
@@ -93,13 +102,28 @@ function App() {
       'latitude-selected-shared-assessment',
       null,
     )
-  const primaryOrganisation = session.organisations[0]
+  const [selectedOrganisationId, setSelectedOrganisationId] =
+    usePersistentState<string | null>('latitude-selected-organisation', null)
+  const primaryOrganisation =
+    session.organisations.find(
+      (organisation) => organisation.id === selectedOrganisationId,
+    ) ?? session.organisations[0]
   const activeAssessment =
     mode === 'authenticated' &&
     primaryOrganisation &&
     selectedAssessment?.organisationId === primaryOrganisation.id
       ? selectedAssessment
       : null
+
+  useEffect(() => {
+    if (
+      mode === 'authenticated' &&
+      primaryOrganisation &&
+      primaryOrganisation.id !== selectedOrganisationId
+    ) {
+      setSelectedOrganisationId(primaryOrganisation.id)
+    }
+  }, [mode, primaryOrganisation, selectedOrganisationId, setSelectedOrganisationId])
 
   useEffect(() => {
     if (mode !== 'authenticated' || !primaryOrganisation) {
@@ -143,15 +167,6 @@ function App() {
     setSelectedAssessment,
   ])
 
-  useEffect(() => {
-    if (
-      mode === 'authenticated' &&
-      (view === 'portfolio' || view === 'roadmap')
-    ) {
-      setView('dashboard')
-    }
-  }, [mode, setView, view])
-
   const navigate = (nextView: ViewId) => {
     if (nextView === 'admin') setAdminTab('knowledge')
     setView(nextView)
@@ -188,6 +203,8 @@ function App() {
           mobileOpen={mobileNavOpen}
           onClose={() => setMobileNavOpen(false)}
           assessmentProgress={activeAssessment?.progress}
+          selectedOrganisationId={primaryOrganisation?.id ?? null}
+          onSelectOrganisation={setSelectedOrganisationId}
         />
         <main className="main-canvas">
           <Topbar
@@ -219,26 +236,81 @@ function App() {
               />
             )
           )}
+          {view === 'process' &&
+            (mode === 'authenticated' && primaryOrganisation && activeAssessment ? (
+              <ProductionProcessStage
+                organisationId={primaryOrganisation.id}
+                assessment={activeAssessment}
+                onNavigate={navigate}
+                canEdit={['owner', 'admin', 'consultant'].includes(primaryOrganisation.role)}
+                canContribute={primaryOrganisation.role !== 'viewer'}
+              />
+            ) : mode === 'authenticated' ? (
+              <ProductionStageNotice
+                title="No assessment selected"
+                description="Create or select an assessment before reviewing its process context."
+                actionLabel="Open client portfolio"
+                onAction={() => navigate('dashboard')}
+              />
+            ) : (
+              <Assessment
+                onNavigate={navigate}
+                onManageAccess={() => navigateToAdmin('access')}
+                sharedAssessment={activeAssessment}
+              />
+            ))}
           {view === 'portfolio' && (
             mode === 'demo' ? (
               <Portfolio onNavigate={navigate} />
+            ) : primaryOrganisation && activeAssessment ? (
+              <ProductionOpportunitiesStage
+                organisationId={primaryOrganisation.id}
+                assessment={activeAssessment}
+                onNavigate={navigate}
+                canEdit={['owner', 'admin', 'consultant'].includes(primaryOrganisation.role)}
+              />
             ) : (
               <ProductionStageNotice
-                title="Production opportunities are not available yet"
-                description="The opportunity portfolio remains isolated in demonstration mode until assessment opportunities are persisted."
-                actionLabel="Return to client portfolio"
+                title="No assessment selected"
+                description="Create or select an assessment before reviewing opportunities."
+                actionLabel="Open client portfolio"
                 onAction={() => navigate('dashboard')}
               />
             )
           )}
+          {view === 'value' &&
+            (mode === 'authenticated' && primaryOrganisation && activeAssessment ? (
+              <ProductionValueStage
+                organisationId={primaryOrganisation.id}
+                assessment={activeAssessment}
+                onNavigate={navigate}
+                canEdit={['owner', 'admin', 'consultant'].includes(primaryOrganisation.role)}
+              />
+            ) : mode === 'authenticated' ? (
+              <ProductionStageNotice
+                title="No assessment selected"
+                description="Create or select an assessment before reviewing value readiness."
+                actionLabel="Open client portfolio"
+                onAction={() => navigate('dashboard')}
+              />
+            ) : (
+              <Portfolio onNavigate={navigate} />
+            ))}
           {view === 'roadmap' &&
             (mode === 'demo' ? (
               <Roadmap onNavigate={navigate} />
+            ) : primaryOrganisation && activeAssessment ? (
+              <ProductionRoadmapStage
+                organisationId={primaryOrganisation.id}
+                assessment={activeAssessment}
+                onNavigate={navigate}
+                canEdit={['owner', 'admin', 'consultant'].includes(primaryOrganisation.role)}
+              />
             ) : (
               <ProductionStageNotice
-                title="Production roadmaps are not available yet"
-                description="Roadmap planning remains isolated in demonstration mode until initiatives and dependencies are persisted."
-                actionLabel="Return to client portfolio"
+                title="No assessment selected"
+                description="Create or select an assessment before drafting a roadmap."
+                actionLabel="Open client portfolio"
                 onAction={() => navigate('dashboard')}
               />
             ))}
@@ -302,6 +374,8 @@ interface SidebarProps {
   mobileOpen: boolean
   onClose: () => void
   assessmentProgress?: number
+  selectedOrganisationId: string | null
+  onSelectOrganisation: (organisationId: string) => void
 }
 
 function Sidebar({
@@ -310,6 +384,8 @@ function Sidebar({
   mobileOpen,
   onClose,
   assessmentProgress,
+  selectedOrganisationId,
+  onSelectOrganisation,
 }: SidebarProps) {
   const { mode, session, signOut } = useAuth()
   const primaryOrganisation = session.organisations[0]
@@ -346,14 +422,28 @@ function Sidebar({
           </button>
         </div>
 
-        <div className="workspace-switcher">
+        <label className="workspace-switcher">
           <span className="client-monogram compact">{initials}</span>
           <span>
             <small>Consultancy workspace</small>
-            <strong>{primaryOrganisation?.name ?? 'Personal workspace'}</strong>
+            <select
+              aria-label="Select organisation workspace"
+              value={selectedOrganisationId ?? primaryOrganisation?.id ?? ''}
+              onChange={(event) => onSelectOrganisation(event.target.value)}
+            >
+              {session.organisations.length ? (
+                session.organisations.map((organisation) => (
+                  <option key={organisation.id} value={organisation.id}>
+                    {organisation.name}
+                  </option>
+                ))
+              ) : (
+                <option value="">Personal workspace</option>
+              )}
+            </select>
           </span>
           <ChevronDown size={15} aria-hidden="true" />
-        </div>
+        </label>
 
         <nav aria-label="Primary navigation">
           <p className="nav-label">Workspace</p>
@@ -361,8 +451,8 @@ function Sidebar({
             .filter(
               (item) =>
                 (mode === 'authenticated' || item.id !== 'admin') &&
-                (mode === 'demo' ||
-                  (item.id !== 'portfolio' && item.id !== 'roadmap')),
+                (mode === 'authenticated' ||
+                  !['process', 'value'].includes(item.id)),
             )
             .map((item) => {
             const Icon = item.icon
@@ -438,7 +528,6 @@ interface TopbarProps {
 }
 
 function Topbar({ onOpenMenu, onNotify, onNavigate }: TopbarProps) {
-  const { mode } = useAuth()
   const [query, setQuery] = useState('')
 
   const runSearch = (event: React.FormEvent) => {
@@ -446,10 +535,14 @@ function Topbar({ onOpenMenu, onNotify, onNavigate }: TopbarProps) {
     if (!query.trim()) return
     const nextView: ViewId = /report|executive/i.test(query)
       ? 'report'
-      : mode === 'demo' && /roadmap|initiative|quarter/i.test(query)
+      : /roadmap|initiative|quarter/i.test(query)
         ? 'roadmap'
-        : mode === 'demo' && /opportunit|value|score/i.test(query)
+        : /opportunit|score/i.test(query)
           ? 'portfolio'
+          : /value|benefit/i.test(query)
+            ? 'value'
+            : /process|activity/i.test(query)
+              ? 'process'
           : 'assessment'
     onNavigate(nextView)
     onNotify(`Showing the closest results for “${query.trim()}”`)

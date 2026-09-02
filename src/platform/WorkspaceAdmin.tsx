@@ -2,19 +2,22 @@ import { useCallback, useEffect, useMemo, useState } from 'react'
 import {
   ArrowRight,
   BookOpen,
+  Building2,
   Check,
   CircleAlert,
   Cloud,
+  Gauge,
   Link2,
   Plus,
   Search,
   ShieldCheck,
+  Target,
   Trash2,
   Users,
   X,
 } from 'lucide-react'
 import { ApiError, apiRequest } from '../lib/api'
-import type { KnowledgeItem, MembershipRole } from './types'
+import type { KnowledgeItem, MembershipRole, OrganisationProfile } from './types'
 
 interface Member {
   id: string
@@ -45,6 +48,12 @@ interface Integration {
   lastError: string | null
 }
 
+type ProfileDraft = OrganisationProfile & {
+  name: string
+  industry: string
+  employeeCount: string
+}
+
 interface WorkspaceAdminProps {
   organisationId: string
   organisationName: string
@@ -54,7 +63,7 @@ interface WorkspaceAdminProps {
   initialTab?: AdminTab
 }
 
-export type AdminTab = 'knowledge' | 'access' | 'integrations'
+export type AdminTab = 'profile' | 'knowledge' | 'access' | 'integrations'
 type KnowledgeDraft = {
   id?: string
   parentId: string
@@ -71,6 +80,27 @@ const emptyDraft: KnowledgeDraft = {
   name: '',
   description: '',
   sortOrder: 0,
+}
+
+const emptyProfile: ProfileDraft = {
+  name: '',
+  industry: '',
+  employeeCount: '',
+  profileSummary: '',
+  operatingModel: '',
+  primaryLocation: '',
+  annualRevenueBand: '',
+  technologyLandscape: '',
+  strategicPriorities: [],
+  businessConstraints: [],
+  microsoftContext: {},
+  aiMaturity: null,
+  dataMaturity: null,
+  automationMaturity: null,
+  governanceMaturity: null,
+  maturityNotes: '',
+  profileVersion: 1,
+  profileUpdatedBy: null,
 }
 
 const roles: MembershipRole[] = [
@@ -105,6 +135,7 @@ export function WorkspaceAdmin({
   const [members, setMembers] = useState<Member[]>([])
   const [invitations, setInvitations] = useState<Invitation[]>([])
   const [integrations, setIntegrations] = useState<Integration[]>([])
+  const [profile, setProfile] = useState<ProfileDraft>(emptyProfile)
   const [draft, setDraft] = useState<KnowledgeDraft | null>(null)
   const [query, setQuery] = useState('')
   const [inviteEmail, setInviteEmail] = useState('')
@@ -120,7 +151,7 @@ export function WorkspaceAdmin({
     setLoading(true)
     setError(null)
     try {
-      const [knowledgeResult, memberResult, integrationResult, invitationResult] =
+      const [knowledgeResult, memberResult, integrationResult, invitationResult, profileResult] =
         await Promise.all([
           apiRequest<{ items: KnowledgeItem[] }>(
             `/api/organisations/${organisationId}/knowledge`,
@@ -136,11 +167,30 @@ export function WorkspaceAdmin({
                 `/api/organisations/${organisationId}/invitations`,
               )
             : Promise.resolve({ invitations: [] }),
+          apiRequest<{
+            profile: OrganisationProfile & {
+              name: string
+              industry: string | null
+              employeeCount: number | null
+              version: number
+            }
+          }>(`/api/organisations/${organisationId}/profile`),
         ])
       setKnowledge(knowledgeResult.items)
       setMembers(memberResult.members)
       setIntegrations(integrationResult.integrations)
       setInvitations(invitationResult.invitations)
+      setProfile({
+        ...emptyProfile,
+        ...profileResult.profile,
+        industry: profileResult.profile.industry ?? '',
+        employeeCount:
+          profileResult.profile.employeeCount === null
+            ? ''
+            : String(profileResult.profile.employeeCount),
+        profileVersion:
+          profileResult.profile.profileVersion ?? profileResult.profile.version,
+      })
     } catch (loadError) {
       setError(
         loadError instanceof Error
@@ -151,6 +201,74 @@ export function WorkspaceAdmin({
       setLoading(false)
     }
   }, [canAdmin, organisationId])
+
+  const saveProfile = async (event: React.FormEvent) => {
+    event.preventDefault()
+    setSaving(true)
+    setError(null)
+    try {
+      const result = await apiRequest<{
+        profile: OrganisationProfile & {
+          name: string
+          industry: string | null
+          employeeCount: number | null
+          version: number
+        }
+      }>(`/api/organisations/${organisationId}/profile`, {
+        method: 'PATCH',
+        body: JSON.stringify({
+          name: profile.name,
+          industry: profile.industry || null,
+          employeeCount: profile.employeeCount ? Number(profile.employeeCount) : null,
+          profileSummary: profile.profileSummary,
+          operatingModel: profile.operatingModel,
+          primaryLocation: profile.primaryLocation,
+          annualRevenueBand: profile.annualRevenueBand,
+          technologyLandscape: profile.technologyLandscape,
+          strategicPriorities: profile.strategicPriorities,
+          businessConstraints: profile.businessConstraints,
+          aiMaturity: profile.aiMaturity,
+          dataMaturity: profile.dataMaturity,
+          automationMaturity: profile.automationMaturity,
+          governanceMaturity: profile.governanceMaturity,
+          maturityNotes: profile.maturityNotes,
+          expectedVersion: profile.profileVersion,
+        }),
+      })
+      setProfile((current) => ({
+        ...current,
+        ...result.profile,
+        industry: result.profile.industry ?? '',
+        employeeCount:
+          result.profile.employeeCount === null
+            ? ''
+            : String(result.profile.employeeCount),
+        profileVersion: result.profile.profileVersion ?? result.profile.version,
+      }))
+      onNotify('Organisation profile saved')
+    } catch (saveError) {
+      setError(
+        saveError instanceof Error
+          ? saveError.message
+          : 'The organisation profile could not be saved',
+      )
+    } finally {
+      setSaving(false)
+    }
+  }
+
+  const updateProfileList = (
+    key: 'strategicPriorities' | 'businessConstraints',
+    value: string,
+  ) => {
+    setProfile((current) => ({
+      ...current,
+      [key]: value
+        .split('\n')
+        .map((item) => item.trim())
+        .filter(Boolean),
+    }))
+  }
 
   useEffect(() => {
     const timer = window.setTimeout(() => void load(), 0)
@@ -374,6 +492,13 @@ export function WorkspaceAdmin({
 
       <nav className="admin-tabs" aria-label="Workspace setup">
         <button
+          className={tab === 'profile' ? 'active' : ''}
+          onClick={() => setTab('profile')}
+        >
+          <Building2 size={16} /> Profile
+          <span><Gauge size={12} /></span>
+        </button>
+        <button
           className={tab === 'knowledge' ? 'active' : ''}
           onClick={() => setTab('knowledge')}
         >
@@ -409,6 +534,113 @@ export function WorkspaceAdmin({
         <div className="admin-loading" role="status">
           Surveying workspace records…
         </div>
+      ) : tab === 'profile' ? (
+        <form className="organisation-profile-workspace" onSubmit={saveProfile}>
+          <div className="admin-guidance">
+            <strong>Give the assessment a useful starting context</strong>
+            <p>
+              This profile is not a prerequisite. It helps Latitude tailor discovery,
+              solution mapping and value questions to how your organisation actually works.
+            </p>
+            <small>Keep uncertain details blank or mark them as assumptions in the assessment.</small>
+          </div>
+          <div className="organisation-profile-grid">
+            <section className="profile-card">
+              <header>
+                <div><Building2 size={16} /><h2>Organisation context</h2></div>
+                <small>Shared with authorised assessment participants</small>
+              </header>
+              <label>
+                Organisation name
+                <input value={profile.name} disabled={!canEditKnowledge} onChange={(event) => setProfile({ ...profile, name: event.target.value })} />
+              </label>
+              <label>
+                Industry
+                <input value={profile.industry} disabled={!canEditKnowledge} onChange={(event) => setProfile({ ...profile, industry: event.target.value })} placeholder="e.g. professional services" />
+              </label>
+              <label>
+                Employees
+                <input type="number" min="1" value={profile.employeeCount} disabled={!canEditKnowledge} onChange={(event) => setProfile({ ...profile, employeeCount: event.target.value })} placeholder="Optional" />
+              </label>
+              <label>
+                What does the organisation do?
+                <textarea rows={5} value={profile.profileSummary} disabled={!canEditKnowledge} onChange={(event) => setProfile({ ...profile, profileSummary: event.target.value })} placeholder="Describe the organisation, customers and outcomes in plain language." />
+              </label>
+              <label>
+                Operating model
+                <textarea rows={5} value={profile.operatingModel} disabled={!canEditKnowledge} onChange={(event) => setProfile({ ...profile, operatingModel: event.target.value })} placeholder="How work is organised across teams, locations or service lines." />
+              </label>
+              <div className="profile-form-grid">
+                <label>
+                  Primary location
+                  <input value={profile.primaryLocation} disabled={!canEditKnowledge} onChange={(event) => setProfile({ ...profile, primaryLocation: event.target.value })} />
+                </label>
+                <label>
+                  Revenue band
+                  <input value={profile.annualRevenueBand} disabled={!canEditKnowledge} onChange={(event) => setProfile({ ...profile, annualRevenueBand: event.target.value })} placeholder="Optional" />
+                </label>
+              </div>
+            </section>
+            <section className="profile-card">
+              <header>
+                <div><Target size={16} /><h2>Priorities and constraints</h2></div>
+                <small>One item per line</small>
+              </header>
+              <label>
+                Strategic priorities
+                <textarea rows={6} disabled={!canEditKnowledge} value={profile.strategicPriorities.join('\n')} onChange={(event) => updateProfileList('strategicPriorities', event.target.value)} placeholder="Reduce service response time&#10;Improve frontline consistency" />
+              </label>
+              <label>
+                Business constraints
+                <textarea rows={6} disabled={!canEditKnowledge} value={profile.businessConstraints.join('\n')} onChange={(event) => updateProfileList('businessConstraints', event.target.value)} placeholder="Limited change capacity&#10;Regulatory review required" />
+              </label>
+              <label>
+                Technology landscape
+                <textarea rows={7} disabled={!canEditKnowledge} value={profile.technologyLandscape} onChange={(event) => setProfile({ ...profile, technologyLandscape: event.target.value })} placeholder="Existing Microsoft 365, line-of-business systems, data platforms and known constraints." />
+              </label>
+              <label>
+                Microsoft context
+                <textarea rows={4} disabled={!canEditKnowledge} value={String(profile.microsoftContext.summary ?? '')} onChange={(event) => setProfile({ ...profile, microsoftContext: { ...profile.microsoftContext, summary: event.target.value } })} placeholder="Existing licensing, preferred services or architecture guardrails." />
+              </label>
+            </section>
+            <section className="profile-card profile-maturity-card">
+              <header>
+                <div><Gauge size={16} /><h2>Maturity snapshot</h2></div>
+                <small>Use half-point ratings when helpful</small>
+              </header>
+              <p className="profile-help">These are directional signals, not a scorecard. They help order discovery questions and identify readiness gaps.</p>
+              <div className="profile-maturity-grid">
+                {([
+                  ['aiMaturity', 'AI literacy and adoption'],
+                  ['dataMaturity', 'Data quality and access'],
+                  ['automationMaturity', 'Automation foundations'],
+                  ['governanceMaturity', 'Responsible AI and controls'],
+                ] as const).map(([key, label]) => (
+                  <label key={key}>
+                    {label}
+                    <input
+                      type="number"
+                      min="1"
+                      max="5"
+                      step="0.5"
+                      disabled={!canEditKnowledge}
+                      value={profile[key] ?? ''}
+                      onChange={(event) => setProfile({ ...profile, [key]: event.target.value ? Number(event.target.value) : null })}
+                    />
+                  </label>
+                ))}
+              </div>
+              <label>
+                Maturity notes
+                <textarea rows={5} disabled={!canEditKnowledge} value={profile.maturityNotes} onChange={(event) => setProfile({ ...profile, maturityNotes: event.target.value })} placeholder="What is known, what is uncertain, and what should be validated?" />
+              </label>
+              <div className="profile-footer">
+                <small>Profile version {profile.profileVersion}</small>
+                {canEditKnowledge && <button className="primary-button" disabled={saving}>{saving ? 'Saving…' : 'Save organisation profile'} <ArrowRight size={15} /></button>}
+              </div>
+            </section>
+          </div>
+        </form>
       ) : tab === 'knowledge' ? (
         <>
         <div className="admin-guidance">

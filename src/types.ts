@@ -1,7 +1,9 @@
 export type ViewId =
   | 'dashboard'
   | 'assessment'
+  | 'process'
   | 'portfolio'
+  | 'value'
   | 'roadmap'
   | 'report'
   | 'admin'

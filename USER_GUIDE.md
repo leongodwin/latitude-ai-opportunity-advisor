@@ -228,8 +228,10 @@ roles and AI or automation use cases.
 1. Under **Choose a function**, select the part of the organisation you want to
    explore.
 2. Under **Choose a role**, select the role whose work is closest to the
-   problem.
-3. Review the suggested use cases. Each suggestion explains the work pattern
+   problem. If it is not listed, select **Add a role not listed**, describe the
+   role in plain English, and select **Draft use cases with AI**.
+3. For a new role, review the AI-drafted use cases. For a starter role, review
+   the prebuilt use cases. Each suggestion explains the work pattern
    it addresses and includes a useful question to ask the team.
 4. Select **Add to shortlist** for ideas worth exploring.
 5. Select **Use this role** when the role is a useful starting point for the
@@ -240,7 +242,10 @@ roles and AI or automation use cases.
 These suggestions are accelerators, not claims about how the organisation
 works. They do not replace validation, and you do not need to complete
 **Workspace admin -> Knowledge** before using them. The shortlist is saved to
-the assessment so everyone can see what is being explored.
+the assessment so everyone can see what is being explored. AI-drafted roles and
+use cases require OpenRouter to be enabled under **Workspace admin ->
+Integrations**. If AI is not enabled, use the prebuilt roles or ask an Owner or
+Admin to enable the integration.
 
 ### Select an existing assessment
 

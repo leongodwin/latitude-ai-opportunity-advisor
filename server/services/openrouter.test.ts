@@ -61,3 +61,19 @@ test('bounds oversized provider lists while preserving valid claims', async () =
   assert.equal(result.risks.length, 8)
   assert.equal(result.recommendations[0].confidence, 'medium')
 })
+
+test('parses AI-drafted discovery suggestions', async () => {
+  const { parseDiscoverySuggestions } = await import('./openrouter')
+  const result = parseDiscoverySuggestions(JSON.stringify({
+    useCases: [{
+      title: 'Dispatch exception assistant',
+      description: 'Highlight schedule conflicts and prepare options for a dispatcher to review.',
+      pattern: 'Combine schedules, flag exceptions, support a decision',
+      type: 'AI + Automation',
+      suggestedQuestion: 'Which dispatch exceptions create the most rework today?',
+    }],
+  }))
+
+  assert.equal(result.suggestions[0].title, 'Dispatch exception assistant')
+  assert.equal(result.suggestions[0].type, 'AI + Automation')
+})

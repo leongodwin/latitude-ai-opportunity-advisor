@@ -38,6 +38,7 @@ export interface DiscoveryItem {
   name: string
   description: string
   pattern: string
+  suggestedQuestion: string
   opportunityType: 'AI' | 'Automation' | 'AI + Automation' | null
   status: 'selected' | 'dismissed'
   notes: string

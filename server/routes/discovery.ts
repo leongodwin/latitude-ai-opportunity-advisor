@@ -1,10 +1,15 @@
 import { Router } from 'express'
+import { rateLimit } from 'express-rate-limit'
 import { z } from 'zod'
 import { pool, withTransaction } from '../db'
 import { AppError } from '../lib/errors'
 import { asyncHandler } from '../lib/http'
 import { authenticate } from '../middleware/auth'
 import { requireOrganisationRole } from '../services/authorisation'
+import {
+  requestDiscoverySuggestions,
+  requireOpenRouterEnabled,
+} from '../services/openrouter'
 import type { AuthenticatedRequest, MembershipRole } from '../types'
 
 const router = Router()
@@ -23,10 +28,30 @@ const discoverySchema = z.object({
   name: z.string().trim().min(2).max(160),
   description: z.string().trim().max(2000),
   pattern: z.string().trim().max(500).default(''),
+  suggestedQuestion: z.string().trim().max(500).default(''),
   opportunityType: z.enum(['AI', 'Automation', 'AI + Automation']).nullable(),
   status: z.enum(['selected', 'dismissed']),
   notes: z.string().trim().max(2000).default(''),
   expectedVersion: z.number().int().positive().nullable().optional(),
+})
+const discoverySuggestionsInputSchema = z.object({
+  functionId: z.string().trim().min(2).max(120),
+  functionName: z.string().trim().min(2).max(160),
+  functionDescription: z.string().trim().max(500),
+  roleName: z.string().trim().min(2).max(160),
+  roleDescription: z.string().trim().min(2).max(1000),
+})
+const discoverySuggestionsLimiter = rateLimit({
+  windowMs: 60_000,
+  limit: 8,
+  standardHeaders: 'draft-8',
+  legacyHeaders: false,
+  message: {
+    error: {
+      code: 'ai_rate_limited',
+      message: 'The discovery suggestion limit has been reached. Try again shortly.',
+    },
+  },
 })
 
 async function assertAssessmentAccess(
@@ -48,6 +73,57 @@ async function assertAssessmentAccess(
 
 router.use(authenticate)
 
+router.post(
+  '/organisations/:organisationId/assessments/:assessmentId/discovery/suggestions',
+  discoverySuggestionsLimiter,
+  asyncHandler(async (request, response) => {
+    const organisationId = uuidSchema.parse(request.params.organisationId)
+    const assessmentId = uuidSchema.parse(request.params.assessmentId)
+    const input = discoverySuggestionsInputSchema.parse(request.body)
+    const auth = (request as AuthenticatedRequest).auth
+    await assertAssessmentAccess(
+      organisationId,
+      assessmentId,
+      auth.user.id,
+      writableRoles,
+    )
+    await requireOpenRouterEnabled(organisationId)
+
+    const knowledge = await pool.query(
+      `SELECT kind, name, description
+       FROM knowledge_items
+       WHERE organisation_id = $1 AND status = 'active'
+       ORDER BY sort_order, name
+       LIMIT 80`,
+      [organisationId],
+    )
+    const generated = await requestDiscoverySuggestions(
+      input.functionName,
+      input.functionDescription,
+      input.roleName,
+      input.roleDescription,
+      knowledge.rows,
+    )
+    await pool.query(
+      `INSERT INTO audit_events
+        (organisation_id, actor_user_id, action, entity_type, entity_id, metadata)
+       VALUES ($1, $2, 'discovery.suggestions_generated', 'assessment', $3, $4::jsonb)`,
+      [
+        organisationId,
+        auth.user.id,
+        assessmentId,
+        JSON.stringify({
+          functionId: input.functionId,
+          roleName: input.roleName,
+          model: generated.model,
+          suggestionCount: generated.result.suggestions.length,
+        }),
+      ],
+    )
+    response.json(generated)
+  }),
+)
+
 router.get(
   '/organisations/:organisationId/assessments/:assessmentId/discovery',
   asyncHandler(async (request, response) => {
@@ -65,6 +141,7 @@ router.get(
          id, template_id AS "templateId", kind,
          function_id AS "functionId", role_id AS "roleId",
          name, description, pattern,
+         suggested_question AS "suggestedQuestion",
          opportunity_type AS "opportunityType",
          status, notes, version,
          created_by AS "createdBy", updated_by AS "updatedBy",
@@ -125,6 +202,7 @@ router.put(
         input.name,
         input.description,
         input.pattern,
+        input.suggestedQuestion,
         input.opportunityType,
         input.status,
         input.notes,
@@ -134,14 +212,16 @@ router.put(
         ? await client.query(
             `UPDATE assessment_discovery_items
              SET kind = $1::text, function_id = $2::text, role_id = $3::text, name = $4::text,
-                 description = $5::text, pattern = $6::text, opportunity_type = $7::text,
-                 status = $8::text, notes = $9::text, updated_by = $10::uuid,
+                 description = $5::text, pattern = $6::text, suggested_question = $7::text,
+                 opportunity_type = $8::text, status = $9::text, notes = $10::text,
+                 updated_by = $11::uuid,
                  version = version + 1, updated_at = now()
-             WHERE id = $11::uuid
+             WHERE id = $12::uuid
              RETURNING
                id, template_id AS "templateId", kind,
                function_id AS "functionId", role_id AS "roleId",
                name, description, pattern,
+               suggested_question AS "suggestedQuestion",
                opportunity_type AS "opportunityType",
                status, notes, version,
                created_by AS "createdBy", updated_by AS "updatedBy",
@@ -151,16 +231,17 @@ router.put(
         : await client.query(
             `INSERT INTO assessment_discovery_items
               (organisation_id, assessment_id, template_id, kind,
-               function_id, role_id, name, description, pattern,
+               function_id, role_id, name, description, pattern, suggested_question,
                opportunity_type, status, notes, created_by, updated_by)
              VALUES ($1::uuid, $2::uuid, $3::text, $4::text, $5::text, $6::text,
                      $7::text, $8::text, $9::text, $10::text, $11::text, $12::text,
-                     $13::uuid, $13::uuid)
+                     $13::text, $14::uuid, $14::uuid)
              RETURNING
                id, template_id AS "templateId", kind,
                function_id AS "functionId", role_id AS "roleId",
                name, description, pattern,
-               opportunity_type AS "opportunityType",
+              suggested_question AS "suggestedQuestion",
+              opportunity_type AS "opportunityType",
                status, notes, version,
                created_by AS "createdBy", updated_by AS "updatedBy",
                created_at AS "createdAt", updated_at AS "updatedAt"`,

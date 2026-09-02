@@ -5,6 +5,7 @@ import {
   CircleAlert,
   Lightbulb,
   Pencil,
+  Sparkles,
 } from 'lucide-react'
 import { discoveryFunctions, type DiscoveryRole, type DiscoveryUseCase } from '../data/discovery'
 import { ApiError, apiRequest } from '../lib/api'
@@ -16,9 +17,13 @@ interface GuidedDiscoveryProps {
   canEdit: boolean
 }
 
+interface GeneratedRole extends DiscoveryRole {
+  functionId: string
+}
+
 type DiscoveryDraft = Pick<
   DiscoveryItem,
-  'kind' | 'functionId' | 'roleId' | 'name' | 'description' | 'pattern' | 'opportunityType' | 'status' | 'notes'
+  'kind' | 'functionId' | 'roleId' | 'name' | 'description' | 'pattern' | 'suggestedQuestion' | 'opportunityType' | 'status' | 'notes'
 >
 
 export function GuidedDiscovery({
@@ -35,16 +40,68 @@ export function GuidedDiscovery({
   )
   const [editingTemplateId, setEditingTemplateId] = useState<string | null>(null)
   const [draft, setDraft] = useState<DiscoveryDraft | null>(null)
+  const [customRoleOpen, setCustomRoleOpen] = useState(false)
+  const [customRoleDraft, setCustomRoleDraft] = useState({
+    name: '',
+    description: '',
+  })
+  const [generatedRole, setGeneratedRole] = useState<GeneratedRole | null>(null)
   const [loading, setLoading] = useState(true)
   const [saving, setSaving] = useState(false)
+  const [generating, setGenerating] = useState(false)
   const [error, setError] = useState<string | null>(null)
 
   const selectedFunction =
     discoveryFunctions.find((item) => item.id === selectedFunctionId) ??
     discoveryFunctions[0]
+  const customRoles = useMemo(() => {
+    if (!selectedFunction) return []
+    const builtInRoleIds = new Set(selectedFunction.roles.map((role) => role.id))
+    return items
+      .filter(
+        (item) =>
+          item.kind === 'role' &&
+          item.functionId === selectedFunction.id &&
+          !builtInRoleIds.has(item.templateId),
+      )
+      .map<DiscoveryRole>((item) => ({
+        id: item.templateId,
+        name: item.name,
+        description: item.description,
+        useCases:
+          generatedRole?.id === item.templateId
+            ? generatedRole.useCases
+            : items
+                .filter(
+                  (useCase) =>
+                    useCase.kind === 'use_case' &&
+                    useCase.roleId === item.templateId,
+                )
+                .map((useCase) => ({
+                  id: useCase.templateId,
+                  title: useCase.name,
+                  description: useCase.description,
+                  pattern: useCase.pattern,
+                  type: useCase.opportunityType ?? 'AI',
+                  suggestedQuestion: useCase.suggestedQuestion,
+                })),
+      }))
+  }, [generatedRole, items, selectedFunction])
+  const availableRoles = useMemo(() => {
+    if (!selectedFunction) return []
+    const roles = [...selectedFunction.roles, ...customRoles]
+    if (
+      generatedRole &&
+      generatedRole.functionId === selectedFunction.id &&
+      !roles.some((role) => role.id === generatedRole.id)
+    ) {
+      roles.push(generatedRole)
+    }
+    return roles
+  }, [customRoles, generatedRole, selectedFunction])
   const selectedRole =
-    selectedFunction?.roles.find((item) => item.id === selectedRoleId) ??
-    selectedFunction?.roles[0]
+    availableRoles.find((item) => item.id === selectedRoleId) ??
+    availableRoles[0]
 
   const selectedItems = useMemo(
     () => items.filter((item) => item.status === 'selected'),
@@ -82,6 +139,7 @@ export function GuidedDiscovery({
     const nextFunction = discoveryFunctions.find((item) => item.id === functionId)
     setSelectedFunctionId(functionId)
     setSelectedRoleId(nextFunction?.roles[0]?.id ?? '')
+    setCustomRoleOpen(false)
   }
 
   const saveItem = async (
@@ -128,10 +186,92 @@ export function GuidedDiscovery({
       name: role.name,
       description: role.description,
       pattern: 'Starting point for guided discovery',
+      suggestedQuestion: '',
       opportunityType: null,
       status: 'selected',
       notes: '',
     })
+  }
+
+  const generateRoleSuggestions = async (event: React.FormEvent) => {
+    event.preventDefault()
+    if (!canEdit || !selectedFunction) return
+    const roleName = customRoleDraft.name.trim()
+    const roleDescription = customRoleDraft.description.trim()
+    if (roleName.length < 2 || roleDescription.length < 2) return
+
+    setGenerating(true)
+    setError(null)
+    const roleId = `custom-${selectedFunction.id}-${slugify(roleName)}`
+    try {
+      const result = await apiRequest<{
+        result: { suggestions: Omit<DiscoveryUseCase, 'id'>[] }
+        model: string
+      }>(
+        `/api/organisations/${organisationId}/assessments/${assessmentId}/discovery/suggestions`,
+        {
+          method: 'POST',
+          body: JSON.stringify({
+            functionId: selectedFunction.id,
+            functionName: selectedFunction.name,
+            functionDescription: selectedFunction.description,
+            roleName,
+            roleDescription,
+          }),
+        },
+      )
+      const role: GeneratedRole = {
+        id: roleId,
+        functionId: selectedFunction.id,
+        name: roleName,
+        description: roleDescription,
+        useCases: result.result.suggestions.map((suggestion, index) => ({
+          ...suggestion,
+          id: `${roleId}-use-case-${index + 1}`,
+        })),
+      }
+      setGeneratedRole(role)
+      setSelectedRoleId(role.id)
+      setCustomRoleOpen(false)
+      setCustomRoleDraft({ name: '', description: '' })
+      await saveItem(role.id, {
+        kind: 'role',
+        functionId: selectedFunction.id,
+        roleId: role.id,
+        name: role.name,
+        description: role.description,
+        pattern: 'AI-drafted starting point for guided discovery',
+        suggestedQuestion: '',
+        opportunityType: null,
+        status: 'selected',
+        notes: '',
+      })
+      for (const [index, suggestion] of role.useCases.entries()) {
+        await saveItem(suggestion.id, {
+          kind: 'use_case',
+          functionId: selectedFunction.id,
+          roleId: role.id,
+          name: suggestion.title,
+          description: suggestion.description,
+          pattern: suggestion.pattern,
+          suggestedQuestion: suggestion.suggestedQuestion,
+          opportunityType: suggestion.type,
+          status: 'dismissed',
+          notes: '',
+        })
+        if (index === role.useCases.length - 1) {
+          setSelectedRoleId(role.id)
+        }
+      }
+    } catch (generationError) {
+      setError(
+        generationError instanceof ApiError || generationError instanceof Error
+          ? generationError.message
+          : 'AI suggestions could not be generated',
+      )
+    } finally {
+      setGenerating(false)
+    }
   }
 
   const toggleUseCase = (useCase: DiscoveryUseCase) => {
@@ -143,6 +283,7 @@ export function GuidedDiscovery({
       name: useCase.title,
       description: useCase.description,
       pattern: useCase.pattern,
+      suggestedQuestion: useCase.suggestedQuestion,
       opportunityType: useCase.type,
       status: existing?.status === 'selected' ? 'dismissed' : 'selected',
       notes: existing?.notes ?? '',
@@ -158,6 +299,7 @@ export function GuidedDiscovery({
       name: item.name,
       description: item.description,
       pattern: item.pattern,
+      suggestedQuestion: item.suggestedQuestion,
       opportunityType: item.opportunityType,
       status: item.status,
       notes: item.notes,
@@ -231,7 +373,7 @@ export function GuidedDiscovery({
             Pick the closest role. It is a starting point, not a commitment to
             how your organisation is structured.
           </p>
-          {selectedFunction?.roles.map((role) => {
+          {availableRoles.map((role) => {
             const roleSelected = selectedRoleItems.some(
               (item) => item.templateId === role.id,
             )
@@ -260,6 +402,87 @@ export function GuidedDiscovery({
               </article>
             )
           })}
+          {canEdit && !customRoleOpen && (
+            <button
+              type="button"
+              className="discovery-add-role"
+              onClick={() => setCustomRoleOpen(true)}
+              disabled={loading || saving || generating}
+            >
+              <Sparkles size={13} aria-hidden="true" />
+              <span>
+                <strong>Add a role not listed</strong>
+                <small>Describe it and let AI draft starting points.</small>
+              </span>
+            </button>
+          )}
+          {customRoleOpen && (
+            <form className="discovery-custom-role" onSubmit={generateRoleSuggestions}>
+              <div className="discovery-custom-role-heading">
+                <Sparkles size={14} aria-hidden="true" />
+                <div>
+                  <strong>Define a role</strong>
+                  <small>Latitude will draft use cases for you to review.</small>
+                </div>
+              </div>
+              <label>
+                Role name
+                <input
+                  value={customRoleDraft.name}
+                  onChange={(event) =>
+                    setCustomRoleDraft((current) => ({
+                      ...current,
+                      name: event.target.value,
+                    }))
+                  }
+                  placeholder="e.g. Fleet operations manager"
+                  minLength={2}
+                  maxLength={160}
+                  required
+                />
+              </label>
+              <label>
+                What does this role do?
+                <textarea
+                  value={customRoleDraft.description}
+                  onChange={(event) =>
+                    setCustomRoleDraft((current) => ({
+                      ...current,
+                      description: event.target.value,
+                    }))
+                  }
+                  placeholder="Describe the main responsibilities and decisions."
+                  minLength={2}
+                  maxLength={1000}
+                  rows={3}
+                  required
+                />
+              </label>
+              <div className="discovery-custom-role-actions">
+                <button
+                  type="submit"
+                  className="primary-button"
+                  disabled={
+                    generating ||
+                    saving ||
+                    customRoleDraft.name.trim().length < 2 ||
+                    customRoleDraft.description.trim().length < 2
+                  }
+                >
+                  {generating ? 'Drafting use cases...' : 'Draft use cases with AI'}{' '}
+                  <ArrowRight size={14} />
+                </button>
+                <button
+                  type="button"
+                  className="text-button"
+                  onClick={() => setCustomRoleOpen(false)}
+                  disabled={generating || saving}
+                >
+                  Cancel
+                </button>
+              </div>
+            </form>
+          )}
         </section>
 
         <section className="discovery-use-case-index">
@@ -274,7 +497,7 @@ export function GuidedDiscovery({
             These are common patterns. Select the ones worth discussing and
             adapt the wording to fit your organisation.
           </p>
-          {selectedRole?.useCases.map((useCase) => {
+          {selectedRole?.useCases.length ? selectedRole.useCases.map((useCase) => {
             const saved = items.find((item) => item.templateId === useCase.id)
             const selected = saved?.status === 'selected'
             return (
@@ -287,7 +510,9 @@ export function GuidedDiscovery({
                   <h3>{saved?.name ?? useCase.title}</h3>
                   <p>{saved?.description ?? useCase.description}</p>
                   <small>Pattern: {saved?.pattern ?? useCase.pattern}</small>
-                  <small>Ask the team: {useCase.suggestedQuestion}</small>
+                  {useCase.suggestedQuestion && (
+                    <small>Ask the team: {useCase.suggestedQuestion}</small>
+                  )}
                 </div>
                 <button
                   type="button"
@@ -300,7 +525,16 @@ export function GuidedDiscovery({
                 </button>
               </article>
             )
-          })}
+          }) : (
+            <div className="discovery-use-case-empty">
+              <strong>No starter use cases yet</strong>
+              <p>
+                {selectedRole?.id.startsWith('custom-')
+                  ? 'Draft use cases with AI from the role panel, then review and shortlist the ones worth validating.'
+                  : 'Choose a role to see the common AI and automation patterns for that work.'}
+              </p>
+            </div>
+          )}
         </section>
       </div>
 
@@ -434,4 +668,12 @@ export function GuidedDiscovery({
 
 function PlusIcon() {
   return <span aria-hidden="true">+</span>
+}
+
+function slugify(value: string) {
+  return value
+    .toLowerCase()
+    .replace(/[^a-z0-9]+/g, '-')
+    .replace(/^-|-$/g, '')
+    .slice(0, 80)
 }

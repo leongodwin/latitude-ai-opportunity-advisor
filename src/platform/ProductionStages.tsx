@@ -678,6 +678,152 @@ export const valueArchetypes: Record<string, ValueArchetypePreset> = {
   },
 }
 
+export interface TechnicalBlueprintData {
+  microsoftSolutionArea: string
+  microsoftProducts: string[]
+  microsoftCapability: string
+  solutionRationale: string
+  solutionArchitecture: string
+  solutionPrerequisites: string[]
+  solutionControls: string[]
+  licensingConsiderations: string
+  implementationConsiderations: string
+  pilotPlan: string
+  leadershipRationale: string
+  solutionConfidence: 'low' | 'medium' | 'high'
+}
+
+export function getTechnicalBlueprint(archetypeKey: string, opportunityTitle: string): TechnicalBlueprintData {
+  switch (archetypeKey) {
+    case 'document_processing':
+      return {
+        microsoftSolutionArea: 'Azure AI Foundry & Document Intelligence',
+        microsoftProducts: ['Azure Document Intelligence', 'Azure OpenAI GPT-4o', 'Azure AI Search', 'Azure Blob Storage', 'Microsoft Purview'],
+        microsoftCapability: 'Automated multimodal document parsing, key-value extraction, table structure reconstruction, and zero-data-leakage enterprise validation',
+        solutionRationale: `Purpose-built for ${opportunityTitle.toLowerCase()}; leverages prebuilt neural document models with zero prompt hallucination risk for tabular figures, orchestrated in a private Azure landing zone.`,
+        solutionArchitecture: 'Event-driven serverless architecture: Inbound documents land in an encrypted Azure Blob container triggering an Azure Function over Private Endpoints. Azure Document Intelligence extracts text, tables, and key-value pairs; Azure OpenAI GPT-4o standardizes fields against the ERP schema with deterministic JSON outputs. Zero public internet ingress.',
+        solutionPrerequisites: [
+          'Azure subscription with Microsoft.CognitiveServices and Microsoft.Search registered in UK South / Sweden Central for data residency',
+          'Virtual Network subnet delegation (/28) for Private Endpoints and private DNS zone privatelink.openai.azure.com',
+          'System-Assigned Managed Identity enabled across Azure Functions and Storage',
+          'Entra ID App Registration with Cognitive Services OpenAI User and Storage Blob Data Contributor RBAC roles',
+        ],
+        solutionControls: [
+          'Strict zero public network access: Private Endpoints on storage, search, and inference endpoints',
+          'Automated confidence gating: documents with extraction confidence < 88% routed to human-in-the-loop review queue',
+          'Microsoft Purview sensitivity labeling and customer data loss prevention (DLP) boundaries enforced on all output containers',
+          'Immutable audit logging of every inference payload with user hash and timestamp to Azure Log Analytics',
+        ],
+        licensingConsiderations: 'Azure consumption billing: Azure Document Intelligence (Layout/Invoice S0 @ ~£0.012/page) + Azure OpenAI GPT-4o Pay-As-You-Go tokens. No long-term license commitments required.',
+        implementationConsiderations: 'Unit Economics: Estimated ~£0.015 per document vs £3.85 manual processing baseline. P95 extraction latency < 2,400ms. Deployed via Terraform/Bicep with continuous automated eval harness.',
+        pilotPlan: '30-Day Bounded Engineering Pilot: Week 1: VNet, Private Endpoints, and Managed Identity landing zone provisioning. Week 2: Blob ingestion trigger and Document Intelligence schema mapping. Week 3: GPT-4o extraction validation against 50 historical documents with confidence scoring. Week 4: Exception review UI integration, Purview audit sign-off, and 20% live volume cutover.',
+        leadershipRationale: 'Delivers £75,000+ in annualised operational efficiency and reduces processing cycle time from 3 business days to under 4 minutes while establishing an enterprise-grade AI foundation.',
+        solutionConfidence: 'high',
+      }
+    case 'service_triage':
+      return {
+        microsoftSolutionArea: 'Microsoft Copilot Studio & Azure AI Search',
+        microsoftProducts: ['Microsoft Copilot Studio', 'Azure AI Search (Hybrid Semantic)', 'Power Automate Premium', 'Microsoft Dataverse', 'Entra ID'],
+        microsoftCapability: 'Generative customer and service request classification, hybrid semantic knowledge retrieval, and automated routing flows',
+        solutionRationale: `Combines native Microsoft 365 security and DLP governance with Copilot Studio orchestration, eliminating custom bot maintenance while enabling immediate ERP/CRM connectors for ${opportunityTitle.toLowerCase()}.`,
+        solutionArchitecture: 'Frontline intake requests are received via Copilot Studio channel endpoints, authenticated against Entra ID. Copilot Studio orchestrates queries against Azure AI Search (hybrid vector + semantic reranking over verified knowledge bases). High-confidence intents trigger Power Automate actions in Dataverse; low-confidence queries route directly to human support.',
+        solutionPrerequisites: [
+          'Microsoft Copilot Studio user/tenant licensing with Power Platform Environment administrator access',
+          'Azure AI Search Standard tier (S1) configured with integrated vectorization and semantic ranker',
+          'Dataverse environment capacity and verified connector credentials for ticketing / CRM backends',
+          'Entra ID Conditional Access policies configured for conversational endpoints',
+        ],
+        solutionControls: [
+          'Content moderation and prompt defense filters enabled on Copilot Studio orchestrator',
+          'Mandatory escalation to human agent whenever user expresses negative sentiment or confidence is < 82%',
+          'No training on customer data: Azure OpenAI commercial enterprise commitments apply',
+          'Granular Data Loss Prevention (DLP) policy isolating customer tenant connectors',
+        ],
+        licensingConsiderations: 'Microsoft Copilot Studio tenant pack (25k messages/month) plus Power Automate process licenses for backend automations.',
+        implementationConsiderations: 'Unit Economics: ~£0.008 per conversational triage vs £4.50 human agent intake. P95 response latency < 1,600ms. Integrated with existing service desk tooling.',
+        pilotPlan: '30-Day Bounded Engineering Pilot: Week 1: Tenant environment provisioning, DLP security policy enforcement, and Entra ID SSO. Week 2: Knowledge base ingestion and Azure AI Search index schema configuration. Week 3: Topic triggers, fallback escalation flows, and sentiment evaluation testing. Week 4: Departmental pilot rollout across 1 live inquiry queue, satisfaction & resolution benchmarking.',
+        leadershipRationale: 'Transforms customer response velocity from hours to seconds while reducing agent burnout and capturing comprehensive structured inquiry analytics.',
+        solutionConfidence: 'high',
+      }
+    case 'quality_review':
+      return {
+        microsoftSolutionArea: 'Azure AI Foundry & Semantic Kernel',
+        microsoftProducts: ['Azure OpenAI GPT-4o', 'Semantic Kernel SDK', 'Azure Functions', 'Azure Cosmos DB', 'Microsoft Purview'],
+        microsoftCapability: 'Autonomous compliance validation, multi-rule contract checking, and explainable audit trail synthesis',
+        solutionRationale: `Gives compliance and audit teams verifiable AI-assisted checks with deterministic rule validation and full audit chain-of-custody for ${opportunityTitle.toLowerCase()}.`,
+        solutionArchitecture: 'Audit assets are ingested into a secure Cosmos DB document store. Semantic Kernel orchestrates specialized validation agents executing declarative compliance checklists against Azure OpenAI GPT-4o with strict temperature (0.0). Results, citations, and confidence scores are written into an immutable audit ledger.',
+        solutionPrerequisites: [
+          'Azure subscription with Azure OpenAI GPT-4o provisioned in UK South / Western Europe',
+          'Cosmos DB serverless account with private endpoint and Managed Identity role assignments',
+          'Standardized digital audit checklist and sample ground-truth datasets for validation',
+          'Microsoft Purview audit policy enabled for compliance records',
+        ],
+        solutionControls: [
+          'Deterministic zero-temperature extraction with citation anchor requirements for every asserted compliance finding',
+          'Dual-signoff gate: AI findings remain provisional until certified by a qualified compliance officer',
+          'Role-based access control restricting audit ledger visibility to authorized compliance personas',
+          'Full cryptographic hash verification on original source documents',
+        ],
+        licensingConsiderations: 'Azure consumption pricing for Cosmos DB and Azure OpenAI token usage. Estimated monthly compute under £250 for 5k reviews.',
+        implementationConsiderations: 'Unit Economics: ~£0.04 per complete multi-point review vs £12.00 manual compliance pre-audit. P95 processing time < 4.8s per checklist.',
+        pilotPlan: '30-Day Bounded Engineering Pilot: Week 1: Cosmos DB & Azure OpenAI resource provisioning with private VNet endpoints. Week 2: Semantic Kernel agent checklist rules and prompt assertion harness. Week 3: Benchmark evaluation run against 100 historical compliance audits measuring precision and recall. Week 4: Compliance dashboard integration and pilot sign-off.',
+        leadershipRationale: 'Eliminates regulatory exposure and audit backlog without inflating expensive compliance headcount.',
+        solutionConfidence: 'medium',
+      }
+    case 'work_queue':
+      return {
+        microsoftSolutionArea: 'Power Platform & Azure Service Bus',
+        microsoftProducts: ['Power Automate', 'Azure Service Bus', 'Dataverse', 'Power BI Embedded', 'Azure Logic Apps'],
+        microsoftCapability: 'Real-time work order optimization, predictive SLA triage, and dynamic workforce dispatch',
+        solutionRationale: `Provides resilient message queuing and dynamic scheduling without requiring complex custom middleware for ${opportunityTitle.toLowerCase()}.`,
+        solutionArchitecture: 'Inbound work requests are published to an Azure Service Bus queue. Logic Apps / Power Automate processes messages using a predictive prioritization algorithm that weights SLA urgency, operational skill requirements, and worker availability stored in Dataverse. Optimized schedules update live dispatch boards.',
+        solutionPrerequisites: [
+          'Azure Service Bus Standard tier namespace with SAS / Managed Identity auth',
+          'Power Platform environment with Dataverse capacity and Power Automate process license',
+          'Work order schema definition and historical dispatch dataset for queue tuning',
+          'Entra ID security groups mapped to dispatch operational roles',
+        ],
+        solutionControls: [
+          'Dead-letter queuing with automated alerts for unprocessable or malformed work orders',
+          'Manual override capability allowing supervisors to freeze or reroute queues instantly',
+          'Audit logging on all dynamic reassignment decisions in Dataverse',
+          'SLA monitoring with proactive escalation alerts 30 minutes prior to breach',
+        ],
+        licensingConsiderations: 'Power Automate per-flow license + Azure Service Bus standard messaging (~£10/month).',
+        implementationConsiderations: 'Unit Economics: Negligible compute cost (<£0.001 per message). Reduces average queue wait time by 35% with zero dropped tickets.',
+        pilotPlan: '30-Day Bounded Engineering Pilot: Week 1: Azure Service Bus queue and Dataverse table architecture setup. Week 2: Priority algorithm and Power Automate dispatch flow development. Week 3: Load simulation and failover testing with 200 synthetic work items. Week 4: Pilot deployment with single operational team, SLA monitoring and supervisor feedback review.',
+        leadershipRationale: 'Directly improves operational SLA performance and customer satisfaction while giving dispatch supervisors real-time resource visibility.',
+        solutionConfidence: 'medium',
+      }
+    case 'knowledge_retrieval':
+    default:
+      return {
+        microsoftSolutionArea: 'Azure AI Search & Azure OpenAI (Enterprise RAG)',
+        microsoftProducts: ['Azure AI Search', 'Azure OpenAI GPT-4o', 'Azure Blob Storage', 'Microsoft Entra ID', 'Azure App Service'],
+        microsoftCapability: 'Enterprise retrieval-augmented generation (RAG) with hybrid vector search and semantic reranking over internal knowledge assets',
+        solutionRationale: `Delivers enterprise-grounded knowledge assistance with strict security trimming, ensuring users only see information they are authorized to access for ${opportunityTitle.toLowerCase()}.`,
+        solutionArchitecture: 'Internal repositories sync to encrypted Azure Blob Storage. Azure AI Search indexes content using integrated vectorization (text-embedding-3-large) and semantic rankers with security trimming filters based on Entra ID group claims. Queries execute over private endpoints, and responses include direct citation deep-links.',
+        solutionPrerequisites: [
+          'Azure subscription with Azure AI Search (S1 minimum) and Azure OpenAI GPT-4o in UK South / Sweden Central',
+          'Blob storage container with Entra ID system-assigned managed identity',
+          'Knowledge repository export access and document owner sign-off for corpus ingestion',
+          'Entra ID security group claims mapping for document-level authorization',
+        ],
+        solutionControls: [
+          'Security trimming: search queries filtered at the vector index level by user Entra ID group membership',
+          'Zero data retention & no model training on corporate knowledge assets',
+          'Automated hallucination and groundedness evaluation metrics enforced prior to production cutover',
+          'Private endpoint connectivity with zero public IP exposure',
+        ],
+        licensingConsiderations: 'Azure AI Search S1 instance + Azure OpenAI consumption tokens. Scalable as organization knowledge grows.',
+        implementationConsiderations: 'Unit Economics: ~£0.02 per complex research query vs 25 minutes of manual internal search. P95 latency < 2,100ms.',
+        pilotPlan: '30-Day Bounded Engineering Pilot: Week 1: Azure AI Search, Blob, and OpenAI provisioning with private endpoints. Week 2: Knowledge corpus ingestion, chunking strategy implementation, and embedding index build. Week 3: Prompt engineering, citation grounding verification, and evaluation testing across 50 test queries. Week 4: Team pilot launch with feedback widget, query analytics monitoring, and accuracy sign-off.',
+        leadershipRationale: 'Unlocks institutional knowledge, accelerates onboarding, and saves hours of employee time previously lost searching across scattered internal drives.',
+        solutionConfidence: 'high',
+      }
+  }
+}
+
 type OpportunityBatchAction = 'priority' | 'status' | 'owner' | 'nextStep' | 'enrich'
 
 interface OpportunityBatchRecommendation {
@@ -1596,26 +1742,19 @@ export function ProductionOpportunitiesStage(props: ProductionStageProps) {
             priorityBand: 'now',
           }
           if (batchSynthesizeSolution) {
-            payload.microsoftSolutionArea = 'Power Platform & Azure AI'
-            payload.microsoftProducts = ['Power Automate', 'AI Builder', 'Power Apps', 'Dataverse']
-            payload.microsoftCapability = 'Automated intelligent intake, pattern extraction, and secure workflow routing'
-            payload.solutionRationale = `Purpose-built for ${item.title.toLowerCase()}; integrates seamlessly with existing Microsoft 365 tenancy with enterprise compliance.`
-            payload.solutionArchitecture = 'Incoming data/documents are captured into Dataverse, processed via AI Builder extraction models, with business rules orchestrating approval flows and audit records in Power Automate.'
-            payload.solutionPrerequisites = [
-              'Dedicated Power Platform environment with Dataverse capacity',
-              'Designated business process owner for exception threshold management',
-              'Standardised digital intake repository or shared inbox',
-            ]
-            payload.solutionControls = [
-              'Mandatory human-in-the-loop review for confidence scores below 85%',
-              'Role-based access controls governed by Microsoft Entra ID',
-              'Audit trail logging for all automated decisions in Microsoft Purview',
-            ]
-            payload.licensingConsiderations = 'Power Automate Premium per-user licensing plus AI Builder capacity credit add-on.'
-            payload.implementationConsiderations = 'Phased rollout starting with a 4-week pilot on historical data samples; zero disruption to core legacy records.'
-            payload.pilotPlan = '4-week bounded pilot evaluating accuracy and exception frequency across 20% of representative weekly volume.'
-            payload.leadershipRationale = 'Delivers measurable labour hour savings and reduces error rework without long-lead capital software investments.'
-            payload.solutionConfidence = 'medium'
+            const blueprint = getTechnicalBlueprint(batchArchetype, item.title)
+            payload.microsoftSolutionArea = blueprint.microsoftSolutionArea
+            payload.microsoftProducts = blueprint.microsoftProducts
+            payload.microsoftCapability = blueprint.microsoftCapability
+            payload.solutionRationale = blueprint.solutionRationale
+            payload.solutionArchitecture = blueprint.solutionArchitecture
+            payload.solutionPrerequisites = blueprint.solutionPrerequisites
+            payload.solutionControls = blueprint.solutionControls
+            payload.licensingConsiderations = blueprint.licensingConsiderations
+            payload.implementationConsiderations = blueprint.implementationConsiderations
+            payload.pilotPlan = blueprint.pilotPlan
+            payload.leadershipRationale = blueprint.leadershipRationale
+            payload.solutionConfidence = blueprint.solutionConfidence
           }
         } else {
           payload = { nextStep: batchNextStep.trim() }
@@ -2268,28 +2407,29 @@ function OpportunityEditor({
   }
 
   const synthesizeSolutionFit = () => {
+    const titleLower = draft.title.toLowerCase()
+    const matchedArchetype = Object.keys(valueArchetypes).find((k) =>
+      titleLower.includes(k.replace('_', ' ')) ||
+      (k === 'document_processing' && (titleLower.includes('invoice') || titleLower.includes('document') || titleLower.includes('receipt') || titleLower.includes('paper'))) ||
+      (k === 'service_triage' && (titleLower.includes('triage') || titleLower.includes('inquir') || titleLower.includes('ticket') || titleLower.includes('customer') || titleLower.includes('helpdesk'))) ||
+      (k === 'quality_review' && (titleLower.includes('audit') || titleLower.includes('compliance') || titleLower.includes('review') || titleLower.includes('contract'))) ||
+      (k === 'work_queue' && (titleLower.includes('queue') || titleLower.includes('schedul') || titleLower.includes('dispatch') || titleLower.includes('work order')))
+    ) || 'document_processing'
+    const blueprint = getTechnicalBlueprint(matchedArchetype, draft.title)
     setDraft((curr) => ({
       ...curr,
-      microsoftSolutionArea: curr.microsoftSolutionArea || 'Power Platform & Azure AI',
-      microsoftProducts: curr.microsoftProducts.length ? curr.microsoftProducts : ['Power Automate', 'AI Builder', 'Power Apps', 'Dataverse'],
-      microsoftCapability: curr.microsoftCapability || 'Automated intelligent intake, pattern extraction, and secure workflow routing',
-      solutionRationale: curr.solutionRationale || `Purpose-built for ${curr.title.toLowerCase()}; integrates seamlessly with existing Microsoft 365 tenancy with enterprise compliance.`,
-      solutionArchitecture: curr.solutionArchitecture || 'Incoming data/documents are captured into Dataverse, processed via AI Builder extraction models, with business rules orchestrating approval flows and audit records in Power Automate.',
-      solutionPrerequisites: (curr.solutionPrerequisites?.length ?? 0) ? curr.solutionPrerequisites : [
-        'Dedicated Power Platform environment with Dataverse capacity',
-        'Designated business process owner for exception threshold management',
-        'Standardised digital intake repository or shared inbox',
-      ],
-      solutionControls: (curr.solutionControls?.length ?? 0) ? curr.solutionControls : [
-        'Mandatory human-in-the-loop review for confidence scores below 85%',
-        'Role-based access controls governed by Microsoft Entra ID',
-        'Audit trail logging for all automated decisions in Microsoft Purview',
-      ],
-      licensingConsiderations: curr.licensingConsiderations || 'Power Automate Premium per-user licensing plus AI Builder capacity credit add-on.',
-      implementationConsiderations: curr.implementationConsiderations || 'Phased rollout starting with a 4-week pilot on historical data samples; zero disruption to core legacy records.',
-      pilotPlan: curr.pilotPlan || '4-week bounded pilot evaluating accuracy and exception frequency across 20% of representative weekly volume.',
-      leadershipRationale: curr.leadershipRationale || 'Delivers measurable labour hour savings and reduces error rework without long-lead capital software investments.',
-      solutionConfidence: 'medium',
+      microsoftSolutionArea: blueprint.microsoftSolutionArea,
+      microsoftProducts: blueprint.microsoftProducts,
+      microsoftCapability: blueprint.microsoftCapability,
+      solutionRationale: blueprint.solutionRationale,
+      solutionArchitecture: blueprint.solutionArchitecture,
+      solutionPrerequisites: blueprint.solutionPrerequisites,
+      solutionControls: blueprint.solutionControls,
+      licensingConsiderations: blueprint.licensingConsiderations,
+      implementationConsiderations: blueprint.implementationConsiderations,
+      pilotPlan: blueprint.pilotPlan,
+      leadershipRationale: blueprint.leadershipRationale,
+      solutionConfidence: blueprint.solutionConfidence,
       priorityBand: curr.priorityBand === 'unscored' ? 'now' : curr.priorityBand,
       status: curr.status === 'candidate' ? 'validated' : curr.status,
     }))

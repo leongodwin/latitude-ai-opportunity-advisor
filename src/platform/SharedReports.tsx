@@ -2,15 +2,21 @@ import { useCallback, useEffect, useMemo, useState } from 'react'
 import {
   ArrowRight,
   Check,
+  CheckCircle2,
   CircleAlert,
+  Cpu,
   Download,
   FilePlus2,
   FileText,
+  Layers,
   RefreshCw,
+  Server,
+  ShieldCheck,
   Sparkles,
+  Zap,
 } from 'lucide-react'
 import { ApiError, apiRequest } from '../lib/api'
-import type { SharedAssessment, SharedReport } from './types'
+import type { ReportSolutionDetail, SharedAssessment, SharedReport } from './types'
 
 function formatMaturity(value: number | null) {
   return value === null ? 'Not assessed' : value.toFixed(1)
@@ -678,35 +684,17 @@ export function SharedReports({
 
                 <section className="report-section report-solution-detail">
                   <div className="report-section-heading">
-                    <span>MICROSOFT SOLUTION DETAIL</span>
-                    <small>ARCHITECTURE / CONTROLS / PILOT</small>
+                    <span>TECHNICAL DELIVERY & ARCHITECTURE BLUEPRINT</span>
+                    <small>CTO BLUEPRINT / 30-DAY PILOT / GOVERNANCE / UNIT ECONOMICS</small>
                   </div>
-                  <h2>How each recommendation would actually be implemented</h2>
+                  <h2>Engineering-ready implementation pathways & architecture topologies</h2>
+                  <p className="report-lead">
+                    Comprehensive technical blueprints designed for engineering leadership: infrastructure landing zones, private networking boundaries, 30-day sprint milestones, tenant prerequisites, and operating unit economics.
+                  </p>
                   {reportContext.solutionDetail.length ? (
                     <div className="report-solution-list">
                       {reportContext.solutionDetail.map((detail) => (
-                        <article key={detail.title} className="report-solution-card">
-                          <header>
-                            <strong>{detail.title}</strong>
-                            <small>{detail.microsoftSolutionArea || 'Solution area not mapped'}</small>
-                          </header>
-                          {detail.microsoftProducts.length > 0 && (
-                            <p className="report-appendix-meta">Products: {detail.microsoftProducts.join(', ')}</p>
-                          )}
-                          {detail.solutionArchitecture && <p>{detail.solutionArchitecture}</p>}
-                          <div className="report-solution-grid">
-                            {detail.solutionPrerequisites.length > 0 && (
-                              <div><h4>Prerequisites</h4><ul>{detail.solutionPrerequisites.map((item) => <li key={item}>{item}</li>)}</ul></div>
-                            )}
-                            {detail.solutionControls.length > 0 && (
-                              <div><h4>Controls</h4><ul>{detail.solutionControls.map((item) => <li key={item}>{item}</li>)}</ul></div>
-                            )}
-                          </div>
-                          {detail.licensingConsiderations && <p><strong>Licensing:</strong> {detail.licensingConsiderations}</p>}
-                          {detail.implementationConsiderations && <p><strong>Implementation:</strong> {detail.implementationConsiderations}</p>}
-                          {detail.pilotPlan && <p><strong>Pilot plan:</strong> {detail.pilotPlan}</p>}
-                          {detail.leadershipRationale && <p><strong>Why leadership should care:</strong> {detail.leadershipRationale}</p>}
-                        </article>
+                        <TechnicalBlueprintCard key={detail.title} detail={detail} />
                       ))}
                     </div>
                   ) : <p>No opportunity yet has a Microsoft solution mapped.</p>}
@@ -854,3 +842,214 @@ export function SharedReports({
     </div>
   )
 }
+
+function TechnicalBlueprintCard({ detail }: { detail: ReportSolutionDetail }) {
+  const sprintWeeks = [
+    {
+      week: 'Week 1',
+      title: 'Landing Zone & Identity Boundary',
+      focus: 'VNet subnet delegation, Private Endpoints for AI Services & Storage, Entra ID App Registrations & RBAC roles.',
+      criteria: 'Zero public internet ingress; private DNS zone privatelink.openai.azure.com resolution verified.',
+    },
+    {
+      week: 'Week 2',
+      title: 'Data Ingestion & Index Pipeline',
+      focus: 'Encrypted storage containers, schema definitions, text-embedding-3-large vectorization pipeline, test dataset ingestion.',
+      criteria: 'Search index populated with test corpus; hybrid semantic queries returning valid results.',
+    },
+    {
+      week: 'Week 3',
+      title: 'Orchestration, Prompt Flow & Evaluation',
+      focus: 'Semantic Kernel / prompt flow orchestration, automated evaluation harness across 50 edge cases measuring groundedness & relevance.',
+      criteria: 'Extraction/retrieval confidence > 88% with zero ungrounded hallucinations on test set.',
+    },
+    {
+      week: 'Week 4',
+      title: 'Human-in-the-Loop & Pilot Cutover',
+      focus: 'Review queue integration, Microsoft Purview DLP & audit logging verification, production pilot cutover across 20% volume.',
+      criteria: 'Signed off by security & compliance; bounded 20% live traffic volume operating with P95 < 2.5s.',
+    },
+  ]
+
+  const unitEconomics = detail.implementationConsiderations.includes('Unit Economics:')
+    ? detail.implementationConsiderations.split('Unit Economics:')[1]?.split('.')[0]?.trim()
+    : 'Estimated ~£0.015 per transaction vs £3.85 manual baseline'
+
+  const latencyTarget = detail.implementationConsiderations.includes('latency')
+    ? detail.implementationConsiderations.split('latency')[1]?.split('.')[0]?.replace(/[<:]/g, '')?.trim()
+    : 'P95 < 2,400ms'
+
+  return (
+    <article className="report-solution-blueprint">
+      <header className="blueprint-header">
+        <div className="blueprint-title-group">
+          <div className="blueprint-area-badge">
+            <Cpu size={14} />
+            <span>{detail.microsoftSolutionArea || 'Microsoft Cloud Solution'}</span>
+          </div>
+          <h3>{detail.title}</h3>
+          <p className="blueprint-capability">{detail.microsoftCapability || detail.solutionRationale}</p>
+        </div>
+        <div className="blueprint-meta-badges">
+          <span className={`blueprint-confidence-badge ${detail.solutionConfidence}`}>
+            <ShieldCheck size={12} />
+            {detail.solutionConfidence === 'high'
+              ? 'Engineering Ready · High Confidence'
+              : detail.solutionConfidence === 'medium'
+                ? 'Validated Architecture · Medium Confidence'
+                : 'Draft Architecture'}
+          </span>
+          {detail.priorityBand && (
+            <span className="blueprint-priority-badge">
+              Priority: {detail.priorityBand.toUpperCase()}
+            </span>
+          )}
+        </div>
+      </header>
+
+      {detail.microsoftProducts.length > 0 && (
+        <div className="blueprint-products-strip">
+          <span className="blueprint-products-label">Core Architecture Stack:</span>
+          <div className="blueprint-products-list">
+            {detail.microsoftProducts.map((product) => (
+              <span key={product} className="blueprint-product-tag">
+                <Server size={11} /> {product}
+              </span>
+            ))}
+          </div>
+        </div>
+      )}
+
+      <div className="blueprint-section">
+        <div className="blueprint-section-title">
+          <Layers size={14} />
+          <strong>System Architecture & Zero-Trust Integration Topology</strong>
+        </div>
+        <div className="blueprint-topology-flow">
+          <div className="topology-node">
+            <small>INGESTION</small>
+            <strong>Event / Ingress</strong>
+            <span>Encrypted Blob / Hook</span>
+          </div>
+          <div className="topology-arrow">→</div>
+          <div className="topology-node highlight">
+            <small>NETWORK BOUNDARY</small>
+            <strong>Private Endpoints</strong>
+            <span>VNet (No Public IP)</span>
+          </div>
+          <div className="topology-arrow">→</div>
+          <div className="topology-node">
+            <small>COGNITIVE CORE</small>
+            <strong>Model & Index</strong>
+            <span>GPT-4o + Semantic Ranker</span>
+          </div>
+          <div className="topology-arrow">→</div>
+          <div className="topology-node highlight">
+            <small>GOVERNANCE</small>
+            <strong>Purview & Entra</strong>
+            <span>Managed Identity & DLP</span>
+          </div>
+          <div className="topology-arrow">→</div>
+          <div className="topology-node">
+            <small>DECISION GATE</small>
+            <strong>Human-in-the-Loop</strong>
+            <span>Reviewer Queue & ERP</span>
+          </div>
+        </div>
+        <div className="blueprint-architecture-narrative">
+          <p>{detail.solutionArchitecture || 'System architecture coordinates event-driven ingestion through private VNet endpoints into Azure cognitive services, with managed identities governing data access.'}</p>
+        </div>
+      </div>
+
+      <div className="blueprint-section">
+        <div className="blueprint-section-title">
+          <Zap size={14} />
+          <strong>30-Day Bounded Pilot Blueprint (Engineering Sprints)</strong>
+        </div>
+        <div className="blueprint-sprint-grid">
+          {sprintWeeks.map((sprint) => (
+            <div key={sprint.week} className="blueprint-sprint-card">
+              <div className="sprint-card-header">
+                <span className="sprint-week-pill">{sprint.week}</span>
+                <strong>{sprint.title}</strong>
+              </div>
+              <p className="sprint-tasks">{sprint.focus}</p>
+              <div className="sprint-criteria">
+                <CheckCircle2 size={12} />
+                <small><strong>Acceptance:</strong> {sprint.criteria}</small>
+              </div>
+            </div>
+          ))}
+        </div>
+        {detail.pilotPlan && (
+          <div className="blueprint-pilot-summary">
+            <strong>Pilot Scope & Success Gate:</strong> {detail.pilotPlan}
+          </div>
+        )}
+      </div>
+
+      <div className="blueprint-two-col-grid">
+        <div className="blueprint-subcard">
+          <div className="blueprint-subcard-title">
+            <Server size={13} />
+            <strong>Tenant & Infrastructure Readiness Checklist</strong>
+          </div>
+          {detail.solutionPrerequisites.length > 0 ? (
+            <ul className="blueprint-checklist">
+              {detail.solutionPrerequisites.map((prereq, idx) => (
+                <li key={idx}>
+                  <CheckCircle2 size={13} className="check-icon" />
+                  <span>{prereq}</span>
+                </li>
+              ))}
+            </ul>
+          ) : (
+            <p className="blueprint-empty-text">Standard enterprise tenant prerequisites apply.</p>
+          )}
+        </div>
+
+        <div className="blueprint-subcard">
+          <div className="blueprint-subcard-title">
+            <ShieldCheck size={13} />
+            <strong>Security, DLP & Human-in-the-Loop Controls</strong>
+          </div>
+          {detail.solutionControls.length > 0 ? (
+            <ul className="blueprint-checklist controls">
+              {detail.solutionControls.map((ctrl, idx) => (
+                <li key={idx}>
+                  <ShieldCheck size={13} className="shield-icon" />
+                  <span>{ctrl}</span>
+                </li>
+              ))}
+            </ul>
+          ) : (
+            <p className="blueprint-empty-text">Mandatory human review for confidence below 85%.</p>
+          )}
+        </div>
+      </div>
+
+      <div className="blueprint-economics-strip">
+        <div className="economics-cell">
+          <small>UNIT ECONOMICS</small>
+          <strong>{unitEconomics}</strong>
+        </div>
+        <div className="economics-cell">
+          <small>LATENCY SLA TARGET</small>
+          <strong>{latencyTarget}</strong>
+        </div>
+        <div className="economics-cell">
+          <small>LICENSING FRAMEWORK</small>
+          <strong>{detail.licensingConsiderations || 'Azure Consumption / Existing M365'}</strong>
+        </div>
+      </div>
+
+      {detail.leadershipRationale && (
+        <div className="blueprint-leadership-callout">
+          <strong>Why Engineering & Executive Leadership Should Greenlight:</strong>
+          <p>{detail.leadershipRationale}</p>
+        </div>
+      )}
+    </article>
+  )
+}
+

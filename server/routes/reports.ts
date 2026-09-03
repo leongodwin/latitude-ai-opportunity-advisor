@@ -26,9 +26,10 @@ const generateSchema = z.object({
 const updateSchema = z.object({
   title: z.string().trim().min(2).max(180).optional(),
   status: z.enum(['draft', 'final']).optional(),
+  sections: z.record(z.string(), z.unknown()).optional(),
   expectedVersion: z.number().int().positive(),
 }).refine(
-  (value) => value.title !== undefined || value.status !== undefined,
+  (value) => value.title !== undefined || value.status !== undefined || value.sections !== undefined,
   { message: 'At least one report field must be updated' },
 )
 
@@ -416,9 +417,11 @@ router.patch(
     }
     const updated = await pool.query(
       `UPDATE report_snapshots
-       SET title = COALESCE($1, title), status = COALESCE($2, status),
-         version = version + 1, updated_at = now()
-       WHERE id = $3 AND organisation_id = $4 AND version = $5
+       SET title = COALESCE($1, title),
+           status = COALESCE($2, status),
+           sections = CASE WHEN $3::text IS NOT NULL THEN $3::jsonb ELSE sections END,
+           version = version + 1, updated_at = now()
+       WHERE id = $4 AND organisation_id = $5 AND version = $6
        RETURNING
          id, assessment_id AS "assessmentId", title, status, sections,
          source_version AS "sourceVersion", profile_version AS "profileVersion",
@@ -427,6 +430,7 @@ router.patch(
       [
         input.title ?? null,
         input.status ?? null,
+        input.sections ? JSON.stringify(input.sections) : null,
         reportId,
         organisationId,
         input.expectedVersion,

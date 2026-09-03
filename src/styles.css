@@ -27,6 +27,13 @@
   --shadow: 0 12px 34px rgba(24, 43, 61, 0.09), 0 2px 5px rgba(24, 43, 61, 0.07);
 }
 
+input,
+select,
+textarea,
+button {
+  font-family: inherit;
+}
+
 .report-pack-grid {
   display: grid;
   grid-template-columns: repeat(2, minmax(0, 1fr));
@@ -8787,3 +8794,271 @@ td small {
     grid-template-columns: 1fr;
   }
 }
+
+/* Consulting Workflow Accelerators */
+.discovery-scribe-bar {
+  margin-bottom: 1rem;
+  padding: 14px 18px;
+  background: var(--paper-wash, #f3f5f3);
+  border: 1px solid var(--line);
+  border-radius: 4px;
+}
+
+.discovery-scribe-header {
+  display: flex;
+  justify-content: space-between;
+  align-items: center;
+}
+
+.discovery-scribe-header > div {
+  display: flex;
+  align-items: center;
+  gap: 8px;
+}
+
+.discovery-scribe-header strong {
+  font-size: 13px;
+  color: var(--survey-ink);
+}
+
+.discovery-scribe-header small {
+  color: var(--ink-soft);
+  font-size: 11px;
+}
+
+.discovery-scribe-form {
+  margin-top: 12px;
+}
+
+.discovery-scribe-inputs {
+  display: grid;
+  grid-template-columns: 160px 1.5fr 150px 1.2fr auto;
+  gap: 8px;
+  align-items: center;
+}
+
+.discovery-scribe-inputs input,
+.discovery-scribe-inputs select {
+  height: 36px;
+  padding: 0 12px;
+  font-family: inherit;
+  font-size: 12px;
+  color: var(--ink, #182b3d);
+  background: #ffffff;
+  border: 1px solid var(--line-strong, #a8b7b6);
+  border-radius: 4px;
+  outline: none;
+  box-sizing: border-box;
+  transition: border-color 0.15s ease, box-shadow 0.15s ease;
+}
+
+.discovery-scribe-inputs input:focus,
+.discovery-scribe-inputs select:focus {
+  border-color: var(--teal, #177369);
+  box-shadow: 0 0 0 2px var(--teal-soft, #d8eae5);
+}
+
+.discovery-scribe-inputs input::placeholder {
+  color: var(--ink-faint, #788994);
+  font-family: inherit;
+}
+
+@media (max-width: 900px) {
+  .discovery-scribe-inputs {
+    grid-template-columns: 1fr;
+  }
+}
+
+.production-intake-form {
+  display: grid;
+  gap: 10px;
+  margin: 0 0 14px;
+  padding: 14px 16px;
+  background: var(--paper-wash, #f3f5f3);
+  border: 1px solid var(--line);
+  border-radius: 4px;
+}
+
+.production-intake-form p {
+  margin: 0;
+  color: var(--ink-soft);
+  font-size: 11px;
+  line-height: 1.5;
+}
+
+.production-intake-staged {
+  margin-top: 10px;
+  padding-top: 10px;
+  border-top: 1px solid var(--line);
+}
+
+.production-intake-list {
+  list-style: none;
+  padding: 0;
+  margin: 8px 0;
+  display: grid;
+  gap: 6px;
+  max-height: 160px;
+  overflow-y: auto;
+}
+
+.production-intake-list li label {
+  display: flex;
+  align-items: center;
+  gap: 8px;
+  font-size: 11px;
+  cursor: pointer;
+}
+
+.production-accelerator-strip {
+  display: flex;
+  align-items: center;
+  justify-content: space-between;
+  gap: 12px;
+  margin: 10px 0 14px;
+  padding: 10px 14px;
+  background: var(--paper-wash, #f3f5f3);
+  border: 1px dashed var(--line);
+  border-radius: 4px;
+}
+
+.production-archetype-picker {
+  flex: 1;
+}
+
+.production-archetype-picker label {
+  display: flex;
+  align-items: center;
+  gap: 10px;
+  font-size: 11px;
+  margin: 0;
+}
+
+.production-intake-form textarea,
+.production-intake-form input,
+.production-intake-form select {
+  font-family: inherit;
+  font-size: 12px;
+  color: var(--ink, #182b3d);
+  background: #ffffff;
+  border: 1px solid var(--line-strong, #a8b7b6);
+  border-radius: 4px;
+  padding: 8px 12px;
+  box-sizing: border-box;
+}
+
+.production-archetype-picker select {
+  flex: 1;
+  max-width: 380px;
+  height: 32px;
+  padding: 0 10px;
+  font-family: inherit;
+  font-size: 11px;
+  color: var(--ink, #182b3d);
+  background: #ffffff;
+  border: 1px solid var(--line-strong, #a8b7b6);
+  border-radius: 4px;
+}
+
+/* Assessment Flight Path Stepper */
+.assessment-flight-path {
+  display: flex;
+  align-items: center;
+  justify-content: space-between;
+  gap: 1rem;
+  padding: 8px 24px;
+  background: var(--paper, #ffffff);
+  border-bottom: 1px solid var(--line, #e2e8f0);
+  position: sticky;
+  top: 57px;
+  z-index: 10;
+  box-shadow: 0 1px 2px rgba(0, 0, 0, 0.03);
+}
+
+.flight-path-assessment-tag {
+  display: flex;
+  align-items: center;
+  gap: 6px;
+  font-size: 11px;
+  color: var(--ink-soft);
+  white-space: nowrap;
+}
+
+.flight-path-steps {
+  display: flex;
+  align-items: center;
+  gap: 4px;
+}
+
+.flight-path-step {
+  display: inline-flex;
+  align-items: center;
+  gap: 6px;
+  padding: 4px 10px;
+  border: 1px solid transparent;
+  border-radius: 999px;
+  background: transparent;
+  color: var(--ink-soft);
+  font-size: 11px;
+  cursor: pointer;
+  transition: all 0.15s ease;
+}
+
+.flight-path-step:hover {
+  background: var(--paper-wash, #f1f5f9);
+  color: var(--survey-ink);
+}
+
+.flight-path-step.active {
+  background: var(--brand-wash, #e0f2fe);
+  color: var(--brand, #0369a1);
+  font-weight: 600;
+  border-color: rgba(3, 105, 161, 0.2);
+}
+
+.flight-path-step.completed {
+  color: var(--survey-ink);
+}
+
+.flight-path-step .step-num {
+  display: inline-flex;
+  align-items: center;
+  justify-content: center;
+  width: 18px;
+  height: 18px;
+  border-radius: 50%;
+  background: var(--line, #e2e8f0);
+  font-size: 10px;
+  font-weight: 700;
+}
+
+.flight-path-step.active .step-num {
+  background: var(--brand, #0369a1);
+  color: #ffffff;
+}
+
+.flight-path-step.completed .step-num {
+  background: #10b981;
+  color: #ffffff;
+}
+
+.flight-path-actions {
+  display: flex;
+  align-items: center;
+  gap: 8px;
+}
+
+@media (max-width: 960px) {
+  .assessment-flight-path {
+    flex-direction: column;
+    align-items: stretch;
+    gap: 8px;
+    padding: 8px 16px;
+  }
+  .flight-path-steps {
+    overflow-x: auto;
+    padding-bottom: 4px;
+  }
+}
+
+

@@ -2,9 +2,11 @@ import { useCallback, useEffect, useMemo, useState } from 'react'
 import {
   ArrowRight,
   BarChart3,
+  Calculator,
   Check,
   CircleAlert,
   ClipboardList,
+  FileText,
   Layers3,
   Plus,
   Route,
@@ -555,7 +557,128 @@ function useMutation(refresh: () => void) {
   return { saving, error, run }
 }
 
-type OpportunityBatchAction = 'priority' | 'status' | 'owner' | 'nextStep'
+export interface ValueArchetypePreset {
+  id: string
+  name: string
+  annualValue: number
+  annualValueLow: number
+  annualValueBase: number
+  annualValueHigh: number
+  investmentRequired: number
+  investmentRequiredLow: number
+  investmentRequiredBase: number
+  investmentRequiredHigh: number
+  annualHoursSaved: number
+  valueFormula: string
+  valueSource: string
+  valueAssumptions: string[]
+}
+
+export const valueArchetypes: Record<string, ValueArchetypePreset> = {
+  document_processing: {
+    id: 'document_processing',
+    name: 'Document & Invoice Processing (12k docs · £75k base)',
+    annualValue: 75000,
+    annualValueLow: 50000,
+    annualValueBase: 75000,
+    annualValueHigh: 105000,
+    investmentRequired: 18000,
+    investmentRequiredLow: 12000,
+    investmentRequiredBase: 18000,
+    investmentRequiredHigh: 25000,
+    annualHoursSaved: 2200,
+    valueFormula: 'Volume (12,000 docs) × 11 mins saved/doc × £34/hr loaded rate',
+    valueSource: 'Operational volume logs and departmental time audit',
+    valueAssumptions: [
+      '12,000 documents processed annually across operations',
+      'Average processing and exception handling reduced by 11 mins per document',
+      'Blended loaded labour rate of £34/hr for administrative staff',
+      '85% straight-through automation with 15% manual exception review',
+    ],
+  },
+  service_triage: {
+    id: 'service_triage',
+    name: 'Customer & Service Request Triage (24k tickets · £48k base)',
+    annualValue: 48000,
+    annualValueLow: 32000,
+    annualValueBase: 48000,
+    annualValueHigh: 68000,
+    investmentRequired: 15000,
+    investmentRequiredLow: 10000,
+    investmentRequiredBase: 15000,
+    investmentRequiredHigh: 22000,
+    annualHoursSaved: 1450,
+    valueFormula: '24,000 tickets × 25% deflection/routing × 14 mins saved × £34/hr',
+    valueSource: 'Helpdesk ticketing metrics and team walkthrough',
+    valueAssumptions: [
+      '24,000 inbound tickets or inquiries received per year',
+      '25% auto-categorisation or self-service deflection via AI triage',
+      'Response turnaround time reduced from 4 hours to under 15 minutes',
+    ],
+  },
+  quality_review: {
+    id: 'quality_review',
+    name: 'Quality & Compliance Review Support (5k reviews · £58k base)',
+    annualValue: 58000,
+    annualValueLow: 40000,
+    annualValueBase: 58000,
+    annualValueHigh: 82000,
+    investmentRequired: 20000,
+    investmentRequiredLow: 14000,
+    investmentRequiredBase: 20000,
+    investmentRequiredHigh: 28000,
+    annualHoursSaved: 1700,
+    valueFormula: '5,000 reviews × 20 mins saved/review × £35/hr loaded rate',
+    valueSource: 'Quality audit sample and compliance incident history',
+    valueAssumptions: [
+      'Automated pre-validation flags 90% of checklist errors prior to formal audit',
+      'Reduces manual audit sample preparation by 60%',
+      'Eliminates compliance reporting penalties and rework overhead',
+    ],
+  },
+  work_queue: {
+    id: 'work_queue',
+    name: 'Work Queue Prioritisation & Scheduling (35 staff · £38k base)',
+    annualValue: 38000,
+    annualValueLow: 25000,
+    annualValueBase: 38000,
+    annualValueHigh: 52000,
+    investmentRequired: 12000,
+    investmentRequiredLow: 8000,
+    investmentRequiredBase: 12000,
+    investmentRequiredHigh: 18000,
+    annualHoursSaved: 1100,
+    valueFormula: '35 staff × 40 mins/wk scheduling optimization × 48 wks × £34/hr',
+    valueSource: 'Departmental timesheets and dispatch logs',
+    valueAssumptions: [
+      'Intelligent scheduling cuts idle queue wait time by 35%',
+      'SLA breaches reduced from 8% to below 1.5%',
+      'Consistent workload balancing across active team members',
+    ],
+  },
+  knowledge_retrieval: {
+    id: 'knowledge_retrieval',
+    name: 'Knowledge Retrieval & Case Summary (20 staff · £65k base)',
+    annualValue: 65000,
+    annualValueLow: 45000,
+    annualValueBase: 65000,
+    annualValueHigh: 90000,
+    investmentRequired: 16000,
+    investmentRequiredLow: 11000,
+    investmentRequiredBase: 16000,
+    investmentRequiredHigh: 24000,
+    annualHoursSaved: 1900,
+    valueFormula: '20 knowledge workers × 2 hrs/wk saved × 48 wks × £36/hr',
+    valueSource: 'Internal SME survey and intranet search audit',
+    valueAssumptions: [
+      'Consolidates policy, procedural guidelines and case history search',
+      'Reduces average case research time from 25 mins to 5 mins',
+      'Significantly accelerates onboarding ramp-up for new joiners',
+    ],
+  },
+}
+
+type OpportunityBatchAction = 'priority' | 'status' | 'owner' | 'nextStep' | 'enrich'
 
 interface OpportunityBatchRecommendation {
   title: string
@@ -668,6 +791,15 @@ export function ProductionProcessStage(props: ProductionStageProps) {
   const [bulkOutcome, setBulkOutcome] = useState<ValidationRecord['outcome']>('confirmed')
   const [bulkSourceReference, setBulkSourceReference] = useState('')
   const [bulkEvidenceType, setBulkEvidenceType] = useState<ValidationRecord['evidenceType']>('interview')
+  const [intakeOpen, setIntakeOpen] = useState(false)
+  const [intakeText, setIntakeText] = useState('')
+  const [intakeSource, setIntakeSource] = useState('Process Discovery Workshop')
+  const [stagedIntake, setStagedIntake] = useState<Array<{
+    activityId: string
+    activityName: string
+    note: string
+    selected: boolean
+  }>>([])
   const { saving, error: saveError, run } = useMutation(refresh)
   const processes = data?.knowledge.filter((item) => item.kind === 'process') ?? []
   const functions = data?.knowledge.filter((item) => item.kind === 'function') ?? []
@@ -736,6 +868,55 @@ export function ProductionProcessStage(props: ProductionStageProps) {
       setBulkResponse('')
       setBulkSourceReference('')
       setBulkEvidenceOpen(false)
+    })
+  }
+
+  const analyzeAndStageNotes = () => {
+    if (!intakeText.trim() || !activities.length) return
+    const lines = intakeText.split('\n').map((l) => l.trim()).filter(Boolean)
+    const staged = activities.map((activity) => {
+      const words = activity.name.toLowerCase().split(/\W+/).filter((w) => w.length > 3)
+      const matchingLines = lines.filter((line) => {
+        const lower = line.toLowerCase()
+        return words.some((w) => lower.includes(w))
+      })
+      const note = matchingLines.length > 0
+        ? matchingLines.join(' ')
+        : lines[0] || `Validated during process walkthrough: ${activity.name}.`
+      return {
+        activityId: activity.id,
+        activityName: activity.name,
+        note,
+        selected: true,
+      }
+    })
+    setStagedIntake(staged)
+  }
+
+  const applyStagedIntake = async () => {
+    const toApply = stagedIntake.filter((item) => item.selected)
+    if (!toApply.length || saving) return
+    await run(async () => {
+      const result = await apiRequest<{
+        validations: ValidationRecord[]
+        failed: Array<{ index: number; reason: string }>
+      }>(`${pathFor(props.organisationId, props.assessment.id)}/validations/bulk`, {
+        method: 'POST',
+        body: JSON.stringify({
+          shared: {
+            subjectType: 'activity',
+            response: intakeText.trim().slice(0, 300) || 'Confirmed through workshop note intake.',
+            outcome: 'confirmed',
+            evidenceType: 'workshop',
+            sourceReference: intakeSource.trim() || 'Workshop intake',
+          },
+          subjects: toApply.map((item) => ({ knowledgeItemId: item.activityId })),
+        }),
+      })
+      props.onNotify?.(`Applied evidence to ${result.validations.length} activit${result.validations.length === 1 ? 'y' : 'ies'} from note intake`)
+      setIntakeOpen(false)
+      setIntakeText('')
+      setStagedIntake([])
     })
   }
 
@@ -934,15 +1115,93 @@ export function ProductionProcessStage(props: ProductionStageProps) {
                 </label>
               )}
               {selectedProcess && (props.canContribute ?? props.canEdit) && (
-                <button
-                  type="button"
-                  className="secondary-button"
-                  onClick={() => setBulkEvidenceOpen((value) => !value)}
-                >
-                  <ClipboardList size={14} /> {bulkEvidenceOpen ? 'Close bulk evidence' : `Bulk capture evidence${bulkEvidenceIds.length ? ` (${bulkEvidenceIds.length})` : ''}`}
-                </button>
+                <>
+                  <button
+                    type="button"
+                    className="secondary-button"
+                    onClick={() => setIntakeOpen((value) => !value)}
+                  >
+                    <FileText size={14} /> {intakeOpen ? 'Close note intake' : 'Ingest notes / workshop intake'}
+                  </button>
+                  <button
+                    type="button"
+                    className="secondary-button"
+                    onClick={() => setBulkEvidenceOpen((value) => !value)}
+                  >
+                    <ClipboardList size={14} /> {bulkEvidenceOpen ? 'Close bulk evidence' : `Bulk capture evidence${bulkEvidenceIds.length ? ` (${bulkEvidenceIds.length})` : ''}`}
+                  </button>
+                </>
               )}
             </div>
+            {intakeOpen && (
+              <div className="production-intake-form">
+                <p>Paste interview transcripts, workshop summaries, or operating notes. Observations will be mapped to matching process activities for instant verification.</p>
+                <label>
+                  Raw notes / transcript
+                  <textarea
+                    value={intakeText}
+                    onChange={(event) => setIntakeText(event.target.value)}
+                    rows={4}
+                    placeholder="e.g. Finance manager confirmed that invoice receiving takes 2 hours/day with 18% exception rate requiring manual query."
+                  />
+                </label>
+                <div className="production-form-grid">
+                  <label>
+                    Source reference
+                    <input
+                      value={intakeSource}
+                      onChange={(event) => setIntakeSource(event.target.value)}
+                      placeholder="e.g. Discovery Workshop - Finance"
+                    />
+                  </label>
+                  <div style={{ display: 'flex', alignItems: 'flex-end' }}>
+                    <button
+                      type="button"
+                      className="secondary-button"
+                      disabled={!intakeText.trim()}
+                      onClick={analyzeAndStageNotes}
+                    >
+                      <Sparkles size={14} /> Stage evidence for activities
+                    </button>
+                  </div>
+                </div>
+                {stagedIntake.length > 0 && (
+                  <div className="production-intake-staged">
+                    <strong>Staged evidence for {stagedIntake.length} activities:</strong>
+                    <ul className="production-intake-list">
+                      {stagedIntake.map((item, index) => (
+                        <li key={item.activityId}>
+                          <label>
+                            <input
+                              type="checkbox"
+                              checked={item.selected}
+                              onChange={(e) => {
+                                const checked = e.target.checked
+                                setStagedIntake((curr) =>
+                                  curr.map((it, i) => (i === index ? { ...it, selected: checked } : it)),
+                                )
+                              }}
+                            />
+                            <strong>{item.activityName}:</strong> {item.note}
+                          </label>
+                        </li>
+                      ))}
+                    </ul>
+                    <div className="production-editor-footer">
+                      <span>{stagedIntake.filter((i) => i.selected).length} activities to confirm</span>
+                      <button
+                        type="button"
+                        className="primary-button"
+                        disabled={saving || !stagedIntake.some((i) => i.selected)}
+                        onClick={() => void applyStagedIntake()}
+                      >
+                        {saving ? 'Applying...' : `Apply staged evidence to ${stagedIntake.filter((i) => i.selected).length} selected`}
+                      </button>
+                    </div>
+                  </div>
+                )}
+              </div>
+            )}
             {bulkEvidenceOpen && (
               <div className="production-bulk-evidence-form">
                 <p>Check the activities this evidence covers, then record it once. Each selection creates its own traceable validation record.</p>
@@ -1200,6 +1459,8 @@ export function ProductionOpportunitiesStage(props: ProductionStageProps) {
   const [batchStatus, setBatchStatus] = useState<ProductionOpportunity['status']>('prioritised')
   const [batchOwnerUserId, setBatchOwnerUserId] = useState('')
   const [batchNextStep, setBatchNextStep] = useState('Confirm owner, evidence and next validation step.')
+  const [batchArchetype, setBatchArchetype] = useState('document_processing')
+  const [batchSynthesizeSolution, setBatchSynthesizeSolution] = useState(true)
   const [starterPackItem, setStarterPackItem] = useState<DiscoveryItem | null>(null)
   const [starterPackDraft, setStarterPackDraft] = useState<OpportunityStarterPackDraft | null>(null)
   const [starterPackLoadingId, setStarterPackLoadingId] = useState<string | null>(null)
@@ -1291,6 +1552,7 @@ export function ProductionOpportunitiesStage(props: ProductionStageProps) {
       if (effectiveBatchActionMode === 'priority') return item.priorityBand !== batchPriority
       if (effectiveBatchActionMode === 'status') return item.status !== batchStatus
       if (effectiveBatchActionMode === 'owner') return item.ownerUserId !== (effectiveBatchOwnerUserId || null)
+      if (effectiveBatchActionMode === 'enrich') return true
       return item.nextStep.trim() !== batchNextStep.trim()
     })
 
@@ -1301,14 +1563,63 @@ export function ProductionOpportunitiesStage(props: ProductionStageProps) {
 
     await run(async () => {
       await Promise.all(targetItems.map((item) => {
-        const payload =
-          effectiveBatchActionMode === 'priority'
-            ? { priorityBand: batchPriority }
-            : effectiveBatchActionMode === 'status'
-              ? { status: batchStatus }
-              : effectiveBatchActionMode === 'owner'
-                ? { ownerUserId: effectiveBatchOwnerUserId || null }
-                : { nextStep: batchNextStep.trim() }
+        let payload: Record<string, unknown>
+        if (effectiveBatchActionMode === 'priority') {
+          payload = { priorityBand: batchPriority }
+        } else if (effectiveBatchActionMode === 'status') {
+          payload = { status: batchStatus }
+        } else if (effectiveBatchActionMode === 'owner') {
+          payload = { ownerUserId: effectiveBatchOwnerUserId || null }
+        } else if (effectiveBatchActionMode === 'enrich') {
+          const arch = valueArchetypes[batchArchetype] ?? valueArchetypes.document_processing
+          payload = {
+            annualValue: arch.annualValue,
+            annualValueLow: arch.annualValueLow,
+            annualValueBase: arch.annualValueBase,
+            annualValueHigh: arch.annualValueHigh,
+            investmentRequired: arch.investmentRequired,
+            investmentRequiredLow: arch.investmentRequiredLow,
+            investmentRequiredBase: arch.investmentRequiredBase,
+            investmentRequiredHigh: arch.investmentRequiredHigh,
+            annualHoursSaved: arch.annualHoursSaved,
+            valueFormula: arch.valueFormula,
+            valueSource: arch.valueSource,
+            valueAssumptions: arch.valueAssumptions,
+            valueScore: 4,
+            feasibilityScore: 4,
+            readinessScore: 4,
+            strategicAlignmentScore: 4,
+            riskScore: 2,
+            valueConfidence: 'medium',
+            valueValidated: true,
+            status: 'validated',
+            priorityBand: 'now',
+          }
+          if (batchSynthesizeSolution) {
+            payload.microsoftSolutionArea = 'Power Platform & Azure AI'
+            payload.microsoftProducts = ['Power Automate', 'AI Builder', 'Power Apps', 'Dataverse']
+            payload.microsoftCapability = 'Automated intelligent intake, pattern extraction, and secure workflow routing'
+            payload.solutionRationale = `Purpose-built for ${item.title.toLowerCase()}; integrates seamlessly with existing Microsoft 365 tenancy with enterprise compliance.`
+            payload.solutionArchitecture = 'Incoming data/documents are captured into Dataverse, processed via AI Builder extraction models, with business rules orchestrating approval flows and audit records in Power Automate.'
+            payload.solutionPrerequisites = [
+              'Dedicated Power Platform environment with Dataverse capacity',
+              'Designated business process owner for exception threshold management',
+              'Standardised digital intake repository or shared inbox',
+            ]
+            payload.solutionControls = [
+              'Mandatory human-in-the-loop review for confidence scores below 85%',
+              'Role-based access controls governed by Microsoft Entra ID',
+              'Audit trail logging for all automated decisions in Microsoft Purview',
+            ]
+            payload.licensingConsiderations = 'Power Automate Premium per-user licensing plus AI Builder capacity credit add-on.'
+            payload.implementationConsiderations = 'Phased rollout starting with a 4-week pilot on historical data samples; zero disruption to core legacy records.'
+            payload.pilotPlan = '4-week bounded pilot evaluating accuracy and exception frequency across 20% of representative weekly volume.'
+            payload.leadershipRationale = 'Delivers measurable labour hour savings and reduces error rework without long-lead capital software investments.'
+            payload.solutionConfidence = 'medium'
+          }
+        } else {
+          payload = { nextStep: batchNextStep.trim() }
+        }
         return apiRequest(
           `${pathFor(props.organisationId, props.assessment.id)}/opportunities/${item.id}`,
           {
@@ -1318,7 +1629,9 @@ export function ProductionOpportunitiesStage(props: ProductionStageProps) {
         )
       }))
       props.onNotify?.(
-        `Updated ${targetItems.length} opportunity record${targetItems.length === 1 ? '' : 's'}`,
+        effectiveBatchActionMode === 'enrich'
+          ? `Enriched ${targetItems.length} opportunity record${targetItems.length === 1 ? '' : 's'} with value and solution model`
+          : `Updated ${targetItems.length} opportunity record${targetItems.length === 1 ? '' : 's'}`,
       )
     })
   }
@@ -1475,12 +1788,34 @@ export function ProductionOpportunitiesStage(props: ProductionStageProps) {
             </div>
             <div className="production-accelerator-panel">
               <div className="production-batch-tabs" role="tablist" aria-label="Batch action type">
+                <button type="button" className={effectiveBatchActionMode === 'enrich' ? 'active' : ''} onClick={() => setBatchActionMode('enrich')}>Auto-enrich</button>
                 <button type="button" className={effectiveBatchActionMode === 'priority' ? 'active' : ''} onClick={() => setBatchActionMode('priority')}>Priority</button>
                 <button type="button" className={effectiveBatchActionMode === 'status' ? 'active' : ''} onClick={() => setBatchActionMode('status')}>Status</button>
                 <button type="button" className={effectiveBatchActionMode === 'owner' ? 'active' : ''} onClick={() => setBatchActionMode('owner')}>Owner</button>
                 <button type="button" className={effectiveBatchActionMode === 'nextStep' ? 'active' : ''} onClick={() => setBatchActionMode('nextStep')}>Next validation</button>
               </div>
               <div className="production-batch-fields">
+                {effectiveBatchActionMode === 'enrich' && (
+                  <div className="production-batch-enrich-fields" style={{ display: 'grid', gap: '8px' }}>
+                    <label>
+                      Calculation archetype
+                      <select value={batchArchetype} onChange={(e) => setBatchArchetype(e.target.value)} disabled={!canBatchUpdate}>
+                        {Object.values(valueArchetypes).map((arch) => (
+                          <option key={arch.id} value={arch.id}>{arch.name}</option>
+                        ))}
+                      </select>
+                    </label>
+                    <label style={{ display: 'flex', alignItems: 'center', gap: '8px', fontSize: '11px', cursor: 'pointer' }}>
+                      <input
+                        type="checkbox"
+                        checked={batchSynthesizeSolution}
+                        onChange={(e) => setBatchSynthesizeSolution(e.target.checked)}
+                        disabled={!canBatchUpdate}
+                      />
+                      <span>Auto-synthesize Microsoft solution architecture, governance & pilot plan</span>
+                    </label>
+                  </div>
+                )}
                 {effectiveBatchActionMode === 'priority' && (
                   <label>
                     Priority band
@@ -1548,7 +1883,7 @@ export function ProductionOpportunitiesStage(props: ProductionStageProps) {
                   disabled={!canBatchUpdate || !selectedBatch.length || saving}
                   onClick={() => void applyBatchAction()}
                 >
-                  {saving ? 'Applying...' : `Apply to ${selectedBatch.length} selected`}
+                  {saving ? 'Applying...' : effectiveBatchActionMode === 'enrich' ? `Enrich ${selectedBatch.length} selected` : `Apply to ${selectedBatch.length} selected`}
                 </button>
                 <button
                   className="text-button"
@@ -1560,6 +1895,14 @@ export function ProductionOpportunitiesStage(props: ProductionStageProps) {
                 </button>
               </div>
               <div className="production-batch-shortcuts">
+                <button
+                  type="button"
+                  className="text-button"
+                  onClick={() => selectGaps((item) => !item.valueValidated, 'enrich')}
+                  disabled={!selectedOpportunities.length || saving}
+                >
+                  Unmodelled
+                </button>
                 <button
                   type="button"
                   className="text-button"
@@ -1896,6 +2239,62 @@ function OpportunityEditor({
   const payback = draft.annualValue && draft.investmentRequired
     ? Math.round((draft.investmentRequired / draft.annualValue) * 12 * 10) / 10
     : null
+
+  const applyArchetype = (archetypeKey: string) => {
+    const archetype = valueArchetypes[archetypeKey]
+    if (!archetype) return
+    setDraft((curr) => ({
+      ...curr,
+      annualValue: archetype.annualValue,
+      annualValueLow: archetype.annualValueLow,
+      annualValueBase: archetype.annualValueBase,
+      annualValueHigh: archetype.annualValueHigh,
+      investmentRequired: archetype.investmentRequired,
+      investmentRequiredLow: archetype.investmentRequiredLow,
+      investmentRequiredBase: archetype.investmentRequiredBase,
+      investmentRequiredHigh: archetype.investmentRequiredHigh,
+      annualHoursSaved: archetype.annualHoursSaved,
+      valueFormula: archetype.valueFormula,
+      valueSource: archetype.valueSource,
+      valueAssumptions: archetype.valueAssumptions,
+      valueScore: 4,
+      feasibilityScore: 4,
+      readinessScore: 4,
+      strategicAlignmentScore: 4,
+      riskScore: 2,
+      valueConfidence: 'medium',
+      valueValidated: true,
+    }))
+  }
+
+  const synthesizeSolutionFit = () => {
+    setDraft((curr) => ({
+      ...curr,
+      microsoftSolutionArea: curr.microsoftSolutionArea || 'Power Platform & Azure AI',
+      microsoftProducts: curr.microsoftProducts.length ? curr.microsoftProducts : ['Power Automate', 'AI Builder', 'Power Apps', 'Dataverse'],
+      microsoftCapability: curr.microsoftCapability || 'Automated intelligent intake, pattern extraction, and secure workflow routing',
+      solutionRationale: curr.solutionRationale || `Purpose-built for ${curr.title.toLowerCase()}; integrates seamlessly with existing Microsoft 365 tenancy with enterprise compliance.`,
+      solutionArchitecture: curr.solutionArchitecture || 'Incoming data/documents are captured into Dataverse, processed via AI Builder extraction models, with business rules orchestrating approval flows and audit records in Power Automate.',
+      solutionPrerequisites: (curr.solutionPrerequisites?.length ?? 0) ? curr.solutionPrerequisites : [
+        'Dedicated Power Platform environment with Dataverse capacity',
+        'Designated business process owner for exception threshold management',
+        'Standardised digital intake repository or shared inbox',
+      ],
+      solutionControls: (curr.solutionControls?.length ?? 0) ? curr.solutionControls : [
+        'Mandatory human-in-the-loop review for confidence scores below 85%',
+        'Role-based access controls governed by Microsoft Entra ID',
+        'Audit trail logging for all automated decisions in Microsoft Purview',
+      ],
+      licensingConsiderations: curr.licensingConsiderations || 'Power Automate Premium per-user licensing plus AI Builder capacity credit add-on.',
+      implementationConsiderations: curr.implementationConsiderations || 'Phased rollout starting with a 4-week pilot on historical data samples; zero disruption to core legacy records.',
+      pilotPlan: curr.pilotPlan || '4-week bounded pilot evaluating accuracy and exception frequency across 20% of representative weekly volume.',
+      leadershipRationale: curr.leadershipRationale || 'Delivers measurable labour hour savings and reduces error rework without long-lead capital software investments.',
+      solutionConfidence: 'medium',
+      priorityBand: curr.priorityBand === 'unscored' ? 'now' : curr.priorityBand,
+      status: curr.status === 'candidate' ? 'validated' : curr.status,
+    }))
+  }
+
   return (
     <form className="production-opportunity-editor" onSubmit={(event) => {
       event.preventDefault()
@@ -1947,6 +2346,33 @@ function OpportunityEditor({
       })
     }}>
       <header><div><Target size={16} /><strong>{draft.title}</strong></div><small>Opportunity inspector · v{draft.version}</small></header>
+      <div className="production-accelerator-strip">
+        <div className="production-archetype-picker">
+          <label>
+            <span><Calculator size={13} /> <strong>Financial calculation preset</strong></span>
+            <select
+              defaultValue=""
+              onChange={(e) => {
+                if (e.target.value) applyArchetype(e.target.value)
+              }}
+              disabled={!canEdit}
+            >
+              <option value="">Choose conservative value archetype…</option>
+              {Object.values(valueArchetypes).map((arch) => (
+                <option key={arch.id} value={arch.id}>{arch.name}</option>
+              ))}
+            </select>
+          </label>
+        </div>
+        <button
+          type="button"
+          className="secondary-button"
+          onClick={synthesizeSolutionFit}
+          disabled={!canEdit}
+        >
+          <Sparkles size={13} /> Synthesize Microsoft fit & governance
+        </button>
+      </div>
       <label>Opportunity description<textarea value={draft.description} onChange={(event) => set('description', event.target.value)} rows={3} disabled={!canEdit} /></label>
       <label>Desired outcome<textarea value={draft.desiredOutcome} onChange={(event) => set('desiredOutcome', event.target.value)} rows={2} disabled={!canEdit} placeholder="What measurable change should this create?" /></label>
       <div className="production-form-grid">

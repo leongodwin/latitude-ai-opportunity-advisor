@@ -92,6 +92,7 @@ export function DecisionRoom({ organisationId, assessment, onNavigate }: Decisio
   const [artifactUri, setArtifactUri] = useState('')
   const [governing, setGoverning] = useState(false)
   const [composing, setComposing] = useState(false)
+  const [remediating, setRemediating] = useState(false)
 
   useEffect(() => {
     let cancelled = false
@@ -167,6 +168,37 @@ export function DecisionRoom({ organisationId, assessment, onNavigate }: Decisio
       setError(composeError instanceof Error ? composeError.message : 'Roadmap and decision asks could not be composed.')
     } finally {
       setComposing(false)
+    }
+  }
+
+  const generateRemediationAsks = async () => {
+    if (remediating || !data) return
+    setRemediating(true)
+    try {
+      const openGates = (data.readiness.gates ?? []).filter((g) => !g.passed)
+      const asks = openGates.map((gate) => {
+        if (gate.id === 'evidence') return 'Conduct 30-min process owner walkthrough to confirm evidence for unverified activities'
+        if (gate.id === 'owners') return 'Appoint accountable department business owners for candidate opportunities'
+        if (gate.id === 'value') return 'Request finance controller review to validate low, base, and high outcome assumptions'
+        if (gate.id === 'solutions') return 'Confirm Microsoft architecture prerequisites and licensing with enterprise IT'
+        if (gate.id === 'roadmap') return 'Review and validate milestone dates and pilot scope with steering committee'
+        return `Governance follow-up required: ${gate.label} - ${gate.detail}`
+      })
+
+      if (asks.length > 0) {
+        await apiRequest(`${pathFor(organisationId, assessment.id)}/roadmap-composer/apply`, {
+          method: 'POST',
+          body: JSON.stringify({
+            opportunityIds: [],
+            decisionAsks: asks,
+          }),
+        })
+        setRefreshKey((v) => v + 1)
+      }
+    } catch (err) {
+      setError(err instanceof Error ? err.message : 'Could not generate remediation asks')
+    } finally {
+      setRemediating(false)
     }
   }
 
@@ -416,6 +448,13 @@ export function DecisionRoom({ organisationId, assessment, onNavigate }: Decisio
           <div className="decision-room-card-footer">
             <button className="secondary-button" disabled={composing || !opportunities.length} onClick={() => void composeRoadmapAndAsks()}>
               <Sparkles size={14} /> {composing ? 'Composing...' : 'Compose roadmap & decision asks'}
+            </button>
+            <button
+              className="secondary-button"
+              disabled={remediating || !opportunities.length}
+              onClick={() => void generateRemediationAsks()}
+            >
+              <Target size={14} /> {remediating ? 'Generating asks...' : 'Auto-generate remediation asks for open gates'}
             </button>
           </div>
         </section>

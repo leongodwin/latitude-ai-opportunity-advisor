@@ -89,6 +89,9 @@ export function SharedReports({
   const [error, setError] = useState<string | null>(null)
   const [preparationTasks, setPreparationTasks] = useState<PreparationTask[]>([])
   const [decisionAsks, setDecisionAsks] = useState<DecisionAsk[]>([])
+  const [editingText, setEditingText] = useState(false)
+  const [editedSummary, setEditedSummary] = useState('')
+  const [savingEdits, setSavingEdits] = useState(false)
 
   const loadReports = useCallback(async () => {
     setLoading(true)
@@ -240,7 +243,40 @@ export function SharedReports({
           : 'The report could not be finalised',
       )
     }
+  }
 
+  const saveReportEdits = async () => {
+    if (!selected) return
+    setSavingEdits(true)
+    try {
+      const updatedSections = {
+        ...selected.sections,
+        executiveSummary: editedSummary,
+      }
+      const result = await apiRequest<{ report: SharedReport }>(
+        `/api/organisations/${organisationId}/reports/${selected.id}`,
+        {
+          method: 'PATCH',
+          body: JSON.stringify({
+            sections: updatedSections,
+            expectedVersion: selected.version,
+          }),
+        },
+      )
+      setReports((current) =>
+        current.map((report) =>
+          report.id === result.report.id ? { ...report, ...result.report } : report,
+        ),
+      )
+      setEditingText(false)
+      onNotify('Saved changes to executive report narrative')
+    } catch (saveError) {
+      setError(
+        saveError instanceof Error ? saveError.message : 'Could not save report edits',
+      )
+    } finally {
+      setSavingEdits(false)
+    }
   }
 
   const updatePreparationTask = async (
@@ -410,6 +446,37 @@ export function SharedReports({
                   <span>Profile<strong>v{selected.profileVersion ?? reportContext?.baseline.profileVersion ?? '—'}</strong></span>
                   <span>Model route<strong>{selected.model ?? 'Not recorded'}</strong></span>
                 </div>
+                {selected.status === 'draft' && (
+                  <div className="report-draft-toolbar" style={{ marginTop: '1rem', display: 'flex', gap: '8px', flexWrap: 'wrap' }}>
+                    <button
+                      type="button"
+                      className="secondary-button"
+                      onClick={() => {
+                        setEditedSummary(selected.sections.executiveSummary)
+                        setEditingText((curr) => !curr)
+                      }}
+                    >
+                      <Sparkles size={14} /> {editingText ? 'Cancel inline editing' : 'Inline polish / edit narrative'}
+                    </button>
+                    {editingText && (
+                      <button
+                        type="button"
+                        className="primary-button"
+                        disabled={savingEdits}
+                        onClick={() => void saveReportEdits()}
+                      >
+                        {savingEdits ? 'Saving changes…' : 'Save narrative changes'}
+                      </button>
+                    )}
+                    <button
+                      type="button"
+                      className="secondary-button"
+                      onClick={() => void finaliseReport()}
+                    >
+                      <Check size={14} /> Mark report final
+                    </button>
+                  </div>
+                )}
               </div>
             </header>
 
@@ -441,7 +508,35 @@ export function SharedReports({
                 <small>TRACEABLE SYNTHESIS</small>
               </div>
               <h2>What the current evidence supports</h2>
-              <p className="report-lead">{selected.sections.executiveSummary}</p>
+              {editingText ? (
+                <div style={{ marginTop: '0.8rem', display: 'grid', gap: '8px' }}>
+                  <textarea
+                    value={editedSummary}
+                    onChange={(e) => setEditedSummary(e.target.value)}
+                    rows={6}
+                    style={{ width: '100%', padding: '10px', fontSize: '13px', lineHeight: '1.6', borderRadius: '4px', border: '1px solid var(--line)' }}
+                  />
+                  <div style={{ display: 'flex', gap: '8px' }}>
+                    <button
+                      type="button"
+                      className="primary-button"
+                      disabled={savingEdits}
+                      onClick={() => void saveReportEdits()}
+                    >
+                      {savingEdits ? 'Saving…' : 'Save summary edits'}
+                    </button>
+                    <button
+                      type="button"
+                      className="text-button"
+                      onClick={() => setEditingText(false)}
+                    >
+                      Cancel
+                    </button>
+                  </div>
+                </div>
+              ) : (
+                <p className="report-lead">{selected.sections.executiveSummary}</p>
+              )}
               <div className="report-finding-band">
                 <div>
                   <strong>{recommendations.length}</strong>

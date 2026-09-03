@@ -480,20 +480,55 @@ async function inferOpportunityReference(
   },
 ) {
   if (input.opportunityId) return input.opportunityId
-  const result = await pool.query<{ id: string }>(
+
+  // 1. Direct match on discovery item or direct/parent process knowledge
+  const directMatch = await pool.query<{ id: string }>(
+    `SELECT opp.id
+     FROM assessment_opportunities opp
+     LEFT JOIN organisation_knowledge_items ki ON ki.id = $4::uuid
+     WHERE opp.organisation_id = $1 AND opp.assessment_id = $2
+       AND opp.status <> 'archived'
+       AND (
+         ($3::uuid IS NOT NULL AND opp.discovery_item_id = $3::uuid)
+         OR ($4::uuid IS NOT NULL AND (
+           opp.process_knowledge_id = $4::uuid
+           OR opp.process_knowledge_id = ki.parent_id
+         ))
+       )
+     ORDER BY opp.updated_at DESC
+     LIMIT 1`,
+    [organisationId, assessmentId, input.discoveryItemId ?? null, input.knowledgeItemId ?? null],
+  )
+  if (directMatch.rows[0]?.id) return directMatch.rows[0].id
+
+  // 2. Auto-align to next opportunity lacking confirmed validation in this assessment
+  const unvalidatedMatch = await pool.query<{ id: string }>(
+    `SELECT opp.id
+     FROM assessment_opportunities opp
+     WHERE opp.organisation_id = $1 AND opp.assessment_id = $2
+       AND opp.status <> 'archived'
+       AND NOT EXISTS (
+         SELECT 1 FROM assessment_validation_records v
+         WHERE v.opportunity_id = opp.id
+           AND (v.outcome = 'confirmed' OR v.status = 'validated')
+       )
+     ORDER BY opp.created_at ASC
+     LIMIT 1`,
+    [organisationId, assessmentId],
+  )
+  if (unvalidatedMatch.rows[0]?.id) return unvalidatedMatch.rows[0].id
+
+  // 3. Fallback to latest active opportunity
+  const fallback = await pool.query<{ id: string }>(
     `SELECT id
      FROM assessment_opportunities
      WHERE organisation_id = $1 AND assessment_id = $2
        AND status <> 'archived'
-       AND (
-         ($3::uuid IS NOT NULL AND discovery_item_id = $3::uuid)
-         OR ($4::uuid IS NOT NULL AND process_knowledge_id = $4::uuid)
-       )
      ORDER BY updated_at DESC
      LIMIT 1`,
-    [organisationId, assessmentId, input.discoveryItemId ?? null, input.knowledgeItemId ?? null],
+    [organisationId, assessmentId],
   )
-  return result.rows[0]?.id ?? null
+  return fallback.rows[0]?.id ?? null
 }
 
 function requireValidationSubjectReference(

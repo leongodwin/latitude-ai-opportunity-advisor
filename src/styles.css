@@ -8714,7 +8714,10 @@ td small {
   .blueprint-sprint-grid,
   .report-finding-band,
   .report-pack-grid,
-  .report-ledger-row {
+  .report-ledger-row,
+  .pilot-metrics-table,
+  .licensing-card,
+  .signoff-card {
     break-inside: avoid !important;
     page-break-inside: avoid !important;
   }
@@ -9846,6 +9849,320 @@ td small {
   font-size: 11px;
   color: var(--ink-soft, #475569);
   line-height: 1.45;
+}
+
+/* Operational Pilot KPI Scorecard */
+.report-pilot-metrics {
+  margin: 20px 0;
+  background: var(--paper, #ffffff);
+  border: 1px solid var(--line-strong, #cbd5e1);
+  border-radius: 8px;
+  box-shadow: 0 4px 12px rgba(15, 23, 42, 0.04);
+  box-sizing: border-box;
+  max-width: 100%;
+  overflow: hidden;
+}
+
+.pilot-metrics-table-wrapper {
+  overflow-x: auto;
+}
+
+.pilot-metrics-table {
+  width: 100%;
+  border-collapse: collapse;
+  font-size: 12px;
+  text-align: left;
+}
+
+.pilot-metrics-table th {
+  padding: 12px 14px;
+  background: var(--paper-wash, #f8fafc);
+  border-bottom: 2px solid var(--line, #e2e8f0);
+  font-size: 10px;
+  font-weight: 700;
+  text-transform: uppercase;
+  letter-spacing: 0.05em;
+  color: var(--ink-soft, #64748b);
+}
+
+.pilot-metrics-table td {
+  padding: 12px 14px;
+  border-bottom: 1px solid var(--line, #e2e8f0);
+  vertical-align: top;
+}
+
+.pilot-metrics-table td strong {
+  display: block;
+  font-size: 12px;
+  color: var(--ink-deep, #0f172a);
+}
+
+.pilot-metrics-table td small {
+  display: block;
+  font-size: 10px;
+  color: var(--ink-soft, #64748b);
+  margin-top: 2px;
+}
+
+.metric-baseline {
+  color: #64748b;
+  font-weight: 500;
+}
+
+.metric-pilot strong {
+  color: #0369a1 !important;
+}
+
+.metric-status-pill {
+  display: inline-block;
+  padding: 2px 6px;
+  background: #e0f2fe;
+  color: #0369a1;
+  border-radius: 999px;
+  font-size: 9px;
+  font-weight: 700;
+  text-transform: uppercase;
+  margin-top: 4px;
+}
+
+.metric-scale {
+  color: #15803d;
+  font-weight: 600;
+}
+
+.metric-protocol small {
+  color: #475569;
+  line-height: 1.35;
+}
+
+/* Enterprise Licensing & Procurement Checklist */
+.report-licensing-prerequisites {
+  margin: 20px 0;
+}
+
+.licensing-grid {
+  display: grid;
+  grid-template-columns: repeat(auto-fit, minmax(280px, 1fr));
+  gap: 14px;
+}
+
+.licensing-card {
+  background: var(--paper, #ffffff);
+  border: 1px solid var(--line, #cbd5e1);
+  border-radius: 6px;
+  padding: 16px;
+  box-shadow: 0 1px 4px rgba(15, 23, 42, 0.03);
+  display: flex;
+  flex-direction: column;
+  box-sizing: border-box;
+}
+
+.licensing-card-header {
+  display: flex;
+  justify-content: space-between;
+  align-items: flex-start;
+  gap: 8px;
+  margin-bottom: 12px;
+}
+
+.licensing-title-group strong {
+  display: block;
+  font-size: 13px;
+  color: var(--ink-deep, #0f172a);
+}
+
+.licensing-title-group small {
+  display: block;
+  font-size: 10px;
+  color: #0369a1;
+  font-weight: 600;
+  margin-top: 2px;
+}
+
+.licensing-status-pill {
+  padding: 2px 7px;
+  border-radius: 999px;
+  font-size: 9px;
+  font-weight: 700;
+  text-transform: uppercase;
+  letter-spacing: 0.04em;
+  white-space: nowrap;
+}
+
+.licensing-status-pill.success {
+  background: #dcfce7;
+  color: #166534;
+}
+
+.licensing-status-pill.info {
+  background: #e0f2fe;
+  color: #0369a1;
+}
+
+.licensing-details {
+  display: grid;
+  gap: 6px;
+  padding: 10px 0;
+  border-top: 1px solid var(--line, #f1f5f9);
+  border-bottom: 1px solid var(--line, #f1f5f9);
+  margin-bottom: 10px;
+}
+
+.licensing-details div {
+  display: flex;
+  justify-content: space-between;
+  font-size: 11px;
+}
+
+.licensing-details span {
+  color: var(--ink-soft, #64748b);
+}
+
+.licensing-details strong {
+  color: var(--ink-deep, #0f172a);
+  font-weight: 600;
+}
+
+.licensing-notes {
+  margin: 0;
+  font-size: 11px;
+  color: var(--ink, #475569);
+  line-height: 1.45;
+}
+
+/* Executive Sign-Off & Governance Register */
+.report-executive-signoff {
+  margin: 24px 0;
+  background: var(--paper, #ffffff);
+  border: 1px solid var(--line-strong, #cbd5e1);
+  border-radius: 8px;
+  box-shadow: 0 4px 12px rgba(15, 23, 42, 0.04);
+  box-sizing: border-box;
+  max-width: 100%;
+  padding: 22px;
+}
+
+.signoff-summary-banner {
+  background: #f0fdf4;
+  border: 1px solid #86efac;
+  border-radius: 6px;
+  padding: 14px 16px;
+  margin-bottom: 20px;
+}
+
+.signoff-status-badge {
+  display: inline-block;
+  font-size: 11px;
+  font-weight: 800;
+  color: #15803d;
+  letter-spacing: 0.05em;
+  margin-bottom: 4px;
+}
+
+.signoff-summary-banner p {
+  margin: 0;
+  font-size: 12px;
+  color: #166534;
+}
+
+.signoff-grid {
+  display: grid;
+  grid-template-columns: repeat(auto-fit, minmax(280px, 1fr));
+  gap: 16px;
+}
+
+.signoff-card {
+  background: var(--paper-wash, #f8fafc);
+  border: 1px solid var(--line, #cbd5e1);
+  border-radius: 6px;
+  padding: 16px;
+  display: flex;
+  flex-direction: column;
+  justify-content: space-between;
+  box-sizing: border-box;
+}
+
+.signoff-card-header {
+  display: flex;
+  justify-content: space-between;
+  align-items: flex-start;
+  gap: 8px;
+  margin-bottom: 8px;
+}
+
+.signoff-role {
+  display: block;
+  font-size: 10px;
+  font-weight: 700;
+  color: #0369a1;
+  text-transform: uppercase;
+  letter-spacing: 0.05em;
+  margin-bottom: 3px;
+}
+
+.signoff-card-header h4 {
+  margin: 0;
+  font-size: 13px;
+  color: var(--ink-deep, #0f172a);
+}
+
+.signoff-approval-pill {
+  padding: 2px 7px;
+  background: #dcfce7;
+  color: #166534;
+  border-radius: 999px;
+  font-size: 9px;
+  font-weight: 700;
+  text-transform: uppercase;
+  letter-spacing: 0.04em;
+  white-space: nowrap;
+}
+
+.signoff-scope {
+  font-size: 11px;
+  color: var(--ink-soft, #475569);
+  margin: 0 0 12px;
+  line-height: 1.4;
+}
+
+.signoff-stipulation {
+  background: #ffffff;
+  border: 1px dashed var(--line, #cbd5e1);
+  border-radius: 4px;
+  padding: 10px 12px;
+  margin-bottom: 12px;
+}
+
+.signoff-stipulation small {
+  display: block;
+  font-size: 9px;
+  font-weight: 700;
+  color: #b45309;
+  text-transform: uppercase;
+  letter-spacing: 0.05em;
+  margin-bottom: 3px;
+}
+
+.signoff-stipulation p {
+  margin: 0;
+  font-size: 11px;
+  color: #78350f;
+  line-height: 1.4;
+}
+
+.signoff-card-footer {
+  display: flex;
+  justify-content: space-between;
+  align-items: center;
+  padding-top: 10px;
+  border-top: 1px solid var(--line, #e2e8f0);
+  font-size: 10px;
+  color: var(--ink-soft, #64748b);
+}
+
+.signoff-signature-line {
+  font-weight: 600;
+  color: #15803d;
 }
 
 

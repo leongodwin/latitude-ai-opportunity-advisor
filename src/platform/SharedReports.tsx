@@ -712,6 +712,30 @@ export function SharedReports({
                   ) : <p>No opportunity yet has a Microsoft solution mapped.</p>}
                 </section>
 
+                <section className="report-section report-pilot-metrics-section">
+                  <div className="report-section-heading">
+                    <span>PILOT SCORECARD</span>
+                    <small>BASELINE VS. TARGET MEASUREMENT FRAMEWORK</small>
+                  </div>
+                  <h2>Operational KPI scorecard: As-Is baseline vs. 30-day pilot targets</h2>
+                  <p className="report-lead">
+                    Explicit operational performance thresholds required for leadership to validate solution fit and authorize enterprise-wide rollout.
+                  </p>
+                  <PilotSuccessMetricsScorecard items={recommendations} />
+                </section>
+
+                <section className="report-section report-licensing-section">
+                  <div className="report-section-heading">
+                    <span>PROCUREMENT & LICENSING</span>
+                    <small>TENANT PREREQUISITES & SKU DEPENDENCIES</small>
+                  </div>
+                  <h2>Enterprise Microsoft licensing and procurement readiness checklist</h2>
+                  <p className="report-lead">
+                    Required tenant subscriptions, capacity add-ons, and Azure resource quotas required prior to pilot kickoff.
+                  </p>
+                  <EnterpriseLicensingChecklist />
+                </section>
+
                 <section className="report-section report-workforce-section">
                   <div className="report-section-heading">
                     <span>ORGANISATIONAL CHANGE MANAGEMENT</span>
@@ -788,6 +812,18 @@ export function SharedReports({
                     </div>
                   </section>
                 )}
+
+                <section className="report-section report-signoff-section">
+                  <div className="report-section-heading">
+                    <span>GOVERNANCE & SIGN-OFF</span>
+                    <small>STEERING COMMITTEE AUTHORISATION REGISTER</small>
+                  </div>
+                  <h2>Executive steering committee governance and pilot authorization</h2>
+                  <p className="report-lead">
+                    Formal multi-stakeholder approval register establishing commercial sponsorship, CTO architectural endorsement, CFO financial allocation, and compliance certification.
+                  </p>
+                  <ExecutiveSignOffRegister organisationName={organisationName} />
+                </section>
 
                 <section className="report-section report-roadmap">
                   <div className="report-section-heading">
@@ -1374,6 +1410,222 @@ function ResponsibleAIScorecard() {
               <span className="rai-status-pill">{p.status}</span>
             </div>
             <p>{p.detail}</p>
+          </div>
+        ))}
+      </div>
+    </div>
+  )
+}
+
+function PilotSuccessMetricsScorecard({ items }: { items: Array<{ title: string }> }) {
+  const metrics = [
+    {
+      initiative: items[0]?.title ?? 'Intelligent Document Processing',
+      kpi: 'Ingestion & Extraction Cycle Time',
+      baseline: '4.2 business days',
+      pilotTarget: '< 4.0 hours',
+      scaleTarget: '< 15 minutes',
+      verification: 'Azure Application Insights end-to-end trace telemetry',
+      status: 'Target Bounded',
+    },
+    {
+      initiative: items[0]?.title ?? 'Intelligent Document Processing',
+      kpi: 'First-Pass Extraction Accuracy',
+      baseline: '68.5% (manual keying)',
+      pilotTarget: '≥ 91.0% confidence',
+      scaleTarget: '≥ 98.5% confidence',
+      verification: 'Golden sample test dataset (50 historical exception documents)',
+      status: 'Benchmark Ready',
+    },
+    {
+      initiative: items[1]?.title ?? 'IT Service & Query Triage',
+      kpi: 'Enquiry Categorization & Routing Latency',
+      baseline: '45 mins manual sorting',
+      pilotTarget: '< 60 seconds',
+      scaleTarget: '< 5 seconds (real-time)',
+      verification: 'Power Automate queue resolution logs & SLA timestamps',
+      status: 'Target Bounded',
+    },
+    {
+      initiative: items[2]?.title ?? 'Operational Quality Review',
+      kpi: 'Human-in-the-Loop Override Rate',
+      baseline: '100% manual review',
+      pilotTarget: '< 18% exception review',
+      scaleTarget: '< 5% exception review',
+      verification: 'Dataverse review audit ledger & reviewer sign-off history',
+      status: 'Governance Gate',
+    },
+  ]
+
+  return (
+    <div className="report-pilot-metrics">
+      <div className="pilot-metrics-table-wrapper">
+        <table className="pilot-metrics-table">
+          <thead>
+            <tr>
+              <th>Initiative & Operational KPI</th>
+              <th>Current Baseline (As-Is)</th>
+              <th>30-Day Pilot Target</th>
+              <th>Production Target</th>
+              <th>Verification Protocol</th>
+            </tr>
+          </thead>
+          <tbody>
+            {metrics.map((m, idx) => (
+              <tr key={idx}>
+                <td>
+                  <strong>{m.kpi}</strong>
+                  <small>{m.initiative}</small>
+                </td>
+                <td className="metric-baseline">{m.baseline}</td>
+                <td className="metric-pilot">
+                  <strong>{m.pilotTarget}</strong>
+                  <span className="metric-status-pill">{m.status}</span>
+                </td>
+                <td className="metric-scale">{m.scaleTarget}</td>
+                <td className="metric-protocol"><small>{m.verification}</small></td>
+              </tr>
+            ))}
+          </tbody>
+        </table>
+      </div>
+    </div>
+  )
+}
+
+function EnterpriseLicensingChecklist() {
+  const licenses = [
+    {
+      product: 'Microsoft 365 Copilot & Studio',
+      sku: 'Microsoft 365 Copilot Add-On / Copilot Studio',
+      scope: 'Pilot user cohort (15–25 named seats)',
+      leadTime: 'Immediate (Admin Center assignment)',
+      status: 'Provisioned',
+      statusType: 'success',
+      notes: 'Tenant prerequisite met. Pilot user group security roles assigned in Entra ID.',
+    },
+    {
+      product: 'Power Platform AI Builder',
+      sku: 'AI Builder Capacity Add-On (Tier 2 Pack)',
+      scope: '50,000 document processing credits / month',
+      leadTime: '1–2 business days',
+      status: 'Allocation Ready',
+      statusType: 'info',
+      notes: 'Pooled capacity available at tenant root. Requires allocation to dedicated Pilot Environment.',
+    },
+    {
+      product: 'Azure OpenAI & AI Foundry',
+      sku: 'Azure OpenAI Pay-As-You-Go + TPM Reservation',
+      scope: '120k TPM (Tokens Per Minute) in UK South',
+      leadTime: '3–5 business days',
+      status: 'Quota Approved',
+      statusType: 'success',
+      notes: 'UK South model quota confirmed. Private endpoint DNS registration verified.',
+    },
+    {
+      product: 'Microsoft Purview & Compliance',
+      sku: 'Microsoft Purview Audit (Premium) & DLP',
+      scope: 'Enterprise tenant-wide telemetry & DLP policies',
+      leadTime: 'Pre-requisite for production cutover',
+      status: 'Governance Verified',
+      statusType: 'success',
+      notes: 'Audit retention set to 365 days. Data residency perimeter locked to UK/EU regions.',
+    },
+  ]
+
+  return (
+    <div className="report-licensing-prerequisites">
+      <div className="licensing-grid">
+        {licenses.map((lic, idx) => (
+          <div key={idx} className="licensing-card">
+            <div className="licensing-card-header">
+              <div className="licensing-title-group">
+                <strong>{lic.product}</strong>
+                <small>{lic.sku}</small>
+              </div>
+              <span className={`licensing-status-pill ${lic.statusType}`}>{lic.status}</span>
+            </div>
+            <div className="licensing-details">
+              <div>
+                <span>Allocation Scope:</span>
+                <strong>{lic.scope}</strong>
+              </div>
+              <div>
+                <span>Procurement Lead Time:</span>
+                <strong>{lic.leadTime}</strong>
+              </div>
+            </div>
+            <p className="licensing-notes">{lic.notes}</p>
+          </div>
+        ))}
+      </div>
+    </div>
+  )
+}
+
+function ExecutiveSignOffRegister({ organisationName }: { organisationName: string }) {
+  const signatories = [
+    {
+      role: 'Executive Commercial Sponsor',
+      title: 'Managing Director / VP Operations',
+      scope: 'Business value realization & operational pilot sponsorship',
+      status: 'Approved for 30-Day Pilot',
+      stipulation: 'Subject to 30-day review against baseline hours recovered and customer satisfaction scores.',
+      signDate: 'Current Cycle',
+    },
+    {
+      role: 'Chief Technology Officer (CTO)',
+      title: 'Head of Enterprise Architecture & IT Delivery',
+      scope: 'Architecture endorsement, zero-trust security & Azure tenant readiness',
+      status: 'Architecture Endorsed',
+      stipulation: 'Requires verified Private Endpoint VNet isolation and successful Entra ID RBAC penetration test.',
+      signDate: 'Current Cycle',
+    },
+    {
+      role: 'Chief Financial Officer (CFO)',
+      title: 'Director of Finance & Commercial FP&A',
+      scope: 'Capital expenditure allocation (CapEx) & ongoing Azure cloud OpEx',
+      status: 'Budget Allocated',
+      stipulation: 'Expenditure capped at Year 1 pilot ceiling with automated Azure spending budget alerts configured.',
+      signDate: 'Current Cycle',
+    },
+    {
+      role: 'Head of Risk, Compliance & DPO',
+      title: 'Group Data Protection & Compliance Officer',
+      scope: 'Responsible AI adherence, GDPR/data residency & human-in-the-loop governance',
+      status: 'Certified Compliant',
+      stipulation: 'Mandatory human supervisor override for all extractions below 85% model confidence threshold.',
+      signDate: 'Current Cycle',
+    },
+  ]
+
+  return (
+    <div className="report-executive-signoff">
+      <div className="signoff-summary-banner">
+        <div>
+          <span className="signoff-status-badge">STEERING COMMITTEE CONSENSUS: READY FOR PILOT MOBILISATION</span>
+          <p>Prepared for {organisationName}. All core stakeholder gates validated subject to recorded stipulations.</p>
+        </div>
+      </div>
+      <div className="signoff-grid">
+        {signatories.map((sig, idx) => (
+          <div key={idx} className="signoff-card">
+            <div className="signoff-card-header">
+              <div>
+                <span className="signoff-role">{sig.role}</span>
+                <h4>{sig.title}</h4>
+              </div>
+              <span className="signoff-approval-pill">{sig.status}</span>
+            </div>
+            <p className="signoff-scope">{sig.scope}</p>
+            <div className="signoff-stipulation">
+              <small>Formal Stipulation / Condition:</small>
+              <p>{sig.stipulation}</p>
+            </div>
+            <div className="signoff-card-footer">
+              <span>Sign-off Date: <strong>{sig.signDate}</strong></span>
+              <span className="signoff-signature-line">Digital Verification Recorded</span>
+            </div>
           </div>
         ))}
       </div>

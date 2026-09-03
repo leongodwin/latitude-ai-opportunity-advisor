@@ -137,7 +137,7 @@ The main navigation is on the left.
 | **Assessment** | Start guided discovery, review the shortlist, record evidence and ask the advisor questions. |
 | **Process** | Review the organisation-owned process context from the shared knowledge base. |
 | **Opportunities** | Review the selected use-case shortlist for the active assessment. |
-| **Decision Room** | Turn the working record into a leadership-ready view of decisions, evidence gaps, value confidence and roadmap readiness. Drafted opportunity packs appear in a review queue and do not change records until accepted. |
+| **Decision Room** | Turn the working record into a leadership-ready view of decisions, evidence gaps, value confidence and roadmap readiness. Drafted opportunity packs, launch blueprints, workshop-note evidence links, portfolio field compilers, and roadmap / pilot / governance previews all appear in a review queue and do not change records until accepted and applied. |
 | **Value** | Check whether shortlisted opportunities have enough classification and evidence for value modelling. |
 | **Roadmap** | Discuss a working sequence for shortlisted opportunities; confirm ownership and dependencies in the evidence log. |
 | **Executive report** | Generate, review, finalise and export a report. |
@@ -651,6 +651,16 @@ pilots** creates draft initiatives with the opportunity value, proposed stage,
 success measure and assumptions copied across for review. It never creates a
 delivery commitment automatically.
 
+From the **Decision Room**, **Preview roadmap, pilot & governance** creates a
+review-only bundle of:
+
+- roadmap initiatives;
+- pilot plans; and
+- governance register items.
+
+Nothing is persisted until a consultant accepts and applies the specific
+proposal items they want to promote.
+
 Keep an initiative in **Draft** or **Validate** while its evidence is
 incomplete. Move it to **Ready**, **In progress** or **Complete** only when the
 named owner agrees the delivery conditions.
@@ -698,7 +708,9 @@ can read reports.
 3. Enter the **Leadership focus**. Explain the decisions or topics that matter
    most.
 4. Select **Generate draft**.
-5. Wait while OpenRouter analyses the shared evidence.
+5. Latitude creates a persisted **report job** and starts generation in the
+   background.
+6. Watch the **Report jobs** panel for progress, retry and cancellation.
 
 The report records:
 
@@ -748,9 +760,25 @@ includes:
 Report generation has a bounded provider timeout. If the provider is slow,
 unreachable or returns invalid structured output, the deterministic fallback is
 used instead of leaving the report in an indefinite loading state. Generated
-preparation tasks and decision asks are saved as reviewable assessment records;
-assign owners and due dates, then update their status as the team prepares for
-approval.
+preparation tasks and decision asks first appear as review-only accelerator
+proposals in the **Decision Room**; accept and apply them before they become
+tracked assessment work.
+
+### Use consultant acceleration safely
+
+Open **Decision Room** to use the consultant acceleration panel.
+
+1. **Draft rapid / standard / deep launch blueprint** to seed reviewed process
+   packs, roles and use cases that match the assessment depth.
+2. **Paste workshop notes or baseline text** to create review-only linked
+   evidence proposals. Conflicts with confirmed evidence are shown explicitly.
+3. **Compile portfolio fields** to translate linked evidence and numeric claims
+   into field-level opportunity updates with provenance and confidence.
+4. **Preview roadmap, pilot & governance** to generate reviewed delivery
+   records only from suitably mature opportunities.
+
+Every accelerator action is logged, idempotent, and measured for time spent and
+accepted vs rejected proposal counts.
 
 ### Review the report
 

@@ -11,6 +11,7 @@ import {
 } from 'lucide-react'
 import { apiRequest } from '../lib/api'
 import type { ViewId } from '../types'
+import { AcceleratorConsole } from './AcceleratorConsole'
 import type {
   AssessmentCockpit,
   DiscoveryItem,
@@ -459,6 +460,7 @@ export function DecisionRoom({ organisationId, assessment, onNavigate }: Decisio
           </div>
         </section>
       )}
+      <AcceleratorConsole organisationId={organisationId} assessment={assessment} />
       <section className="production-data-sheet decision-room-governance">
         <header><div><ShieldCheck size={16} /><strong>Governance record</strong></div><small>{data?.readiness.ready ? 'All approval gates passed' : `${data?.readiness.blockers.length ?? 0} approval gate${(data?.readiness.blockers.length ?? 0) === 1 ? '' : 's'} open`}</small></header>
         <p className="production-sheet-note">Validate, defer or reject incomplete hypotheses. Approve is enabled only when every readiness gate passes.</p>

@@ -179,14 +179,22 @@ as approved certainty and that incomplete pathways block approval readiness.
 1. Open **Decision Room** and review the completion cockpit.
 2. Confirm it reports progress, readiness, gates passed, blockers, next actions,
    open preparation tasks, open decision asks, overdue items and effort remaining.
-3. Resolve blockers through the cockpit where possible rather than searching each
+3. Use the consultant acceleration panel to draft a depth-aware launch blueprint,
+   pasted-workshop evidence links, portfolio field compiler output, and roadmap /
+   pilot / governance previews.
+4. Confirm each accelerator action is review-only first, idempotent on repeat,
+   and visible in the consolidated decision-state response.
+5. Resolve blockers through the cockpit where possible rather than searching each
    stage manually.
-4. Review generated proposals and accept/reject fields before they become data.
-5. Confirm accepted fields retain provenance and audit history.
-6. Record an explicit rationale-backed governance decision for every opportunity.
-7. Use `Validate` for bounded pilots; use `Approve` only when every readiness gate
+6. Review generated proposals and accept/reject/apply fields before they become
+   production data.
+7. Confirm accepted fields retain provenance and audit history, and that
+   conflicting evidence proposals surface the contradiction instead of silently
+   overwriting validated records.
+8. Record an explicit rationale-backed governance decision for every opportunity.
+9. Use `Validate` for bounded pilots; use `Approve` only when every readiness gate
    passes. Test Defer and Reject on a controlled record if appropriate.
-8. Verify governance actions require the correct role and cannot bypass readiness.
+10. Verify governance actions require the correct role and cannot bypass readiness.
 
 ## Roadmap and decision-ask composition
 
@@ -205,7 +213,7 @@ as approved certainty and that incomplete pathways block approval readiness.
 
 1. Open **Executive Report** or **Reports**.
 2. Generate a draft with a leadership-focused title and focus.
-3. Record generation start and finish times.
+3. Confirm a persisted report job is created with progress and status updates.
 4. Confirm the report includes organisation context, why now, baseline evidence,
    ranked opportunities, value ranges, investment, Microsoft pathways,
    implementation, risks, preparation tasks, sequencing, decision asks, evidence
@@ -214,10 +222,13 @@ as approved certainty and that incomplete pathways block approval readiness.
 6. Confirm status distinguishes AI-generated output, deterministic fallback,
    failure and retry availability.
 7. Review model attempts, fallback reasons and provider diagnostics.
-8. Change one profile or evidence source, regenerate, and confirm the prior report
+8. Cancel or retry one report job and verify the persisted status updates safely.
+9. Confirm generated preparation tasks and decision asks appear as review-only
+   accelerator proposals first, not directly as production tasks.
+10. Change one profile or evidence source, regenerate, and confirm the prior report
    becomes stale with an identifiable change impact.
-9. Review and finalise the report.
-10. Export/print it and verify the output is readable and leadership-oriented.
+11. Review and finalise the report.
+12. Export/print it and verify the output is readable and leadership-oriented.
 
 ## Persistence, isolation and completion
 

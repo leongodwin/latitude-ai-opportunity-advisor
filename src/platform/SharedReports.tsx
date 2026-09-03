@@ -75,6 +75,15 @@ interface DecisionAsk {
   dueDate: string | null
   version: number
 }
+interface ReportJob {
+  id: string
+  kind: string
+  status: 'pending' | 'running' | 'completed' | 'failed' | 'cancel_requested' | 'cancelled'
+  progress: number
+  retryCount: number
+  lastError: string
+  createdAt: string
+}
 
 export function SharedReports({
   organisationId,
@@ -93,6 +102,7 @@ export function SharedReports({
   const [loading, setLoading] = useState(true)
   const [generating, setGenerating] = useState(false)
   const [error, setError] = useState<string | null>(null)
+  const [jobs, setJobs] = useState<ReportJob[]>([])
   const [preparationTasks, setPreparationTasks] = useState<PreparationTask[]>([])
   const [decisionAsks, setDecisionAsks] = useState<DecisionAsk[]>([])
   const [editingText, setEditingText] = useState(false)
@@ -102,10 +112,13 @@ export function SharedReports({
   const loadReports = useCallback(async () => {
     setLoading(true)
     try {
-      const [result, preparation] = await Promise.all([
+      const [result, preparation, jobResult] = await Promise.all([
         apiRequest<{ reports: SharedReport[] }>(`/api/organisations/${organisationId}/reports`),
         apiRequest<{ tasks: PreparationTask[]; decisionAsks: DecisionAsk[] }>(
           `/api/organisations/${organisationId}/assessments/${assessment.id}/preparation`,
+        ),
+        apiRequest<{ jobs: ReportJob[] }>(
+          `/api/organisations/${organisationId}/assessments/${assessment.id}/report-jobs`,
         ),
       ])
       const assessmentReports = result.reports.filter(
@@ -119,6 +132,7 @@ export function SharedReports({
       )
       setPreparationTasks(preparation.tasks)
       setDecisionAsks(preparation.decisionAsks)
+      setJobs(jobResult.jobs)
       setError(null)
     } catch (loadError) {
       setError(
@@ -135,6 +149,14 @@ export function SharedReports({
     const timer = window.setTimeout(() => void loadReports(), 0)
     return () => window.clearTimeout(timer)
   }, [loadReports])
+
+  useEffect(() => {
+    if (!jobs.some((job) => job.status === 'pending' || job.status === 'running' || job.status === 'cancel_requested')) {
+      return undefined
+    }
+    const timer = window.setInterval(() => void loadReports(), 4000)
+    return () => window.clearInterval(timer)
+  }, [jobs, loadReports])
 
   const selected = useMemo(
     () => reports.find((report) => report.id === selectedId) ?? null,
@@ -197,7 +219,7 @@ export function SharedReports({
     setGenerating(true)
     setError(null)
     try {
-      const result = await boundedRequest<{ report: SharedReport }>(
+      const result = await boundedRequest<{ job: ReportJob }>(
         `/api/organisations/${organisationId}/reports`,
         {
           method: 'POST',
@@ -205,21 +227,34 @@ export function SharedReports({
             assessmentId: assessment.id,
             title,
             focus,
+            idempotencyKey: `report:${Date.now()}:${Math.random().toString(36).slice(2, 10)}`,
           }),
         },
       )
-      setReports((current) => [result.report, ...current])
-      setSelectedId(result.report.id)
+      setJobs((current) => [result.job, ...current.filter((job) => job.id !== result.job.id)])
       setCreating(false)
-      onNotify('Evidence-backed report generated')
+      onNotify('Report job started')
     } catch (generateError) {
       setError(
         generateError instanceof ApiError
           ? generateError.message
-          : 'The report could not be generated',
+          : 'The report could not be queued',
       )
     } finally {
       setGenerating(false)
+    }
+  }
+
+  const updateReportJob = async (job: ReportJob, action: 'retry' | 'cancel') => {
+    try {
+      const result = await apiRequest<{ job: ReportJob }>(
+        `/api/organisations/${organisationId}/assessments/${assessment.id}/report-jobs/${job.id}/${action}`,
+        { method: 'POST' },
+      )
+      setJobs((current) => current.map((item) => item.id === result.job.id ? result.job : item))
+      void loadReports()
+    } catch (jobError) {
+      setError(jobError instanceof Error ? jobError.message : 'The report job could not be updated')
     }
   }
 
@@ -348,6 +383,48 @@ export function SharedReports({
         <div className="report-generation-error" role="alert">
           <CircleAlert size={15} /> {error}
         </div>
+      )}
+
+      {!!jobs.length && (
+        <section className="production-data-sheet">
+          <header>
+            <div><Server size={16} /><strong>Report jobs</strong></div>
+            <small>Persisted progress, retry and cancellation</small>
+          </header>
+          <div className="decision-room-list">
+            {jobs.slice(0, 6).map((job) => (
+              <div key={job.id} className="decision-proposal">
+                <div style={{ display: 'flex', gap: '0.75rem', alignItems: 'flex-start' }}>
+                <span className={`decision-signal ${job.status === 'completed' ? 'ready' : job.status === 'failed' ? 'attention' : 'warning'}`} />
+                <span>
+                  <strong>{job.kind.replaceAll('_', ' ')}</strong>
+                  <small>{job.status} · {job.progress}% · retry {job.retryCount}</small>
+                  {job.lastError && <small>{job.lastError}</small>}
+                </span>
+                </div>
+                <span style={{ display: 'flex', gap: '0.5rem' }}>
+                  {(job.status === 'pending' || job.status === 'running') && (
+                    <button type="button" className="text-button" onClick={() => {
+                      void updateReportJob(job, 'cancel')
+                    }}>
+                      Cancel
+                    </button>
+                  )}
+                  {(job.status === 'failed' || job.status === 'cancelled') && (
+                    <button type="button" className="secondary-button" onClick={() => {
+                      void updateReportJob(job, 'retry')
+                    }}>
+                      Retry
+                    </button>
+                  )}
+                  <button type="button" className="secondary-button" onClick={() => void loadReports()}>
+                    Refresh
+                  </button>
+                </span>
+              </div>
+            ))}
+          </div>
+        </section>
       )}
 
       {creating && (
@@ -1632,5 +1709,3 @@ function ExecutiveSignOffRegister({ organisationName }: { organisationName: stri
     </div>
   )
 }
-
-

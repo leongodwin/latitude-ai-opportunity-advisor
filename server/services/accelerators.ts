@@ -464,6 +464,7 @@ export async function updateAcceleratorRunState(
     cancelledAt: 'now'
   }>,
   db: Queryable = pool,
+  scope?: { organisationId: string; assessmentId: string },
 ) {
   const assignments: string[] = []
   const values: unknown[] = []
@@ -494,10 +495,15 @@ export async function updateAcceleratorRunState(
   }
   if (!assignments.length) return null
   values.push(runId)
+  const runIdIndex = values.length
+  if (scope) {
+    values.push(scope.organisationId, scope.assessmentId)
+  }
   const result = await db.query<AcceleratorRunRecord>(
     `UPDATE accelerator_runs
      SET ${assignments.join(', ')}, updated_at = now()
-     WHERE id = $${values.length}
+     WHERE id = $${runIdIndex}
+       ${scope ? `AND organisation_id = $${runIdIndex + 1} AND assessment_id = $${runIdIndex + 2}` : ''}
      RETURNING ${runSelect}`,
     values,
   )

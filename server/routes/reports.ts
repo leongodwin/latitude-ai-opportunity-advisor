@@ -130,8 +130,8 @@ router.post(
       'owner', 'admin', 'consultant',
     ])
     await requireAssessment(organisationId, assessmentId)
-    const job = await cancelReportJob(runId)
-    if (!job || job.organisationId !== organisationId || job.assessmentId !== assessmentId) {
+    const job = await cancelReportJob(runId, organisationId, assessmentId)
+    if (!job) {
       throw new AppError(404, 'report_job_not_found', 'Report job not found')
     }
     await pool.query(
@@ -155,8 +155,13 @@ router.post(
       'owner', 'admin', 'consultant',
     ])
     await requireAssessment(organisationId, assessmentId)
-    const job = await retryReportJob(runId, auth.user.id)
-    if (!job || job.organisationId !== organisationId || job.assessmentId !== assessmentId) {
+    const job = await retryReportJob(
+      runId,
+      organisationId,
+      assessmentId,
+      auth.user.id,
+    )
+    if (!job) {
       throw new AppError(404, 'report_job_not_found', 'Report job not found')
     }
     await pool.query(

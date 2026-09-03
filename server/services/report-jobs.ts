@@ -514,12 +514,17 @@ export async function listReportJobs(organisationId: string, assessmentId: strin
   return runs.filter((run) => run.kind === reportJobKind)
 }
 
-export async function cancelReportJob(runId: string) {
+export async function cancelReportJob(
+  runId: string,
+  organisationId: string,
+  assessmentId: string,
+) {
   const current = await pool.query<AcceleratorRunRecord>(
     `SELECT ${runSelect}
      FROM accelerator_runs
-     WHERE id = $1 AND kind = $2`,
-    [runId, reportJobKind],
+     WHERE id = $1 AND kind = $2
+       AND organisation_id = $3 AND assessment_id = $4`,
+    [runId, reportJobKind, organisationId, assessmentId],
   )
   const run = current.rows[0]
   if (!run) throw new AppError(404, 'report_job_not_found', 'Report job not found')
@@ -529,15 +534,21 @@ export async function cancelReportJob(runId: string) {
   return updateAcceleratorRunState(runId, {
     status: run.status === 'running' ? 'cancel_requested' : 'cancelled',
     cancelledAt: run.status === 'running' ? undefined : 'now',
-  })
+  }, pool, { organisationId, assessmentId })
 }
 
-export async function retryReportJob(runId: string, requestedBy: string) {
+export async function retryReportJob(
+  runId: string,
+  organisationId: string,
+  assessmentId: string,
+  requestedBy: string,
+) {
   const current = await pool.query<AcceleratorRunRecord>(
     `SELECT ${runSelect}
      FROM accelerator_runs
-     WHERE id = $1 AND kind = $2`,
-    [runId, reportJobKind],
+     WHERE id = $1 AND kind = $2
+       AND organisation_id = $3 AND assessment_id = $4`,
+    [runId, reportJobKind, organisationId, assessmentId],
   )
   const run = current.rows[0]
   if (!run) throw new AppError(404, 'report_job_not_found', 'Report job not found')
@@ -556,9 +567,12 @@ export async function retryReportJob(runId: string, requestedBy: string) {
          cancelled_at = NULL,
          duration_ms = NULL,
          last_error = '',
-         requested_by = $2,
+         requested_by = $4,
          updated_at = now()
      WHERE id = $1
+       AND organisation_id = $2
+       AND assessment_id = $3
+       AND kind = $5
      RETURNING id,
        organisation_id AS "organisationId",
        assessment_id AS "assessmentId",
@@ -583,7 +597,7 @@ export async function retryReportJob(runId: string, requestedBy: string) {
        last_error AS "lastError",
        created_at AS "createdAt",
        updated_at AS "updatedAt"`,
-    [runId, requestedBy],
+    [runId, organisationId, assessmentId, requestedBy, reportJobKind],
   )
   await startReportJob(runId)
   return retried.rows[0]

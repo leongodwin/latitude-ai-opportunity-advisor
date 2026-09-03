@@ -1953,9 +1953,9 @@ export function ProductionOpportunitiesStage(props: ProductionStageProps) {
             strategicAlignmentScore: 4,
             riskScore: 2,
             valueConfidence: 'medium',
-            valueValidated: true,
-            status: 'validated',
+            status: item.status === 'candidate' ? 'review' : item.status,
             priorityBand: 'now',
+            nextStep: item.nextStep || 'Validate the evidence, ranges and source before marking this opportunity as value validated.',
           }
           if (batchSynthesizeSolution) {
             const blueprint = getTechnicalBlueprint(batchArchetype, item.title)
@@ -2618,7 +2618,7 @@ function OpportunityEditor({
       strategicAlignmentScore: 4,
       riskScore: 2,
       valueConfidence: 'medium',
-      valueValidated: true,
+      nextStep: curr.nextStep || 'Validate the evidence, ranges and source before marking this opportunity as value validated.',
     }))
   }
 

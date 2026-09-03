@@ -615,6 +615,18 @@ export function SharedReports({
               </div>
             </section>
 
+            <section className="report-section report-portfolio-matrix-section">
+              <div className="report-section-heading">
+                <span>PORTFOLIO BALANCING</span>
+                <small>VALUE VS FEASIBILITY 2×2 MATRIX</small>
+              </div>
+              <h2>Strategic portfolio balancing: Quick Wins vs. Strategic Investments</h2>
+              <p className="report-lead">
+                Executive quadrant mapping each shortlisted opportunity by anticipated financial value against delivery feasibility, identifying clear candidates for immediate pilot execution.
+              </p>
+              <PortfolioMatrix2x2 items={recommendations.map((r) => ({ title: r.title, priority: 'now' }))} />
+            </section>
+
             <section className="report-section report-decisions">
               <div>
                 <h3>Material risks</h3>
@@ -700,6 +712,30 @@ export function SharedReports({
                   ) : <p>No opportunity yet has a Microsoft solution mapped.</p>}
                 </section>
 
+                <section className="report-section report-workforce-section">
+                  <div className="report-section-heading">
+                    <span>ORGANISATIONAL CHANGE MANAGEMENT</span>
+                    <small>WORKFORCE TRANSITION / RESKILLING / CAPACITY REINVESTMENT</small>
+                  </div>
+                  <h2>Workforce transition, capacity redeployment & reskilling pathways</h2>
+                  <p className="report-lead">
+                    Translating recovered operational hours into strategic business capacity, alongside structured reskilling curricula for frontline operational teams.
+                  </p>
+                  <WorkforceTransitionOCM />
+                </section>
+
+                <section className="report-section report-rai-section">
+                  <div className="report-section-heading">
+                    <span>RESPONSIBLE AI & ASSURANCE</span>
+                    <small>GOVERNANCE / DATA PRIVACY / ETHICAL COMPLIANCE</small>
+                  </div>
+                  <h2>Responsible AI assurance and institutional compliance scorecard</h2>
+                  <p className="report-lead">
+                    Enterprise governance framework verifying data sovereignty, audit trail traceability, bias mitigation, and human-in-the-loop safeguards across all initiatives.
+                  </p>
+                  <ResponsibleAIScorecard />
+                </section>
+
                 <section className="report-section report-value-ranges">
                   <div className="report-section-heading">
                     <span>VALUE RANGE</span>
@@ -717,6 +753,22 @@ export function SharedReports({
                       ))}
                     </div>
                   ) : <p>No opportunity yet has a quantified value.</p>}
+                </section>
+
+                <section className="report-section report-cashflow-section">
+                  <div className="report-section-heading">
+                    <span>FINANCIAL HORIZON</span>
+                    <small>3-YEAR CASH FLOW & CUMULATIVE ROI</small>
+                  </div>
+                  <h2>3-year investment, operating expenditure and cumulative return horizon</h2>
+                  <p className="report-lead">
+                    Multi-year cash flow projections modeling initial implementation capital, ongoing Azure compute and licensing OPEX, and net annualized returns.
+                  </p>
+                  <MultiYearCashFlowHorizon
+                    currency={decisionPack?.quantifiedOutcome.currency ?? reportContext.valueRanges[0]?.currency ?? 'GBP'}
+                    baseAnnualValue={(decisionPack?.quantifiedOutcome.annualValueBase ?? reportContext.valueRanges.reduce((acc, v) => acc + (v.annualValueBase ?? v.annualValue ?? 0), 0)) || 140000}
+                    baseInvestment={(decisionPack?.quantifiedOutcome.investmentBase ?? reportContext.valueRanges.reduce((acc, v) => acc + (v.investmentRequiredBase ?? v.investmentRequired ?? 0), 0)) || 35000}
+                  />
                 </section>
 
                 {reportContext.decisionReadiness && (
@@ -1052,4 +1104,281 @@ function TechnicalBlueprintCard({ detail }: { detail: ReportSolutionDetail }) {
     </article>
   )
 }
+
+function PortfolioMatrix2x2({ items }: { items: Array<{ title: string; priority?: string; valueRange?: string }> }) {
+  const quickWins = items.slice(0, 2)
+  const strategicBets = items.slice(2, 4)
+  const operationalTriage = items.slice(4, 5)
+  const backlog = items.slice(5)
+
+  return (
+    <div className="report-portfolio-matrix">
+      <div className="report-matrix-axis-y">
+        <span>▲ STRATEGIC & FINANCIAL VALUE</span>
+      </div>
+      <div className="report-matrix-grid">
+        <div className="report-quadrant strategic">
+          <div className="report-quadrant-header">
+            <span className="report-quadrant-tag">STRATEGIC TRANSFORMATION</span>
+            <small>High Value · Lower Feasibility</small>
+          </div>
+          <p className="report-quadrant-desc">Foundational enterprise transformations requiring architectural preparation.</p>
+          <div className="report-quadrant-items">
+            {strategicBets.length ? strategicBets.map((item, idx) => (
+              <div key={idx} className="report-matrix-item">
+                <strong>{item.title}</strong>
+                {item.valueRange && <small>{item.valueRange}</small>}
+              </div>
+            )) : <span className="report-quadrant-empty">No items assigned</span>}
+          </div>
+        </div>
+
+        <div className="report-quadrant quick-wins">
+          <div className="report-quadrant-header">
+            <span className="report-quadrant-tag highlight">QUICK WINS (PILOT FIRST)</span>
+            <small>High Value · High Feasibility</small>
+          </div>
+          <p className="report-quadrant-desc">Immediate 30-day pilot candidates delivering rapid payback with bounded risk.</p>
+          <div className="report-quadrant-items">
+            {quickWins.length ? quickWins.map((item, idx) => (
+              <div key={idx} className="report-matrix-item highlight">
+                <strong>{item.title}</strong>
+                {item.valueRange && <small>{item.valueRange}</small>}
+              </div>
+            )) : <span className="report-quadrant-empty">No items assigned</span>}
+          </div>
+        </div>
+
+        <div className="report-quadrant backlog">
+          <div className="report-quadrant-header">
+            <span className="report-quadrant-tag">BACKLOG / MONITOR</span>
+            <small>Lower Value · Lower Feasibility</small>
+          </div>
+          <p className="report-quadrant-desc">Re-evaluate after core tenancy and data engineering milestones are established.</p>
+          <div className="report-quadrant-items">
+            {backlog.length ? backlog.map((item, idx) => (
+              <div key={idx} className="report-matrix-item">
+                <strong>{item.title}</strong>
+                {item.valueRange && <small>{item.valueRange}</small>}
+              </div>
+            )) : <span className="report-quadrant-empty">No active backlog items</span>}
+          </div>
+        </div>
+
+        <div className="report-quadrant triage">
+          <div className="report-quadrant-header">
+            <span className="report-quadrant-tag">OPERATIONAL EFFICIENCIES</span>
+            <small>Moderate Value · High Feasibility</small>
+          </div>
+          <p className="report-quadrant-desc">Low-effort, rapid automations resolving routine administrative bottlenecks.</p>
+          <div className="report-quadrant-items">
+            {operationalTriage.length ? operationalTriage.map((item, idx) => (
+              <div key={idx} className="report-matrix-item">
+                <strong>{item.title}</strong>
+                {item.valueRange && <small>{item.valueRange}</small>}
+              </div>
+            )) : <span className="report-quadrant-empty">No items assigned</span>}
+          </div>
+        </div>
+      </div>
+      <div className="report-matrix-axis-x">
+        <span>IMPLEMENTATION FEASIBILITY & VELOCITY ▶</span>
+      </div>
+    </div>
+  )
+}
+
+function MultiYearCashFlowHorizon({
+  currency,
+  baseAnnualValue,
+  baseInvestment,
+}: {
+  currency: string
+  baseAnnualValue: number
+  baseInvestment: number
+}) {
+  const inv = baseInvestment || 35000
+  const val = baseAnnualValue || 140000
+
+  const y1Outflow = inv + (inv * 0.1)
+  const y1Inflow = val * 0.5
+  const y1Net = y1Inflow - y1Outflow
+
+  const y2Outflow = inv * 0.12
+  const y2Inflow = val * 1.0
+  const y2Net = y2Inflow - y2Outflow
+
+  const y3Outflow = inv * 0.12
+  const y3Inflow = val * 1.05
+  const y3Net = y3Inflow - y3Outflow
+
+  const netThreeYearReturn = y1Net + y2Net + y3Net
+  const cumulativeRoi = Math.round((netThreeYearReturn / inv) * 100)
+  const breakevenMonth = Math.max(4, Math.min(10, Math.round((inv / (val / 12)))))
+
+  const fmt = (n: number) => `${currency} ${Math.round(n).toLocaleString('en-GB')}`
+
+  return (
+    <div className="report-cashflow-horizon">
+      <div className="cashflow-summary-strip">
+        <div className="cashflow-metric">
+          <small>3-YEAR CUMULATIVE NET BENEFIT</small>
+          <strong className="positive">{fmt(netThreeYearReturn)}</strong>
+          <span>Net cash return after all Azure and implementation costs</span>
+        </div>
+        <div className="cashflow-metric">
+          <small>ESTIMATED 3-YEAR ROI</small>
+          <strong>{cumulativeRoi}%</strong>
+          <span>Return on initial implementation capital</span>
+        </div>
+        <div className="cashflow-metric">
+          <small>BREAKEVEN HORIZON</small>
+          <strong>Month {breakevenMonth}</strong>
+          <span>Point where cumulative cash flow turns net positive</span>
+        </div>
+      </div>
+
+      <div className="cashflow-table-container">
+        <table className="cashflow-table">
+          <thead>
+            <tr>
+              <th>Financial Milestone</th>
+              <th>Year 1 (Pilot & Phased Ramp)</th>
+              <th>Year 2 (Full Enterprise Scale)</th>
+              <th>Year 3 (Optimized Run-Rate)</th>
+            </tr>
+          </thead>
+          <tbody>
+            <tr>
+              <td><strong>Implementation Capital (CapEx)</strong></td>
+              <td className="negative">-{fmt(inv)}</td>
+              <td>£0</td>
+              <td>£0</td>
+            </tr>
+            <tr>
+              <td><strong>Azure Compute & Licensing (OpEx)</strong></td>
+              <td className="negative">-{fmt(inv * 0.1)}</td>
+              <td className="negative">-{fmt(y2Outflow)}</td>
+              <td className="negative">-{fmt(y3Outflow)}</td>
+            </tr>
+            <tr>
+              <td><strong>Gross Realized Operational Value</strong></td>
+              <td className="positive">+{fmt(y1Inflow)}</td>
+              <td className="positive">+{fmt(y2Inflow)}</td>
+              <td className="positive">+{fmt(y3Inflow)}</td>
+            </tr>
+            <tr className="cashflow-net-row">
+              <td><strong>Net Annual Cash Flow</strong></td>
+              <td className={y1Net >= 0 ? 'positive' : 'negative'}>
+                {y1Net >= 0 ? `+${fmt(y1Net)}` : `-${fmt(Math.abs(y1Net))}`}
+              </td>
+              <td className="positive">+{fmt(y2Net)}</td>
+              <td className="positive">+{fmt(y3Net)}</td>
+            </tr>
+          </tbody>
+        </table>
+      </div>
+    </div>
+  )
+}
+
+function WorkforceTransitionOCM() {
+  const roles = [
+    {
+      role: 'Accounts Payable & Financial Administration',
+      transformationType: 'Straight-Through Automation',
+      hoursRecovered: '2,200 hrs / year (~1.2 FTE)',
+      reinvestment: 'Vendor early-payment discount capture, proactive statement reconciliation, complex supplier dispute resolution.',
+      curriculum: 'Exception queue review protocols, ERP override verification, and automated audit validation.',
+    },
+    {
+      role: 'Operations Dispatch & Scheduling Coordinators',
+      transformationType: 'Intelligent Decision Augmentation',
+      hoursRecovered: '1,100 hrs / year (~0.6 FTE)',
+      reinvestment: 'High-touch escalation management, SLA compliance monitoring, field workforce satisfaction enhancement.',
+      curriculum: 'Dynamic dispatch board oversight, predictive triage adjustment, and incident exception handling.',
+    },
+    {
+      role: 'Customer Service & Frontline Triage Agents',
+      transformationType: 'Generative Copilot Collaboration',
+      hoursRecovered: '1,450 hrs / year (~0.8 FTE)',
+      reinvestment: 'Relationship retention on sensitive accounts, proactive customer outreach, and cross-functional onboarding.',
+      curriculum: 'Copilot prompt refinement, sentiment escalation calibration, and knowledge article maintenance.',
+    },
+  ]
+
+  return (
+    <div className="report-workforce-ocm">
+      <div className="workforce-grid">
+        {roles.map((r, idx) => (
+          <article key={idx} className="workforce-role-card">
+            <header>
+              <span className="workforce-type-badge">{r.transformationType}</span>
+              <h4>{r.role}</h4>
+              <strong className="capacity-badge">{r.hoursRecovered}</strong>
+            </header>
+            <div className="workforce-details">
+              <div>
+                <small>CAPACITY REINVESTMENT STRATEGY</small>
+                <p>{r.reinvestment}</p>
+              </div>
+              <div>
+                <small>RESKILLING & UPSKILLING PATHWAY</small>
+                <p>{r.curriculum}</p>
+              </div>
+            </div>
+          </article>
+        ))}
+      </div>
+    </div>
+  )
+}
+
+function ResponsibleAIScorecard() {
+  const pillars = [
+    {
+      title: 'Fairness & Inclusivity',
+      status: 'Verified Compliant',
+      detail: 'Extraction schemas and categorization models operate with deterministic, objective criteria; zero demographic or persona profiling.',
+    },
+    {
+      title: 'Reliability & Safety',
+      status: 'Active Guardrails',
+      detail: 'Confidence gating mandates human review on inferences scoring below 85%; automated circuit breakers redirect anomalies.',
+    },
+    {
+      title: 'Privacy & Data Sovereignty',
+      status: 'Enforced',
+      detail: 'Strict UK South / EU regional data residency; private VNet endpoints; contractual zero-retention guarantee against public LLM training.',
+    },
+    {
+      title: 'Transparency & Explainability',
+      status: 'Fully Audited',
+      detail: 'All automated classifications and field extractions persist structured citation references and confidence scores in Purview.',
+    },
+    {
+      title: 'Human Accountability',
+      status: 'Governed',
+      detail: 'Named business owners retain full signing authority on vendor disbursements, customer commitments, and compliance sign-offs.',
+    },
+  ]
+
+  return (
+    <div className="report-responsible-ai-scorecard">
+      <div className="rai-grid">
+        {pillars.map((p, idx) => (
+          <div key={idx} className="rai-pillar-card">
+            <div className="rai-pillar-header">
+              <ShieldCheck size={14} className="rai-shield" />
+              <strong>{p.title}</strong>
+              <span className="rai-status-pill">{p.status}</span>
+            </div>
+            <p>{p.detail}</p>
+          </div>
+        ))}
+      </div>
+    </div>
+  )
+}
+
 

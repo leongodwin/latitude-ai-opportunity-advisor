@@ -52,6 +52,8 @@ interface RoadmapMember {
   email: string
 }
 
+export type ProcessGranularity = 'high' | 'standard' | 'detailed'
+
 interface ProcessTemplateActivity {
   name: string
   description: string
@@ -61,9 +63,54 @@ interface ProcessTemplate {
   name: string
   description: string
   activities: ProcessTemplateActivity[]
+  highLevelActivities?: ProcessTemplateActivity[]
+  detailedActivities?: ProcessTemplateActivity[]
   systems: string[]
   controls: string[]
   evidencePrompts: string[]
+}
+
+export function getActivitiesForGranularity(
+  template: ProcessTemplate,
+  granularity: ProcessGranularity,
+): ProcessTemplateActivity[] {
+  if (granularity === 'high') {
+    if (template.highLevelActivities && template.highLevelActivities.length > 0) {
+      return template.highLevelActivities
+    }
+    if (template.activities.length <= 3) return template.activities
+    return [
+      template.activities[0],
+      template.activities[Math.floor(template.activities.length / 2)],
+      template.activities[template.activities.length - 1],
+    ]
+  }
+
+  if (granularity === 'detailed') {
+    if (template.detailedActivities && template.detailedActivities.length > 0) {
+      return template.detailedActivities
+    }
+    const base = template.activities
+    if (base.length >= 6) return base
+    const expanded: ProcessTemplateActivity[] = []
+    base.forEach((act, idx) => {
+      expanded.push(act)
+      if (idx === 0) {
+        expanded.push({
+          name: `Validate ${act.name.toLowerCase()} completeness`,
+          description: `Perform automated data verification and intake check for ${template.name.toLowerCase()}.`,
+        })
+      } else if (idx === base.length - 2) {
+        expanded.push({
+          name: `Review exceptions and compliance approvals`,
+          description: `Triage operational discrepancies and capture sign-off for ${template.name.toLowerCase()}.`,
+        })
+      }
+    })
+    return expanded
+  }
+
+  return template.activities
 }
 
 const processTemplates: Record<string, ProcessTemplate[]> = {
@@ -71,11 +118,24 @@ const processTemplates: Record<string, ProcessTemplate[]> = {
     {
       name: 'Accounts payable',
       description: 'Receive, validate and approve supplier invoices.',
+      highLevelActivities: [
+        { name: 'Ingest and capture invoices', description: 'Intake supplier invoices and match basic purchase orders.' },
+        { name: 'Review discrepancies and route approval', description: 'Triage exceptions and obtain management sign-off.' },
+        { name: 'Disburse payment and reconcile accounts', description: 'Execute bank payment batches and clear ledger liabilities.' },
+      ],
       activities: [
         { name: 'Receive and log invoices', description: 'Capture incoming supplier invoices from mailbox or portal.' },
         { name: 'Match to purchase order', description: 'Check invoice details against the purchase order and receipt.' },
         { name: 'Route for approval', description: 'Send discrepancies and sign-off requests to the right approver.' },
         { name: 'Authorize and disburse payment', description: 'Execute approved payment batches and issue remittance advice.' },
+      ],
+      detailedActivities: [
+        { name: 'Multichannel invoice capture', description: 'Ingest electronic EDI, email PDFs, and supplier portal invoices.' },
+        { name: 'Data extraction and header validation', description: 'Extract tax IDs, totals, line items, and invoice dates with AI confidence scoring.' },
+        { name: '3-way matching against PO and receipt', description: 'Reconcile invoice lines against ERP purchase orders and warehouse goods receipts.' },
+        { name: 'Exception management and dispute triage', description: 'Flag price/quantity variances, issue vendor inquiries, and track credit notes.' },
+        { name: 'Delegation of authority approval routing', description: 'Route invoices exceeding thresholds through managerial sign-off workflows.' },
+        { name: 'ERP posting and bank payment scheduling', description: 'Post liabilities into general ledger and schedule BACS/SEPA payment disbursements.' },
       ],
       systems: ['ERP / finance system', 'Shared invoice mailbox'],
       controls: ['Segregation of duties between requester and approver', 'Approval threshold enforced before payment'],
@@ -84,10 +144,23 @@ const processTemplates: Record<string, ProcessTemplate[]> = {
     {
       name: 'Vendor and supplier onboarding',
       description: 'Verify supplier compliance, bank details, and tax credentials before trading.',
+      highLevelActivities: [
+        { name: 'Collect supplier information', description: 'Receive vendor registration, credentials, and bank account forms.' },
+        { name: 'Verify compliance and fraud risk', description: 'Screen sanctions lists, company creditworthiness, and verify bank details.' },
+        { name: 'Activate supplier in ERP', description: 'Create supplier master record and enable trading terms.' },
+      ],
       activities: [
         { name: 'Collect vendor credentials', description: 'Obtain company registration, VAT/tax certificates and bank details.' },
         { name: 'Verify compliance and fraud risk', description: 'Perform anti-money laundering, sanctions and bank account verification.' },
         { name: 'Create vendor master record', description: 'Provision vendor account in the ERP with approved payment terms.' },
+      ],
+      detailedActivities: [
+        { name: 'Supplier self-service registration', description: 'Supplier submits registration documents, tax certificates, and insurance policies.' },
+        { name: 'Sanctions, AML, and credit screening', description: 'Screen corporate entities and ultimate beneficial owners against risk watchlists.' },
+        { name: 'Cybersecurity and ESG compliance audit', description: 'Evaluate data protection, information security standards, and ESG credentials.' },
+        { name: 'Dual-control bank verification callback', description: 'Perform mandatory independent callback verification to prevent payment diversion fraud.' },
+        { name: 'Commercial agreement and NDA execution', description: 'Execute master services agreement, SLAs, and non-disclosure commitments.' },
+        { name: 'ERP master record provisioning and activation', description: 'Create vendor master profile with assigned ledger accounts and payment cycles.' },
       ],
       systems: ['ERP / finance system', 'Compliance verification portal'],
       controls: ['Dual-signoff on supplier bank account changes', 'Sanctions screening prior to activation'],
@@ -96,9 +169,22 @@ const processTemplates: Record<string, ProcessTemplate[]> = {
     {
       name: 'Expense processing',
       description: 'Capture, review and reimburse employee expenses.',
+      highLevelActivities: [
+        { name: 'Submit employee expense claims', description: 'Log expenses with receipts and budget codes.' },
+        { name: 'Managerial policy review', description: 'Verify business purpose and approve allowable spend.' },
+        { name: 'Reimburse through payroll', description: 'Disburse approved expenses and update financial ledgers.' },
+      ],
       activities: [
         { name: 'Submit expense claim', description: 'Employee records spend with receipts and a cost category.' },
         { name: 'Review and approve claim', description: 'Manager checks policy compliance before reimbursement.' },
+      ],
+      detailedActivities: [
+        { name: 'Receipt capture and optical extraction', description: 'Capture receipts on mobile devices and extract date, amount, VAT, and vendor.' },
+        { name: 'Policy compliance audit and tax validation', description: 'Automate per-diem limit checks, duplicate claim detection, and VAT recovery categorization.' },
+        { name: 'Line-manager business review', description: 'Verify legitimate commercial justification against project and client cost codes.' },
+        { name: 'Central finance exception audit', description: 'Audit out-of-policy claims, entertainment expenses, and high-value transactions.' },
+        { name: 'Payroll and ERP ledger posting', description: 'Export approved batches into payroll system and departmental cost centers.' },
+        { name: 'Direct deposit reimbursement and employee notification', description: 'Execute BACS/direct deposit reimbursement and notify claimant.' },
       ],
       systems: ['Expense management system', 'Payroll or finance system'],
       controls: ['Policy limit checks before approval', 'Receipt evidence retained for audit'],
@@ -107,9 +193,22 @@ const processTemplates: Record<string, ProcessTemplate[]> = {
     {
       name: 'Management reporting',
       description: 'Assemble performance information for leadership decisions.',
+      highLevelActivities: [
+        { name: 'Extract cross-system data', description: 'Consolidate finance, sales, and operational metrics.' },
+        { name: 'Analyze variances and risks', description: 'Calculate budget differences and collect performance commentary.' },
+        { name: 'Distribute leadership board pack', description: 'Publish final reports to senior executives and stakeholders.' },
+      ],
       activities: [
         { name: 'Consolidate source data', description: 'Pull actuals from finance, sales and operational systems.' },
         { name: 'Prepare leadership pack', description: 'Summarise variances, risks and required decisions.' },
+      ],
+      detailedActivities: [
+        { name: 'Multi-source financial and operational extraction', description: 'Automate data feeds from general ledger, CRM pipeline, and service systems.' },
+        { name: 'Intercompany elimination and month-end adjustments', description: 'Post accruals, prepayments, depreciation, and intercompany balancing.' },
+        { name: 'Variance analysis against budget and forecast', description: 'Calculate variance percentages across gross margin, OpEx, and EBITDA.' },
+        { name: 'Qualitative commentary and risk synthesis', description: 'Gather operational explanations, mitigation strategies, and forecast updates.' },
+        { name: 'Executive dashboard and report pack compilation', description: 'Generate interactive Power BI dashboards and executive slide summaries.' },
+        { name: 'Steering committee sign-off and distribution', description: 'Obtain CFO authorization and distribute via governed security workspaces.' },
       ],
       systems: ['ERP / finance system', 'Reporting or BI tool'],
       controls: ['Data reconciliation before publication', 'Named reviewer sign-off before distribution'],
@@ -999,6 +1098,7 @@ export function ProductionProcessStage(props: ProductionStageProps) {
   const [selectedProcessId, setSelectedProcessId] = useState<string | null>(null)
   const [selectedFunctionId, setSelectedFunctionId] = useState<string | null>(null)
   const [libraryOpen, setLibraryOpen] = useState(false)
+  const [granularity, setGranularity] = useState<ProcessGranularity>('standard')
   const [activityName, setActivityName] = useState('')
   const [activityDescription, setActivityDescription] = useState('')
   const [bulkEvidenceIds, setBulkEvidenceIds] = useState<string[]>([])
@@ -1172,26 +1272,55 @@ export function ProductionProcessStage(props: ProductionStageProps) {
           <section className="production-process-library">
             <header>
               <div><Layers3 size={16} /><strong>Starter process library</strong></div>
-              <label className="production-library-function">
-                Function
-                <select
-                  value={selectedFunction?.id ?? ''}
-                  onChange={(event) => {
-                    setSelectedFunctionId(event.target.value)
-                    setSelectedProcessId(
-                      processes.find((item) => item.parentId === event.target.value)?.id ?? null,
-                    )
-                  }}
-                >
-                  {functions.map((item) => <option key={item.id} value={item.id}>{item.name}</option>)}
-                </select>
-              </label>
+              <div className="production-library-controls">
+                <div className="production-library-granularity" role="group" aria-label="Process depth">
+                  <span className="production-granularity-label">Depth:</span>
+                  <button
+                    type="button"
+                    className={`production-granularity-btn ${granularity === 'high' ? 'active' : ''}`}
+                    onClick={() => setGranularity('high')}
+                    title="High-Level (3 activities) — fast leadership discovery"
+                  >
+                    High-Level (3)
+                  </button>
+                  <button
+                    type="button"
+                    className={`production-granularity-btn ${granularity === 'standard' ? 'active' : ''}`}
+                    onClick={() => setGranularity('standard')}
+                    title="Standard (4–5 activities) — balanced operational flow"
+                  >
+                    Standard (4–5)
+                  </button>
+                  <button
+                    type="button"
+                    className={`production-granularity-btn ${granularity === 'detailed' ? 'active' : ''}`}
+                    onClick={() => setGranularity('detailed')}
+                    title="Detailed (6–8 activities) — deep-dive task decomposition"
+                  >
+                    Detailed (6–8)
+                  </button>
+                </div>
+                <label className="production-library-function">
+                  Function
+                  <select
+                    value={selectedFunction?.id ?? ''}
+                    onChange={(event) => {
+                      setSelectedFunctionId(event.target.value)
+                      setSelectedProcessId(
+                        processes.find((item) => item.parentId === event.target.value)?.id ?? null,
+                      )
+                    }}
+                  >
+                    {functions.map((item) => <option key={item.id} value={item.id}>{item.name}</option>)}
+                  </select>
+                </label>
+              </div>
             </header>
             <p>
               These are editable starting points, not facts about the organisation.
-              The card is the preview; applying a starter pack adds the process, its
-              typical activities, common systems, controls and evidence prompts in one
-              step, then you validate it with the people who do the work.
+              The card is the preview; choose your preferred depth (High-Level, Standard, or Detailed)
+              and apply the starter pack to add the process, its typical activities, systems,
+              controls and evidence prompts in one step.
             </p>
             <div className="production-library-grid">
               {suggestedTemplates.map((template) => {
@@ -1200,16 +1329,33 @@ export function ProductionProcessStage(props: ProductionStageProps) {
                     item.parentId === selectedFunction?.id &&
                     item.name.toLowerCase() === template.name.toLowerCase(),
                 )
+                const activeActivities = getActivitiesForGranularity(template, granularity)
+                const depthLabel =
+                  granularity === 'high'
+                    ? 'High-Level'
+                    : granularity === 'detailed'
+                      ? 'Detailed'
+                      : 'Standard'
                 return (
                   <article key={template.name} className="production-template-card">
                     <div>
                       <strong>{template.name}</strong>
                       <small>{template.description}</small>
                       <p className="production-template-summary">
-                        {template.activities.length} starter activities
+                        <strong>{activeActivities.length} starter activities</strong> ({depthLabel})
                         {template.systems.length ? ` · ${template.systems.length} typical systems` : ''}
                         {template.controls.length ? ` · ${template.controls.length} controls` : ''}
                       </p>
+                      <div className="production-template-activities-preview">
+                        <ol className="production-template-activity-steps">
+                          {activeActivities.map((act) => (
+                            <li key={act.name}>
+                              <strong>{act.name}</strong>
+                              {act.description ? <span className="production-activity-desc"> — {act.description}</span> : null}
+                            </li>
+                          ))}
+                        </ol>
+                      </div>
                       {(template.systems.length > 0 || template.controls.length > 0) && (
                         <div className="production-template-chips">
                           {template.systems.map((system) => (
@@ -1251,12 +1397,12 @@ export function ProductionProcessStage(props: ProductionStageProps) {
                                   evidencePrompts: template.evidencePrompts,
                                 },
                                 assessmentId: props.assessment.id,
-                                activities: template.activities,
+                                activities: activeActivities,
                               }),
                             })
                             setSelectedProcessId(result.process.id)
                             props.onNotify?.(
-                              `Added starter pack "${template.name}" with ${result.activitiesCreated.length} activities`,
+                              `Added starter pack "${template.name}" with ${result.activitiesCreated.length} ${depthLabel.toLowerCase()} activities`,
                             )
                           })}
                         >

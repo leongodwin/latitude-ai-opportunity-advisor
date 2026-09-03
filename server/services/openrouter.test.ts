@@ -77,3 +77,44 @@ test('parses AI-drafted discovery suggestions', async () => {
   assert.equal(result.suggestions[0].title, 'Dispatch exception assistant')
   assert.equal(result.suggestions[0].type, 'AI + Automation')
 })
+
+test('derives a fallback report context from ad-hoc advisor evidence', async () => {
+  const { deriveFallbackReportContext } = await import('./openrouter')
+  const context = deriveFallbackReportContext({
+    assessment: { name: 'Northstar Q3' },
+    organisationProfile: { profileSummary: 'Professional services firm.' },
+    opportunities: [{
+      id: 'opp-1',
+      title: 'Automate intake',
+      currency: 'GBP',
+      annualValue: 12000,
+      investmentRequired: 3000,
+      paybackMonths: 3,
+      valueConfidence: 'medium',
+      valueValidated: false,
+      valueAssumptions: [],
+      status: 'validated',
+    }],
+    validationRecords: [],
+    roadmapInitiatives: [],
+  })
+
+  assert.notEqual(context, null)
+  assert.equal(context?.baseline.profileSummary, 'Professional services firm.')
+  assert.equal(context?.decisionRoomMetrics.totalAnnualValue, 12000)
+})
+
+test('reuses an already-computed reportContext when supplied', async () => {
+  const { deriveFallbackReportContext } = await import('./openrouter')
+  const precomputed = { decisionRoomMetrics: { opportunitiesTotal: 3 } }
+  const context = deriveFallbackReportContext({ reportContext: precomputed })
+
+  assert.equal(context, precomputed)
+})
+
+test('returns null when the evidence has no assessment-shaped records to fall back to', async () => {
+  const { deriveFallbackReportContext } = await import('./openrouter')
+  assert.equal(deriveFallbackReportContext(null), null)
+  assert.equal(deriveFallbackReportContext('a plain string'), null)
+  assert.equal(deriveFallbackReportContext({ question: 'What should we do next?' }), null)
+})

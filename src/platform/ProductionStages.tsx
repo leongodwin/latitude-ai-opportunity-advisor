@@ -15,8 +15,10 @@ import {
 import { apiRequest } from '../lib/api'
 import type { ViewId } from '../types'
 import type {
+  BulkOpportunityStarterPackDraft,
   DiscoveryItem,
   KnowledgeItem,
+  OpportunityStarterPackDraft,
   ProductionOpportunity,
   ProductionPriorityBand,
   RoadmapInitiativeRecord,
@@ -30,6 +32,7 @@ interface ProductionStageProps {
   onNavigate: (view: ViewId) => void
   canEdit?: boolean
   canContribute?: boolean
+  onNotify?: (message: string) => void
 }
 
 interface StageData {
@@ -38,6 +41,7 @@ interface StageData {
   opportunities: ProductionOpportunity[]
   validations: ValidationRecord[]
   initiatives: RoadmapInitiativeRecord[]
+  artifacts: Array<{ id: string; title: string; kind: string; status: string }>
 }
 
 interface RoadmapMember {
@@ -46,51 +50,343 @@ interface RoadmapMember {
   email: string
 }
 
-const processLibrary: Record<string, Array<{ name: string; description: string }>> = {
+interface ProcessTemplateActivity {
+  name: string
+  description: string
+}
+
+interface ProcessTemplate {
+  name: string
+  description: string
+  activities: ProcessTemplateActivity[]
+  systems: string[]
+  controls: string[]
+  evidencePrompts: string[]
+}
+
+const processTemplates: Record<string, ProcessTemplate[]> = {
   finance: [
-    { name: 'Accounts payable', description: 'Receive, validate and approve supplier invoices.' },
-    { name: 'Expense processing', description: 'Capture, review and reimburse employee expenses.' },
-    { name: 'Management reporting', description: 'Assemble performance information for leadership decisions.' },
+    {
+      name: 'Accounts payable',
+      description: 'Receive, validate and approve supplier invoices.',
+      activities: [
+        { name: 'Receive and log invoices', description: 'Capture incoming supplier invoices from mailbox or portal.' },
+        { name: 'Match to purchase order', description: 'Check invoice details against the purchase order and receipt.' },
+        { name: 'Route for approval', description: 'Send discrepancies and sign-off requests to the right approver.' },
+      ],
+      systems: ['ERP / finance system', 'Shared invoice mailbox'],
+      controls: ['Segregation of duties between requester and approver', 'Approval threshold enforced before payment'],
+      evidencePrompts: ['What is the monthly invoice volume and exception rate?', 'Who currently approves payments above the delegated limit?'],
+    },
+    {
+      name: 'Expense processing',
+      description: 'Capture, review and reimburse employee expenses.',
+      activities: [
+        { name: 'Submit expense claim', description: 'Employee records spend with receipts and a cost category.' },
+        { name: 'Review and approve claim', description: 'Manager checks policy compliance before reimbursement.' },
+      ],
+      systems: ['Expense management system', 'Payroll or finance system'],
+      controls: ['Policy limit checks before approval', 'Receipt evidence retained for audit'],
+      evidencePrompts: ['How many expense claims are processed each month?', 'What proportion of claims need manual policy checks today?'],
+    },
+    {
+      name: 'Management reporting',
+      description: 'Assemble performance information for leadership decisions.',
+      activities: [
+        { name: 'Consolidate source data', description: 'Pull actuals from finance, sales and operational systems.' },
+        { name: 'Prepare leadership pack', description: 'Summarise variances, risks and required decisions.' },
+      ],
+      systems: ['ERP / finance system', 'Reporting or BI tool'],
+      controls: ['Data reconciliation before publication', 'Named reviewer sign-off before distribution'],
+      evidencePrompts: ['How long does the current reporting cycle take end to end?', 'Which figures require manual reconciliation each month?'],
+    },
   ],
   sales: [
-    { name: 'Lead qualification', description: 'Assess incoming demand and route viable opportunities.' },
-    { name: 'Bid and proposal management', description: 'Find evidence and prepare responses for prospective work.' },
-    { name: 'Pipeline review', description: 'Review commercial opportunities, risks and next actions.' },
+    {
+      name: 'Lead qualification',
+      description: 'Assess incoming demand and route viable opportunities.',
+      activities: [
+        { name: 'Capture inbound lead', description: 'Record lead source, need and contact details.' },
+        { name: 'Score and route lead', description: 'Assess fit and assign to the right owner.' },
+      ],
+      systems: ['CRM', 'Marketing automation platform'],
+      controls: ['Data protection consent captured at intake', 'Lead routing rules kept current'],
+      evidencePrompts: ['What proportion of leads are currently qualified manually?', 'What is the average time from lead capture to first response?'],
+    },
+    {
+      name: 'Bid and proposal management',
+      description: 'Find evidence and prepare responses for prospective work.',
+      activities: [
+        { name: 'Assemble supporting evidence', description: 'Find case studies, pricing and capability statements.' },
+        { name: 'Draft and review proposal', description: 'Prepare the response and route it for approval.' },
+      ],
+      systems: ['CRM', 'Document and content library'],
+      controls: ['Approved content library maintained', 'Commercial sign-off before submission'],
+      evidencePrompts: ['How many proposals are produced per month and by whom?', 'What content is reused most often across proposals?'],
+    },
+    {
+      name: 'Pipeline review',
+      description: 'Review commercial opportunities, risks and next actions.',
+      activities: [
+        { name: 'Update opportunity status', description: 'Confirm stage, value and next action for each deal.' },
+        { name: 'Review at-risk opportunities', description: 'Identify stalled deals and agree recovery actions.' },
+      ],
+      systems: ['CRM'],
+      controls: ['Consistent stage definitions across the team'],
+      evidencePrompts: ['How often is the pipeline reviewed and by whom?', 'What causes the most forecast variance today?'],
+    },
   ],
   operations: [
-    { name: 'Service delivery planning', description: 'Plan capacity, work allocation and delivery commitments.' },
-    { name: 'Quality assurance', description: 'Check delivered work against standards and resolve exceptions.' },
-    { name: 'Incident management', description: 'Record, triage and resolve operational incidents.' },
+    {
+      name: 'Service delivery planning',
+      description: 'Plan capacity, work allocation and delivery commitments.',
+      activities: [
+        { name: 'Forecast demand and capacity', description: 'Compare expected work against available resource.' },
+        { name: 'Allocate work and commitments', description: 'Assign delivery owners and confirm dates.' },
+      ],
+      systems: ['Resource or project planning tool'],
+      controls: ['Capacity assumptions reviewed before commitments are made'],
+      evidencePrompts: ['How far ahead is capacity currently planned?', 'What data feeds the current forecast?'],
+    },
+    {
+      name: 'Quality assurance',
+      description: 'Check delivered work against standards and resolve exceptions.',
+      activities: [
+        { name: 'Review delivered work', description: 'Check output against the defined quality standard.' },
+        { name: 'Resolve exceptions', description: 'Investigate and correct non-conforming work.' },
+      ],
+      systems: ['Quality management system'],
+      controls: ['Independent review of a sample of completed work'],
+      evidencePrompts: ['What proportion of work fails quality review today?', 'How are recurring quality issues currently tracked?'],
+    },
+    {
+      name: 'Incident management',
+      description: 'Record, triage and resolve operational incidents.',
+      activities: [
+        { name: 'Log incident', description: 'Capture the incident, severity and impacted area.' },
+        { name: 'Triage and resolve', description: 'Assign an owner and track resolution to closure.' },
+      ],
+      systems: ['Incident or service management system'],
+      controls: ['Severity-based escalation path', 'Root cause review for major incidents'],
+      evidencePrompts: ['How many incidents are logged per month, by severity?', 'What is the average time to resolution today?'],
+    },
   ],
   'customer service': [
-    { name: 'Case intake and routing', description: 'Classify incoming requests and route them to the right team.' },
-    { name: 'Customer enquiry resolution', description: 'Investigate questions, provide answers and close cases.' },
-    { name: 'Service feedback review', description: 'Analyse feedback and turn recurring issues into improvements.' },
+    {
+      name: 'Case intake and routing',
+      description: 'Classify incoming requests and route them to the right team.',
+      activities: [
+        { name: 'Capture incoming request', description: 'Log the request from email, phone or web form.' },
+        { name: 'Classify and route', description: 'Determine priority and assign to the right queue.' },
+      ],
+      systems: ['Customer service / case management system'],
+      controls: ['Service level targets defined per case type'],
+      evidencePrompts: ['What is the current monthly case volume?', 'How is priority currently assessed for new cases?'],
+    },
+    {
+      name: 'Customer enquiry resolution',
+      description: 'Investigate questions, provide answers and close cases.',
+      activities: [
+        { name: 'Investigate enquiry', description: 'Gather the information needed to answer the customer.' },
+        { name: 'Respond and close case', description: 'Provide the answer and confirm resolution.' },
+      ],
+      systems: ['Customer service / case management system', 'Knowledge base'],
+      controls: ['Answers checked against approved knowledge content'],
+      evidencePrompts: ['What proportion of enquiries are resolved on first contact?', 'Which questions come up most frequently?'],
+    },
+    {
+      name: 'Service feedback review',
+      description: 'Analyse feedback and turn recurring issues into improvements.',
+      activities: [
+        { name: 'Collect feedback', description: 'Gather survey, review and complaint data.' },
+        { name: 'Identify recurring themes', description: 'Turn feedback into prioritised improvement actions.' },
+      ],
+      systems: ['Survey or feedback platform'],
+      controls: ['Improvement actions tracked to closure'],
+      evidencePrompts: ['How is feedback currently reviewed and by whom?', 'What recurring issues have been raised in the last quarter?'],
+    },
   ],
   'people & culture': [
-    { name: 'Recruitment and onboarding', description: 'Move candidates through selection and prepare new starters.' },
-    { name: 'Absence and leave management', description: 'Capture leave requests, approvals and workforce coverage.' },
-    { name: 'Performance review cycle', description: 'Coordinate goals, conversations and development actions.' },
+    {
+      name: 'Recruitment and onboarding',
+      description: 'Move candidates through selection and prepare new starters.',
+      activities: [
+        { name: 'Screen candidates', description: 'Review applications against the role requirements.' },
+        { name: 'Prepare new starter', description: 'Coordinate access, equipment and induction tasks.' },
+      ],
+      systems: ['Applicant tracking system', 'HR information system'],
+      controls: ['Right-to-work and reference checks completed before start'],
+      evidencePrompts: ['How many roles are recruited for each quarter?', 'What causes the most delay in the current onboarding process?'],
+    },
+    {
+      name: 'Absence and leave management',
+      description: 'Capture leave requests, approvals and workforce coverage.',
+      activities: [
+        { name: 'Submit leave request', description: 'Employee records requested leave dates.' },
+        { name: 'Approve and update coverage', description: 'Manager approves and confirms cover for the absence.' },
+      ],
+      systems: ['HR information system'],
+      controls: ['Approval required before leave is confirmed'],
+      evidencePrompts: ['How is leave currently tracked and approved?', 'What proportion of requests need manual coverage checks?'],
+    },
+    {
+      name: 'Performance review cycle',
+      description: 'Coordinate goals, conversations and development actions.',
+      activities: [
+        { name: 'Set goals', description: 'Agree objectives for the review period.' },
+        { name: 'Conduct review conversation', description: 'Discuss performance and agree development actions.' },
+      ],
+      systems: ['HR information system'],
+      controls: ['Calibration step before ratings are finalised'],
+      evidencePrompts: ['How much manager time does the current cycle take?', 'What information is manually consolidated for calibration?'],
+    },
   ],
   it: [
-    { name: 'Service request management', description: 'Receive, prioritise and fulfil internal technology requests.' },
-    { name: 'Access management', description: 'Approve, provision and review access to systems and data.' },
-    { name: 'Change management', description: 'Assess, schedule and communicate technology changes.' },
+    {
+      name: 'Service request management',
+      description: 'Receive, prioritise and fulfil internal technology requests.',
+      activities: [
+        { name: 'Log service request', description: 'Capture the request and required approvals.' },
+        { name: 'Fulfil request', description: 'Complete the requested change and confirm with the requester.' },
+      ],
+      systems: ['IT service management system'],
+      controls: ['Approval required for privileged or costly requests'],
+      evidencePrompts: ['What is the current monthly request volume?', 'Which request types take the longest to fulfil?'],
+    },
+    {
+      name: 'Access management',
+      description: 'Approve, provision and review access to systems and data.',
+      activities: [
+        { name: 'Approve access request', description: 'Confirm business justification before granting access.' },
+        { name: 'Review access periodically', description: 'Check existing access remains appropriate.' },
+      ],
+      systems: ['Identity and access management platform'],
+      controls: ['Least-privilege access reviewed on a fixed cycle', 'Joiner/leaver access changes logged'],
+      evidencePrompts: ['How often is access currently reviewed?', 'How many access requests are processed manually each month?'],
+    },
+    {
+      name: 'Change management',
+      description: 'Assess, schedule and communicate technology changes.',
+      activities: [
+        { name: 'Assess proposed change', description: 'Review risk, impact and rollback plan.' },
+        { name: 'Schedule and communicate', description: 'Agree the change window and notify affected teams.' },
+      ],
+      systems: ['IT service management system'],
+      controls: ['Change advisory review before high-risk changes'],
+      evidencePrompts: ['How many changes are processed per month?', 'What causes changes to be delayed or rejected today?'],
+    },
   ],
   marketing: [
-    { name: 'Campaign planning and execution', description: 'Plan campaigns, coordinate content and track performance.' },
-    { name: 'Content production', description: 'Create, review and publish approved marketing content.' },
-    { name: 'Market insight review', description: 'Collect and synthesise market, customer and competitor insight.' },
+    {
+      name: 'Campaign planning and execution',
+      description: 'Plan campaigns, coordinate content and track performance.',
+      activities: [
+        { name: 'Plan campaign', description: 'Define audience, message and channels.' },
+        { name: 'Execute and monitor', description: 'Launch the campaign and track performance against targets.' },
+      ],
+      systems: ['Marketing automation platform', 'Analytics platform'],
+      controls: ['Brand and compliance review before launch'],
+      evidencePrompts: ['How many campaigns run each quarter?', 'What reporting is manually assembled after each campaign?'],
+    },
+    {
+      name: 'Content production',
+      description: 'Create, review and publish approved marketing content.',
+      activities: [
+        { name: 'Draft content', description: 'Produce copy or assets against the brief.' },
+        { name: 'Review and publish', description: 'Approve content and publish to the agreed channel.' },
+      ],
+      systems: ['Content management system'],
+      controls: ['Brand and legal review before publication'],
+      evidencePrompts: ['How much content is produced per month?', 'How long does review and approval currently take?'],
+    },
+    {
+      name: 'Market insight review',
+      description: 'Collect and synthesise market, customer and competitor insight.',
+      activities: [
+        { name: 'Collect insight sources', description: 'Gather market, customer and competitor information.' },
+        { name: 'Synthesise findings', description: 'Turn raw insight into recommendations for the business.' },
+      ],
+      systems: ['Analytics or research platform'],
+      controls: ['Source reliability checked before findings are shared'],
+      evidencePrompts: ['What sources currently feed market insight work?', 'How often is insight synthesised and shared?'],
+    },
   ],
   'legal & compliance': [
-    { name: 'Contract review', description: 'Review agreements, identify risks and route approvals.' },
-    { name: 'Policy management', description: 'Draft, approve, publish and review organisational policies.' },
-    { name: 'Regulatory monitoring', description: 'Track obligations, changes and required actions.' },
+    {
+      name: 'Contract review',
+      description: 'Review agreements, identify risks and route approvals.',
+      activities: [
+        { name: 'Review contract terms', description: 'Identify obligations, dates and non-standard clauses.' },
+        { name: 'Route for approval', description: 'Send flagged terms to the right approver.' },
+      ],
+      systems: ['Contract lifecycle management system'],
+      controls: ['Qualified legal review before non-standard terms are accepted'],
+      evidencePrompts: ['How many contracts are reviewed per month?', 'What clauses most often need escalation today?'],
+    },
+    {
+      name: 'Policy management',
+      description: 'Draft, approve, publish and review organisational policies.',
+      activities: [
+        { name: 'Draft or update policy', description: 'Prepare the policy content and required approvals.' },
+        { name: 'Publish and communicate', description: 'Publish the approved policy and notify affected teams.' },
+      ],
+      systems: ['Policy or document management system'],
+      controls: ['Formal approval required before publication', 'Scheduled review date set for every policy'],
+      evidencePrompts: ['How many policies are due for review this year?', 'Who currently owns policy approval?'],
+    },
+    {
+      name: 'Regulatory monitoring',
+      description: 'Track obligations, changes and required actions.',
+      activities: [
+        { name: 'Monitor regulatory sources', description: 'Track changes relevant to the organisation.' },
+        { name: 'Assess and act', description: 'Determine required changes and assign owners.' },
+      ],
+      systems: ['Regulatory tracking tool or register'],
+      controls: ['Register of obligations kept current with an owner per item'],
+      evidencePrompts: ['How are regulatory changes currently tracked?', 'What is the current backlog of required actions?'],
+    },
   ],
 }
 
+const defaultProcessTemplates: ProcessTemplate[] = [
+  {
+    name: 'Core service process',
+    description: 'Describe the repeatable work that produces an important outcome.',
+    activities: [
+      { name: 'Receive input', description: 'Capture the trigger, request or information that starts the work.' },
+      { name: 'Complete core work', description: 'Perform the main steps that produce the outcome.' },
+    ],
+    systems: [],
+    controls: [],
+    evidencePrompts: ['What starts this process and how often does it happen?'],
+  },
+  {
+    name: 'Exception and escalation handling',
+    description: 'Record how exceptions are identified, resolved and escalated.',
+    activities: [
+      { name: 'Identify exception', description: 'Recognise work that falls outside the standard path.' },
+      { name: 'Escalate and resolve', description: 'Route the exception to the right owner for resolution.' },
+    ],
+    systems: [],
+    controls: [],
+    evidencePrompts: ['How often do exceptions occur and who resolves them today?'],
+  },
+  {
+    name: 'Performance and reporting',
+    description: 'Track performance information and decide what needs attention.',
+    activities: [
+      { name: 'Collect performance data', description: 'Gather the information needed to assess performance.' },
+      { name: 'Review and act', description: 'Decide what needs attention based on the data.' },
+    ],
+    systems: [],
+    controls: [],
+    evidencePrompts: ['What performance data is currently tracked, and how?'],
+  },
+]
+
 const pathFor = (organisationId: string, assessmentId: string) =>
   `/api/organisations/${organisationId}/assessments/${assessmentId}`
+
 
 function useStageData(organisationId: string, assessmentId: string) {
   const [data, setData] = useState<StageData | null>(null)
@@ -104,7 +400,7 @@ function useStageData(organisationId: string, assessmentId: string) {
     void Promise.all([
       apiRequest<{ items: DiscoveryItem[] }>(`${path}/discovery`),
       apiRequest<{ items: KnowledgeItem[] }>(
-        `/api/organisations/${organisationId}/knowledge`,
+        `/api/organisations/${organisationId}/knowledge?assessmentId=${encodeURIComponent(assessmentId)}`,
       ),
       apiRequest<{ opportunities: ProductionOpportunity[] }>(
         `${path}/opportunities`,
@@ -113,8 +409,9 @@ function useStageData(organisationId: string, assessmentId: string) {
       apiRequest<{ initiatives: RoadmapInitiativeRecord[] }>(
         `${path}/roadmap`,
       ),
+      apiRequest<{ artifacts: StageData['artifacts'] }>(`${path}/source-artifacts`),
     ])
-      .then(([discovery, knowledge, opportunities, validations, roadmap]) => {
+      .then(([discovery, knowledge, opportunities, validations, roadmap, artifacts]) => {
         if (!cancelled) {
           setData({
             discovery: discovery.items,
@@ -122,6 +419,7 @@ function useStageData(organisationId: string, assessmentId: string) {
             opportunities: opportunities.opportunities,
             validations: validations.validations,
             initiatives: roadmap.initiatives,
+            artifacts: artifacts.artifacts,
           })
           setError(null)
         }
@@ -257,6 +555,103 @@ function useMutation(refresh: () => void) {
   return { saving, error, run }
 }
 
+type OpportunityBatchAction = 'priority' | 'status' | 'owner' | 'nextStep'
+
+interface OpportunityBatchRecommendation {
+  title: string
+  description: string
+  actionMode: OpportunityBatchAction
+  targetIds: string[]
+  buttonLabel: string
+}
+
+function buildOpportunityBatchRecommendation(
+  opportunities: ProductionOpportunity[],
+  selectedIds: Set<string>,
+): OpportunityBatchRecommendation {
+  const selected = opportunities.filter((item) => selectedIds.has(item.id))
+  const focus = selected.length ? selected : opportunities.slice(0, 4)
+  const hasSelection = selected.length > 0
+  const count = (value: number, singular: string, plural = `${singular}s`) =>
+    `${value} ${value === 1 ? singular : plural}`
+
+  const ownerless = focus.filter((item) => !item.ownerUserId)
+  if (ownerless.length) {
+    return {
+      title: hasSelection
+        ? `${count(ownerless.length, 'selected opportunity', 'selected opportunities')} need an owner`
+        : `${count(ownerless.length, 'opportunity', 'opportunities')} still need owners`,
+      description: hasSelection
+        ? 'Use the owner batch action to assign accountability across the selection.'
+        : 'Select the ownerless rows, then assign one person to keep follow-up moving.',
+      actionMode: 'owner',
+      targetIds: ownerless.map((item) => item.id),
+      buttonLabel: `Select ${count(ownerless.length, 'ownerless opportunity', 'ownerless opportunities')}`,
+    }
+  }
+
+  const unprioritised = focus.filter((item) => item.priorityBand === 'unscored')
+  if (unprioritised.length) {
+    return {
+      title: hasSelection
+        ? `${count(unprioritised.length, 'selected opportunity', 'selected opportunities')} need a priority band`
+        : `${count(unprioritised.length, 'opportunity', 'opportunities')} are unscored`,
+      description: hasSelection
+        ? 'Pick a band once, then apply it to the current selection.'
+        : 'Select the rows you want to move, then set a shared priority band in one pass.',
+      actionMode: 'priority',
+      targetIds: unprioritised.map((item) => item.id),
+      buttonLabel: `Select ${count(unprioritised.length, 'unscored opportunity', 'unscored opportunities')}`,
+    }
+  }
+
+  const missingNextStep = focus.filter((item) => !item.nextStep.trim())
+  if (missingNextStep.length) {
+    return {
+      title: hasSelection
+        ? `${count(missingNextStep.length, 'selected opportunity', 'selected opportunities')} need a next validation`
+        : `${count(missingNextStep.length, 'opportunity', 'opportunities')} need a next validation`,
+      description: hasSelection
+        ? 'Use the next validation batch action to seed a shared follow-up step.'
+        : 'Select the rows that still need a clear follow-up step, then seed the next validation together.',
+      actionMode: 'nextStep',
+      targetIds: missingNextStep.map((item) => item.id),
+      buttonLabel: `Select ${count(missingNextStep.length, 'opportunity needing validation', 'opportunities needing validation')}`,
+    }
+  }
+
+  const needsStatus = focus.filter(
+    (item) => item.status === 'candidate' || item.status === 'review',
+  )
+  if (needsStatus.length) {
+    return {
+      title: hasSelection
+        ? `${count(needsStatus.length, 'selected opportunity', 'selected opportunities')} can move forward`
+        : `${count(needsStatus.length, 'opportunity', 'opportunities')} can move forward`,
+      description: hasSelection
+        ? 'Move the current selection to the next stage when the evidence is ready.'
+        : 'Select the rows that are ready, then apply one status change in a batch.',
+      actionMode: 'status',
+      targetIds: needsStatus.map((item) => item.id),
+      buttonLabel: `Select ${count(needsStatus.length, 'ready opportunity', 'ready opportunities')}`,
+    }
+  }
+
+  return {
+    title: hasSelection
+      ? 'Selected opportunities are broadly shaped'
+      : 'Top opportunities are ready for batch refinement',
+    description: hasSelection
+      ? 'Use batch actions to tighten priority, owner, status or next validation on the current selection.'
+      : 'Select the rows you want to refine, then use the batch tools to update them together.',
+    actionMode: 'priority',
+    targetIds: focus.map((item) => item.id),
+    buttonLabel: hasSelection
+      ? 'Keep current selection'
+      : `Select top ${focus.length}`,
+  }
+}
+
 export function ProductionProcessStage(props: ProductionStageProps) {
   const { data, error, refresh } = useStageData(
     props.organisationId,
@@ -267,13 +662,15 @@ export function ProductionProcessStage(props: ProductionStageProps) {
   const [libraryOpen, setLibraryOpen] = useState(false)
   const [activityName, setActivityName] = useState('')
   const [activityDescription, setActivityDescription] = useState('')
+  const [bulkEvidenceIds, setBulkEvidenceIds] = useState<string[]>([])
+  const [bulkEvidenceOpen, setBulkEvidenceOpen] = useState(false)
+  const [bulkResponse, setBulkResponse] = useState('')
+  const [bulkOutcome, setBulkOutcome] = useState<ValidationRecord['outcome']>('confirmed')
+  const [bulkSourceReference, setBulkSourceReference] = useState('')
+  const [bulkEvidenceType, setBulkEvidenceType] = useState<ValidationRecord['evidenceType']>('interview')
   const { saving, error: saveError, run } = useMutation(refresh)
   const processes = data?.knowledge.filter((item) => item.kind === 'process') ?? []
   const functions = data?.knowledge.filter((item) => item.kind === 'function') ?? []
-  const parentNames = useMemo(
-    () => new Map((data?.knowledge ?? []).map((item) => [item.id, item.name])),
-    [data?.knowledge],
-  )
   const validations = data?.validations ?? []
   const selectedProcess =
     processes.find((item) => item.id === selectedProcessId) ?? processes[0]
@@ -293,12 +690,54 @@ export function ProductionProcessStage(props: ProductionStageProps) {
         )
       : undefined) ??
     functions[0]
-  const suggestedProcesses =
-    processLibrary[selectedFunction?.name.toLowerCase() ?? ''] ?? [
-      { name: 'Core service process', description: 'Describe the repeatable work that produces an important outcome.' },
-      { name: 'Exception and escalation handling', description: 'Record how exceptions are identified, resolved and escalated.' },
-      { name: 'Performance and reporting', description: 'Track performance information and decide what needs attention.' },
-    ]
+  const suggestedTemplates =
+    processTemplates[selectedFunction?.name.toLowerCase() ?? ''] ?? defaultProcessTemplates
+  const processOpportunity = selectedProcess
+    ? data?.opportunities.find((item) => item.processKnowledgeId === selectedProcess.id)
+    : undefined
+  const evidencePrompts = selectedProcess &&
+    Array.isArray(selectedProcess.metadata.evidencePrompts)
+    ? selectedProcess.metadata.evidencePrompts.filter(
+      (item): item is string => typeof item === 'string',
+    )
+    : []
+
+  const toggleBulkEvidenceSelection = (activityId: string, checked: boolean) => {
+    setBulkEvidenceIds((current) => {
+      if (checked) return current.includes(activityId) ? current : [...current, activityId]
+      return current.filter((id) => id !== activityId)
+    })
+  }
+
+  const submitBulkEvidence = async () => {
+    if (!bulkEvidenceIds.length || bulkResponse.trim().length < 2 || saving) return
+    await run(async () => {
+      const result = await apiRequest<{
+        validations: ValidationRecord[]
+        failed: Array<{ index: number; reason: string }>
+      }>(`${pathFor(props.organisationId, props.assessment.id)}/validations/bulk`, {
+        method: 'POST',
+        body: JSON.stringify({
+          shared: {
+            subjectType: 'activity',
+            response: bulkResponse.trim(),
+            outcome: bulkOutcome,
+            evidenceType: bulkEvidenceType,
+            sourceReference: bulkSourceReference.trim() || 'Process route review',
+          },
+          subjects: bulkEvidenceIds.map((activityId) => ({ knowledgeItemId: activityId })),
+        }),
+      })
+      props.onNotify?.(
+        `Captured evidence for ${result.validations.length} activit${result.validations.length === 1 ? 'y' : 'ies'}`
+        + (result.failed.length ? `; ${result.failed.length} could not be saved` : ''),
+      )
+      setBulkEvidenceIds([])
+      setBulkResponse('')
+      setBulkSourceReference('')
+      setBulkEvidenceOpen(false)
+    })
+  }
 
   return (
     <div className="page production-stage-page">
@@ -353,38 +792,78 @@ export function ProductionProcessStage(props: ProductionStageProps) {
             </header>
             <p>
               These are editable starting points, not facts about the organisation.
-              Add one to the shared knowledge base, then validate it with the people who do the work.
+              The card is the preview; applying a starter pack adds the process, its
+              typical activities, common systems, controls and evidence prompts in one
+              step, then you validate it with the people who do the work.
             </p>
             <div className="production-library-grid">
-              {suggestedProcesses.map((suggestion) => {
+              {suggestedTemplates.map((template) => {
                 const existing = processes.find(
                   (item) =>
                     item.parentId === selectedFunction?.id &&
-                    item.name.toLowerCase() === suggestion.name.toLowerCase(),
+                    item.name.toLowerCase() === template.name.toLowerCase(),
                 )
                 return (
-                  <article key={suggestion.name}>
-                    <div><strong>{suggestion.name}</strong><small>{suggestion.description}</small></div>
+                  <article key={template.name} className="production-template-card">
+                    <div>
+                      <strong>{template.name}</strong>
+                      <small>{template.description}</small>
+                      <p className="production-template-summary">
+                        {template.activities.length} starter activities
+                        {template.systems.length ? ` · ${template.systems.length} typical systems` : ''}
+                        {template.controls.length ? ` · ${template.controls.length} controls` : ''}
+                      </p>
+                      {(template.systems.length > 0 || template.controls.length > 0) && (
+                        <div className="production-template-chips">
+                          {template.systems.map((system) => (
+                            <span key={system} className="production-chip production-chip-system">{system}</span>
+                          ))}
+                          {template.controls.map((control) => (
+                            <span key={control} className="production-chip production-chip-control">{control}</span>
+                          ))}
+                        </div>
+                      )}
+                      {template.evidencePrompts.length > 0 && (
+                        <ul className="production-template-prompts">
+                          {template.evidencePrompts.map((prompt) => <li key={prompt}>{prompt}</li>)}
+                        </ul>
+                      )}
+                    </div>
                     {existing ? (
-                      <span className="production-status">Added</span>
+                      <span className="production-status"><Check size={13} /> Added</span>
                     ) : (
                       props.canEdit && selectedFunction && (
                         <button
-                          className="text-button"
+                          className="secondary-button"
                           disabled={saving}
                           onClick={() => void run(async () => {
-                            await apiRequest(`/api/organisations/${props.organisationId}/knowledge`, {
+                            const result = await apiRequest<{
+                              process: KnowledgeItem
+                              activitiesCreated: KnowledgeItem[]
+                              activitiesAlreadyPresent: number
+                              wasExisting: boolean
+                            }>(`/api/organisations/${props.organisationId}/knowledge/process-starter-packs`, {
                               method: 'POST',
                               body: JSON.stringify({
                                 parentId: selectedFunction.id,
-                                kind: 'process',
-                                name: suggestion.name,
-                                description: suggestion.description,
+                                name: template.name,
+                                description: template.description,
+                                metadata: {
+                                  systems: template.systems,
+                                  controls: template.controls,
+                                  evidencePrompts: template.evidencePrompts,
+                                },
+                                assessmentId: props.assessment.id,
+                                activities: template.activities,
                               }),
                             })
+                            setSelectedProcessId(result.process.id)
+                            props.onNotify?.(
+                              `Added starter pack "${template.name}" with ${result.activitiesCreated.length} activities`,
+                            )
                           })}
                         >
-                          Add process
+                          <Plus size={14} /> Apply starter pack
                         </button>
                       )
                     )}
@@ -394,71 +873,259 @@ export function ProductionProcessStage(props: ProductionStageProps) {
             </div>
           </section>
         )}
-        <section className="production-data-sheet">
-          <header><div><Layers3 size={16} /><strong>Process validation register</strong></div><small>Assessment evidence · shared</small></header>
-          {processes.length ? (
-            <div className="production-process-register">
-              {processes.map((process) => {
-                const records = validations.filter((item) => item.knowledgeItemId === process.id)
-                const latest = records[0]
+        <div className="assessment-workspace production-process-workspace">
+          <aside className="function-index production-function-index">
+            <div className="index-heading">
+              <div>
+                <h2>Operating model</h2>
+                <p>{functions.length} functions · {processes.length} processes</p>
+              </div>
+            </div>
+            <div className="function-list">
+              {functions.map((item) => {
+                const count = processes.filter((process) => process.parentId === item.id).length
                 return (
                   <button
-                    key={process.id}
-                    className={`production-process-row ${selectedProcess?.id === process.id ? 'active' : ''}`}
+                    key={item.id}
+                    className={selectedFunction?.id === item.id ? 'active' : ''}
                     onClick={() => {
-                      setSelectedProcessId(process.id)
-                      setSelectedFunctionId(process.parentId)
+                      setSelectedFunctionId(item.id)
+                      setSelectedProcessId(
+                        processes.find((process) => process.parentId === item.id)?.id ?? null,
+                      )
                     }}
                   >
-                    <span><strong>{process.name}</strong><small>{parentNames.get(process.parentId ?? '') ?? 'Function not assigned'}</small></span>
-                    <span>{latest?.outcome ?? 'Not validated'}</span>
+                    <span>
+                      <strong>{item.name}</strong>
+                      <small>{count} process{count === 1 ? '' : 'es'}</small>
+                    </span>
+                    <i style={{ '--completion': count ? '100%' : '0%' } as React.CSSProperties} />
                   </button>
                 )
               })}
             </div>
-          ) : (
-            <div className="production-stage-empty"><h2>No processes have been added yet</h2><p>Add functions, roles and processes to the shared knowledge base, then return here.</p></div>
-          )}
-        </section>
+          </aside>
+          <section className="process-sheet production-process-sheet">
+            <div className="sheet-coordinate coordinate-top">PROD / {selectedFunction?.name.slice(0, 3).toUpperCase() ?? '—'} / ROUTE</div>
+            <div className="sheet-coordinate coordinate-side">ASSESSMENT {props.assessment.version}</div>
+            <div className="process-heading">
+              <div>
+                <span className="breadcrumb-line">
+                  {selectedFunction?.name ?? 'Function'} <ArrowRight size={11} /> Process route
+                </span>
+                <h2>{selectedProcess?.name ?? 'Select a process'}</h2>
+                <p>
+                  {selectedProcess
+                    ? `${activities.length} activities mapped · ${validations.filter((item) => item.knowledgeItemId === selectedProcess.id && item.outcome === 'confirmed').length} confirmed · ${validations.filter((item) => item.knowledgeItemId === selectedProcess.id && item.outcome !== 'confirmed').length} open questions`
+                    : 'Choose a function with an organisation-owned process.'}
+                </p>
+              </div>
+              {selectedFunction && processes.filter((item) => item.parentId === selectedFunction.id).length > 1 && (
+                <label className="production-process-picker">
+                  Process
+                  <select
+                    value={selectedProcess?.id ?? ''}
+                    onChange={(event) => setSelectedProcessId(event.target.value)}
+                  >
+                    {processes.filter((item) => item.parentId === selectedFunction.id).map((process) => (
+                      <option key={process.id} value={process.id}>{process.name}</option>
+                    ))}
+                  </select>
+                </label>
+              )}
+              {selectedProcess && (props.canContribute ?? props.canEdit) && (
+                <button
+                  type="button"
+                  className="secondary-button"
+                  onClick={() => setBulkEvidenceOpen((value) => !value)}
+                >
+                  <ClipboardList size={14} /> {bulkEvidenceOpen ? 'Close bulk evidence' : `Bulk capture evidence${bulkEvidenceIds.length ? ` (${bulkEvidenceIds.length})` : ''}`}
+                </button>
+              )}
+            </div>
+            {bulkEvidenceOpen && (
+              <div className="production-bulk-evidence-form">
+                <p>Check the activities this evidence covers, then record it once. Each selection creates its own traceable validation record.</p>
+                <label>
+                  What did you learn?
+                  <textarea
+                    value={bulkResponse}
+                    onChange={(event) => setBulkResponse(event.target.value)}
+                    rows={2}
+                    minLength={2}
+                    placeholder="e.g. Confirmed with the process owner during a walkthrough on 4 March."
+                  />
+                </label>
+                <div className="production-form-grid">
+                  <label>
+                    Outcome
+                    <select value={bulkOutcome} onChange={(event) => setBulkOutcome(event.target.value as ValidationRecord['outcome'])}>
+                      <option value="confirmed">Confirmed</option>
+                      <option value="partial">Partial</option>
+                      <option value="review">Needs review</option>
+                      <option value="rejected">Rejected</option>
+                      <option value="not_applicable">Not applicable</option>
+                    </select>
+                  </label>
+                  <label>
+                    Evidence type
+                    <select value={bulkEvidenceType} onChange={(event) => setBulkEvidenceType(event.target.value as ValidationRecord['evidenceType'])}>
+                      <option value="interview">Interview</option>
+                      <option value="document">Document</option>
+                      <option value="system_observation">System observation</option>
+                      <option value="data_extract">Data extract</option>
+                      <option value="workshop">Workshop</option>
+                      <option value="assumption">Assumption</option>
+                      <option value="other">Other</option>
+                    </select>
+                  </label>
+                </div>
+                <label>
+                  Source reference
+                  <input value={bulkSourceReference} onChange={(event) => setBulkSourceReference(event.target.value)} placeholder="Process route review" />
+                </label>
+                <div className="production-editor-footer">
+                  <span>{bulkEvidenceIds.length} activit{bulkEvidenceIds.length === 1 ? 'y' : 'ies'} selected</span>
+                  <button
+                    className="primary-button"
+                    type="button"
+                    disabled={!bulkEvidenceIds.length || bulkResponse.trim().length < 2 || saving}
+                    onClick={() => void submitBulkEvidence()}
+                  >
+                    {saving ? 'Saving...' : `Apply to ${bulkEvidenceIds.length} selected`}
+                  </button>
+                </div>
+              </div>
+            )}
+            {selectedProcess ? (
+              <>
+                <div className="process-route" aria-label={`${selectedProcess.name} activities`}>
+                  {activities.length ? activities.map((activity, index) => {
+                    const validation = validations.find((item) => item.knowledgeItemId === activity.id)
+                    const question = validation?.question ||
+                      evidencePrompts[index % Math.max(evidencePrompts.length, 1)] ||
+                      `Confirm how "${activity.name}" is performed and what evidence supports it.`
+                    const tag = processOpportunity?.opportunityType ?? 'No opportunity'
+                    return (
+                      <div className="activity-row production-activity-route-row" key={activity.id}>
+                        <div className="route-index">
+                          {(props.canContribute ?? props.canEdit) && (
+                            <input
+                              type="checkbox"
+                              className="production-bulk-evidence-checkbox"
+                              aria-label={`Select ${activity.name} for bulk evidence capture`}
+                              checked={bulkEvidenceIds.includes(activity.id)}
+                              onChange={(event) => toggleBulkEvidenceSelection(activity.id, event.target.checked)}
+                            />
+                          )}
+                          <span>{String(index + 1).padStart(2, '0')}</span>
+                          {index < activities.length - 1 && <i />}
+                        </div>
+                        <div className="activity-copy">
+                          <strong>{activity.name}</strong>
+                          <small>{activity.description || 'No activity description recorded'}</small>
+                          <em className="production-open-question">{question}</em>
+                        </div>
+                        <span className={`opportunity-tag ${tag.toLowerCase().replaceAll(' ', '-').replaceAll('+', 'plus')}`}>
+                          {tag}
+                        </span>
+                        <select
+                          className={`validation-select ${validation?.outcome ?? 'review'}`}
+                          aria-label={`Confirmation status for ${activity.name}`}
+                          value={validation?.outcome ?? 'review'}
+                          disabled={!(props.canContribute ?? props.canEdit) || saving}
+                          onChange={(event) => {
+                            const outcome = event.target.value as ValidationRecord['outcome']
+                            void run(async () => {
+                              const endpoint = validation
+                                ? `${pathFor(props.organisationId, props.assessment.id)}/validations/${validation.id}`
+                                : `${pathFor(props.organisationId, props.assessment.id)}/validations`
+                              await apiRequest(endpoint, {
+                                method: validation ? 'PATCH' : 'POST',
+                                body: JSON.stringify({
+                                  knowledgeItemId: activity.id,
+                                  subjectType: 'activity',
+                                  response: validation?.response ?? `Confirmation status recorded for ${activity.name}.`,
+                                  outcome,
+                                  question,
+                                  evidenceType: validation?.evidenceType ?? 'assumption',
+                                  sourceReference: validation?.sourceReference ?? 'Process route review',
+                                  ...(validation ? { expectedVersion: validation.version } : {}),
+                                }),
+                              })
+                            })
+                          }}
+                        >
+                          <option value="confirmed">Confirmed</option>
+                          <option value="partial">Partial</option>
+                          <option value="review">Needs review</option>
+                          <option value="rejected">Rejected</option>
+                          <option value="not_applicable">Not applicable</option>
+                        </select>
+                      </div>
+                    )
+                  }) : (
+                    <div className="production-stage-empty">
+                      <h2>No activities in this process yet</h2>
+                      <p>Add the repeatable tasks people perform, then capture evidence for each route step.</p>
+                    </div>
+                  )}
+                </div>
+                {props.canEdit && (
+                  <form className="production-add-activity" onSubmit={(event) => {
+                    event.preventDefault()
+                    if (activityName.trim().length < 2) return
+                    void run(async () => {
+                      await apiRequest(`/api/organisations/${props.organisationId}/knowledge`, {
+                        method: 'POST',
+                        body: JSON.stringify({
+                          parentId: selectedProcess.id,
+                          kind: 'activity',
+                          name: activityName.trim(),
+                          description: activityDescription.trim(),
+                          assessmentId: props.assessment.id,
+                        }),
+                      })
+                      setActivityName('')
+                      setActivityDescription('')
+                    })
+                  }}>
+                    <input value={activityName} onChange={(event) => setActivityName(event.target.value)} placeholder="Add an activity name" minLength={2} required />
+                    <input value={activityDescription} onChange={(event) => setActivityDescription(event.target.value)} placeholder="Current state or outcome (optional)" />
+                    <button className="primary-button" disabled={saving || activityName.trim().length < 2}><Plus size={14} /> Add activity</button>
+                  </form>
+                )}
+              </>
+            ) : (
+              <div className="production-stage-empty">
+                <h2>No processes have been added yet</h2>
+                <p>Apply a starter pack to add a process route and its typical activities.</p>
+              </div>
+            )}
+          </section>
+          <aside className="advisor-rail production-process-rail">
+            <div className="advisor-heading">
+              <span><Target size={16} /></span>
+              <div><h2>Evidence route</h2><p>Traceable production data</p></div>
+            </div>
+            <div className="production-process-rail-body">
+              <strong>{processOpportunity?.opportunityType ?? 'Approach to confirm'}</strong>
+              <p>{processOpportunity?.title ?? 'No opportunity linked to this process yet.'}</p>
+              <small>{processOpportunity ? 'Opportunity tag is linked to the assessment record.' : 'Promote a discovery use case to connect an opportunity.'}</small>
+              <div className="production-rail-stat"><span>Open questions</span><strong>{selectedProcess ? activities.filter((activity) => validations.find((item) => item.knowledgeItemId === activity.id)?.outcome !== 'confirmed').length : 0}</strong></div>
+              <div className="production-rail-stat"><span>Evidence records</span><strong>{selectedProcess ? validations.filter((item) => item.knowledgeItemId === selectedProcess.id || activities.some((activity) => activity.id === item.knowledgeItemId)).length : 0}</strong></div>
+            </div>
+          </aside>
+        </div>
         {selectedProcess && (
           <>
-            <section className="production-data-sheet production-activity-sheet">
-              <header><div><Target size={16} /><strong>Activities in this process</strong></div><small>{activities.length} recorded</small></header>
-              {activities.length ? (
-                <div className="production-activity-list">
-                  {activities.map((activity) => <article key={activity.id}><strong>{activity.name}</strong><small>{activity.description || 'No activity description recorded'}</small></article>)}
-                </div>
-              ) : <p className="production-sheet-note">No activities have been added yet. Start with the repeatable tasks people perform inside this process.</p>}
-              {props.canEdit && (
-                <form className="production-add-activity" onSubmit={(event) => {
-                  event.preventDefault()
-                  if (activityName.trim().length < 2) return
-                  void run(async () => {
-                    await apiRequest(`/api/organisations/${props.organisationId}/knowledge`, {
-                      method: 'POST',
-                      body: JSON.stringify({
-                        parentId: selectedProcess.id,
-                        kind: 'activity',
-                        name: activityName.trim(),
-                        description: activityDescription.trim(),
-                      }),
-                    })
-                    setActivityName('')
-                    setActivityDescription('')
-                  })
-                }}>
-                  <input value={activityName} onChange={(event) => setActivityName(event.target.value)} placeholder="Add an activity name" minLength={2} required />
-                  <input value={activityDescription} onChange={(event) => setActivityDescription(event.target.value)} placeholder="Current state or outcome (optional)" />
-                  <button className="primary-button" disabled={saving || activityName.trim().length < 2}><Plus size={14} /> Add activity</button>
-                </form>
-              )}
-            </section>
             <ProcessValidationForm
               key={`${selectedProcess.id}-${existingValidation?.id ?? 'new'}-${existingValidation?.version ?? 0}`}
               process={selectedProcess}
               existing={existingValidation}
               canEdit={props.canContribute ?? props.canEdit ?? false}
               saving={saving}
+              artifacts={data?.artifacts ?? []}
               onSave={(input) => void run(async () => {
                 const endpoint = existingValidation
                   ? `${pathFor(props.organisationId, props.assessment.id)}/validations/${existingValidation.id}`
@@ -486,25 +1153,28 @@ function ProcessValidationForm({
   existing,
   canEdit,
   saving,
+  artifacts,
   onSave,
 }: {
   process: KnowledgeItem
   existing?: ValidationRecord
   canEdit: boolean
   saving: boolean
+  artifacts: Array<{ id: string; title: string; kind: string; status: string }>
   onSave: (input: Record<string, unknown>) => void
 }) {
   const [response, setResponse] = useState(existing?.response ?? '')
   const [outcome, setOutcome] = useState(existing?.outcome ?? 'review')
   const [evidenceType, setEvidenceType] = useState(existing?.evidenceType ?? 'interview')
   const [sourceReference, setSourceReference] = useState(existing?.sourceReference ?? '')
+  const [sourceArtifactId, setSourceArtifactId] = useState(existing?.sourceArtifactId ?? '')
   return (
     <form
       className="production-validation-sheet"
       onSubmit={(event) => {
         event.preventDefault()
         if (response.trim().length < 2) return
-        onSave({ response, outcome, evidenceType, sourceReference, confidence: 'medium', provenance: 'organisation' })
+        onSave({ response, outcome, evidenceType, sourceReference, sourceArtifactId: sourceArtifactId || null, confidence: 'medium', provenance: 'organisation' })
       }}
     >
       <div><div><Target size={16} /><strong>Validate {process.name}</strong></div><small>{existing ? 'Update the latest validation record' : 'Create the first validation record'}</small></div>
@@ -514,6 +1184,7 @@ function ProcessValidationForm({
         <label>Evidence type<select value={evidenceType} onChange={(event) => setEvidenceType(event.target.value as ValidationRecord['evidenceType'])} disabled={!canEdit}><option value="interview">Interview</option><option value="document">Document</option><option value="system_observation">System observation</option><option value="data_extract">Data extract</option><option value="workshop">Workshop</option><option value="assumption">Assumption</option></select></label>
       </div>
       <label>Source reference<input value={sourceReference} onChange={(event) => setSourceReference(event.target.value)} disabled={!canEdit} placeholder="Document name, meeting, system or link" /></label>
+      <label>Registered source (optional but recommended)<select value={sourceArtifactId} onChange={(event) => setSourceArtifactId(event.target.value)} disabled={!canEdit}><option value="">No registered source</option>{artifacts.filter((artifact) => artifact.status === 'active').map((artifact) => <option key={artifact.id} value={artifact.id}>{artifact.title} · {artifact.kind.replace('_', ' ')}</option>)}</select></label>
       {canEdit && <button className="primary-button" type="submit" disabled={saving || response.trim().length < 2}>{saving ? 'Saving validation...' : 'Save validation'} <Save size={14} /></button>}
     </form>
   )
@@ -523,73 +1194,698 @@ export function ProductionOpportunitiesStage(props: ProductionStageProps) {
   const { data, error, refresh } = useStageData(props.organisationId, props.assessment.id)
   const { saving, error: saveError, run } = useMutation(refresh)
   const [selectedId, setSelectedId] = useState<string | null>(null)
-  const selectedOpportunities = data?.opportunities ?? []
-  const selectedDiscovery = data?.discovery.filter((item) => item.kind === 'use_case' && item.status === 'selected') ?? []
+  const [selectedOpportunityIds, setSelectedOpportunityIds] = useState<string[]>([])
+  const [batchActionMode, setBatchActionMode] = useState<OpportunityBatchAction>('priority')
+  const [batchPriority, setBatchPriority] = useState<ProductionPriorityBand>('next')
+  const [batchStatus, setBatchStatus] = useState<ProductionOpportunity['status']>('prioritised')
+  const [batchOwnerUserId, setBatchOwnerUserId] = useState('')
+  const [batchNextStep, setBatchNextStep] = useState('Confirm owner, evidence and next validation step.')
+  const [starterPackItem, setStarterPackItem] = useState<DiscoveryItem | null>(null)
+  const [starterPackDraft, setStarterPackDraft] = useState<OpportunityStarterPackDraft | null>(null)
+  const [starterPackLoadingId, setStarterPackLoadingId] = useState<string | null>(null)
+  const [starterPackError, setStarterPackError] = useState<string | null>(null)
+  const [bulkPackSelection, setBulkPackSelection] = useState<string[]>([])
+  const [bulkPackDrafts, setBulkPackDrafts] = useState<BulkOpportunityStarterPackDraft[] | null>(null)
+  const [bulkPackIncluded, setBulkPackIncluded] = useState<Set<string>>(new Set())
+  const [bulkPackLoading, setBulkPackLoading] = useState(false)
+  const [members, setMembers] = useState<RoadmapMember[]>([])
+  const selectedOpportunities = useMemo(() => data?.opportunities ?? [], [data?.opportunities])
+  const selectedDiscovery = useMemo(
+    () => data?.discovery.filter((item) => item.kind === 'use_case' && item.status === 'selected') ?? [],
+    [data?.discovery],
+  )
+  const selectedOpportunitySet = useMemo(() => new Set(selectedOpportunityIds), [selectedOpportunityIds])
+  const selectedBatch = useMemo(
+    () => selectedOpportunities.filter((item) => selectedOpportunitySet.has(item.id)),
+    [selectedOpportunities, selectedOpportunitySet],
+  )
   const opportunitiesByDiscovery = useMemo(
     () => new Set(selectedOpportunities.map((item) => item.discoveryItemId)),
     [selectedOpportunities],
   )
+  const recommendation = useMemo(
+    () => buildOpportunityBatchRecommendation(selectedOpportunities, selectedOpportunitySet),
+    [selectedOpportunities, selectedOpportunitySet],
+  )
+  const effectiveBatchActionMode = selectedOpportunityIds.length
+    ? batchActionMode
+    : recommendation.actionMode
+  const effectiveBatchOwnerUserId = batchOwnerUserId || (
+    effectiveBatchActionMode === 'owner' ? members[0]?.id ?? '' : ''
+  )
   const selected = selectedOpportunities.find((item) => item.id === selectedId) ?? selectedOpportunities[0]
   const canPromote = props.canEdit ?? false
+  const canBatchUpdate = props.canEdit ?? false
+
+  useEffect(() => {
+    if (!props.canEdit) return
+    let cancelled = false
+    void apiRequest<{ members: RoadmapMember[] }>(
+      `/api/organisations/${props.organisationId}/members`,
+    ).then((result) => {
+      if (!cancelled) {
+        setMembers(result.members)
+      }
+    })
+    return () => {
+      cancelled = true
+    }
+  }, [props.canEdit, props.organisationId])
+
+  const toggleOpportunitySelection = (opportunityId: string, selected: boolean) => {
+    setSelectedOpportunityIds((current) => {
+      if (selected) {
+        return current.includes(opportunityId) ? current : [...current, opportunityId]
+      }
+      return current.filter((item) => item !== opportunityId)
+    })
+    setSelectedId(opportunityId)
+  }
+
+  const selectRecommendedSet = () => {
+    setSelectedOpportunityIds(recommendation.targetIds)
+    if (recommendation.targetIds[0]) {
+      setSelectedId(recommendation.targetIds[0])
+    }
+    setBatchActionMode(recommendation.actionMode)
+  }
+
+  const clearSelection = () => setSelectedOpportunityIds([])
+
+  const selectGaps = (
+    predicate: (item: ProductionOpportunity) => boolean,
+    mode: OpportunityBatchAction,
+  ) => {
+    const ids = selectedOpportunities.filter(predicate).map((item) => item.id)
+    setSelectedOpportunityIds(ids)
+    if (ids[0]) {
+      setSelectedId(ids[0])
+    }
+    setBatchActionMode(mode)
+  }
+
+  const applyBatchAction = async () => {
+    if (!canBatchUpdate || !selectedBatch.length || saving) return
+
+    const targetItems = selectedBatch.filter((item) => {
+      if (effectiveBatchActionMode === 'priority') return item.priorityBand !== batchPriority
+      if (effectiveBatchActionMode === 'status') return item.status !== batchStatus
+      if (effectiveBatchActionMode === 'owner') return item.ownerUserId !== (effectiveBatchOwnerUserId || null)
+      return item.nextStep.trim() !== batchNextStep.trim()
+    })
+
+    if (!targetItems.length) {
+      props.onNotify?.('The selected opportunities already match that batch action.')
+      return
+    }
+
+    await run(async () => {
+      await Promise.all(targetItems.map((item) => {
+        const payload =
+          effectiveBatchActionMode === 'priority'
+            ? { priorityBand: batchPriority }
+            : effectiveBatchActionMode === 'status'
+              ? { status: batchStatus }
+              : effectiveBatchActionMode === 'owner'
+                ? { ownerUserId: effectiveBatchOwnerUserId || null }
+                : { nextStep: batchNextStep.trim() }
+        return apiRequest(
+          `${pathFor(props.organisationId, props.assessment.id)}/opportunities/${item.id}`,
+          {
+            method: 'PATCH',
+            body: JSON.stringify({ ...payload, expectedVersion: item.version }),
+          },
+        )
+      }))
+      props.onNotify?.(
+        `Updated ${targetItems.length} opportunity record${targetItems.length === 1 ? '' : 's'}`,
+      )
+    })
+  }
+
+  const openStarterPack = async (item: DiscoveryItem) => {
+    setStarterPackError(null)
+    setStarterPackLoadingId(item.id)
+    try {
+      const result = await apiRequest<{ draft: OpportunityStarterPackDraft }>(
+        `${pathFor(props.organisationId, props.assessment.id)}/discovery/${item.id}/opportunity-starter-pack`,
+      )
+      setStarterPackItem(item)
+      setStarterPackDraft(result.draft)
+    } catch (starterPackLoadError) {
+      setStarterPackError(
+        starterPackLoadError instanceof Error
+          ? starterPackLoadError.message
+          : 'The opportunity starter pack could not be drafted.',
+      )
+    } finally {
+      setStarterPackLoadingId(null)
+    }
+
+  }
+
+  const promoteSelectedUseCases = async () => {
+    if (!canPromote || saving) return
+    const candidates = selectedDiscovery.filter((item) => !opportunitiesByDiscovery.has(item.id))
+    if (!candidates.length) return
+    await run(async () => {
+      await Promise.all(candidates.map((item) =>
+        apiRequest<{ opportunity: ProductionOpportunity }>(
+          `${pathFor(props.organisationId, props.assessment.id)}/opportunities`,
+          {
+            method: 'POST',
+            body: JSON.stringify({
+              discoveryItemId: item.id,
+              nextStep: item.suggestedQuestion || 'Confirm owner, evidence and pilot scope.',
+              provenance: {
+                source: 'bulk_promotion',
+                basis: 'Selected discovery item; review Microsoft fit and value before approval.',
+              },
+            }),
+          },
+        ),
+      ))
+      props.onNotify?.(`Promoted ${candidates.length} selected use case${candidates.length === 1 ? '' : 's'}; review each starter record before approval.`)
+    })
+  }
+
+  const toggleBulkPackSelection = (discoveryItemId: string, checked: boolean) => {
+    setBulkPackSelection((current) => {
+      if (checked) return current.includes(discoveryItemId) ? current : [...current, discoveryItemId]
+      return current.filter((id) => id !== discoveryItemId)
+    })
+  }
+
+  const generateBulkPacks = async () => {
+    if (!bulkPackSelection.length || bulkPackLoading) return
+    setBulkPackLoading(true)
+    setStarterPackError(null)
+    try {
+      const result = await apiRequest<{
+        drafts: BulkOpportunityStarterPackDraft[]
+        skipped: Array<{ discoveryItemId: string; reason: string }>
+      }>(`${pathFor(props.organisationId, props.assessment.id)}/discovery/opportunity-starter-packs/bulk`, {
+        method: 'POST',
+        body: JSON.stringify({ discoveryItemIds: bulkPackSelection }),
+      })
+      setBulkPackDrafts(result.drafts)
+      setBulkPackIncluded(new Set(result.drafts.map((item) => item.discoveryItemId)))
+      if (result.skipped.length) {
+        props.onNotify?.(`${result.skipped.length} item${result.skipped.length === 1 ? '' : 's'} could not be drafted and were skipped.`)
+      }
+    } catch (bulkPackError) {
+      setStarterPackError(
+        bulkPackError instanceof Error ? bulkPackError.message : 'Opportunity packs could not be drafted.',
+      )
+    } finally {
+      setBulkPackLoading(false)
+    }
+  }
+
+  const applyBulkPacks = async () => {
+    if (!bulkPackDrafts || saving) return
+    const items = bulkPackDrafts
+      .filter((item) => bulkPackIncluded.has(item.discoveryItemId))
+      .map((item) => ({ discoveryItemId: item.discoveryItemId, ...item.draft }))
+    if (!items.length) return
+    await run(async () => {
+      const result = await apiRequest<{
+        opportunities: ProductionOpportunity[]
+        skipped: Array<{ discoveryItemId: string; reason: string }>
+      }>(`${pathFor(props.organisationId, props.assessment.id)}/opportunities/bulk`, {
+        method: 'POST',
+        body: JSON.stringify({ items }),
+      })
+      setBulkPackDrafts(null)
+      setBulkPackSelection([])
+      setBulkPackIncluded(new Set())
+      props.onNotify?.(
+        `Created ${result.opportunities.length} opportunit${result.opportunities.length === 1 ? 'y' : 'ies'} from reviewed packs`
+        + (result.skipped.length ? `; ${result.skipped.length} skipped` : ''),
+      )
+    })
+  }
 
   return (
     <div className="page production-stage-page">
-      <StageHeader {...props} title="Opportunities" description="Promote shortlisted discovery into owned opportunities with Microsoft fit, evidence, value and priority." />
+      <StageHeader
+        {...props}
+        title="Opportunities"
+        description="Promote shortlisted discovery into owned opportunities with Microsoft fit, evidence, value and priority."
+      />
       <StageState error={error} loading={!data}>
         <section className="production-stage-intro">
-          <div><strong>{selectedOpportunities.length ? `${selectedOpportunities.length} production opportunities` : 'Your shortlist is ready to promote'}</strong><p>Discovery is the starting point. Promote a selected use case when it is ready for an owner, Microsoft solution hypothesis and validation plan.</p></div>
-          <button className="secondary-button" onClick={() => props.onNavigate('assessment')}>Adjust shortlist <ArrowRight size={15} /></button>
+          <div>
+            <strong>
+              {selectedOpportunities.length
+                ? `${selectedOpportunities.length} production opportunities`
+                : 'Your shortlist is ready to promote'}
+            </strong>
+            <p>
+              Discovery is the starting point. Promote a selected use case when it is ready for an owner, Microsoft solution hypothesis and validation plan, or generate a starter pack to pre-fill a reviewable draft first.
+            </p>
+          </div>
+          <button className="secondary-button" onClick={() => props.onNavigate('assessment')}>
+            Adjust shortlist <ArrowRight size={15} />
+          </button>
         </section>
-        {saveError && <div className="workbench-error" role="alert"><CircleAlert size={14} /> {saveError}</div>}
+        {saveError && (
+          <div className="workbench-error" role="alert">
+            <CircleAlert size={14} /> {saveError}
+          </div>
+        )}
+        {starterPackError && (
+          <div className="workbench-error" role="alert">
+            <CircleAlert size={14} /> {starterPackError}
+          </div>
+        )}
+        {selectedOpportunities.length > 0 && (
+          <section className="production-data-sheet production-accelerator">
+            <div className="production-accelerator-copy">
+              <span className="eyebrow">
+                <Sparkles size={14} /> Next best action
+              </span>
+              <h2>{recommendation.title}</h2>
+              <p>{recommendation.description}</p>
+              <small>
+                {selectedBatch.length
+                  ? `${selectedBatch.length} selected record${selectedBatch.length === 1 ? '' : 's'} can be updated together.`
+                  : `${recommendation.targetIds.length} record${recommendation.targetIds.length === 1 ? '' : 's'} are ready to be selected for this batch.`}
+              </small>
+            </div>
+            <div className="production-accelerator-panel">
+              <div className="production-batch-tabs" role="tablist" aria-label="Batch action type">
+                <button type="button" className={effectiveBatchActionMode === 'priority' ? 'active' : ''} onClick={() => setBatchActionMode('priority')}>Priority</button>
+                <button type="button" className={effectiveBatchActionMode === 'status' ? 'active' : ''} onClick={() => setBatchActionMode('status')}>Status</button>
+                <button type="button" className={effectiveBatchActionMode === 'owner' ? 'active' : ''} onClick={() => setBatchActionMode('owner')}>Owner</button>
+                <button type="button" className={effectiveBatchActionMode === 'nextStep' ? 'active' : ''} onClick={() => setBatchActionMode('nextStep')}>Next validation</button>
+              </div>
+              <div className="production-batch-fields">
+                {effectiveBatchActionMode === 'priority' && (
+                  <label>
+                    Priority band
+                    <select value={batchPriority} onChange={(event) => setBatchPriority(event.target.value as ProductionPriorityBand)} disabled={!canBatchUpdate}>
+                      <option value="now">Now</option>
+                      <option value="next">Next</option>
+                      <option value="later">Later</option>
+                      <option value="do_not_pursue">Do not pursue</option>
+                      <option value="unscored">Unscored</option>
+                    </select>
+                  </label>
+                )}
+                {effectiveBatchActionMode === 'status' && (
+                  <label>
+                    Status
+                    <select value={batchStatus} onChange={(event) => setBatchStatus(event.target.value as ProductionOpportunity['status'])} disabled={!canBatchUpdate}>
+                      <option value="candidate">Candidate</option>
+                      <option value="review">Review</option>
+                      <option value="validated">Validated</option>
+                      <option value="modelled">Modelled</option>
+                      <option value="prioritised">Prioritised</option>
+                      <option value="approved">Approved</option>
+                      <option value="rejected">Rejected</option>
+                    </select>
+                  </label>
+                )}
+                {effectiveBatchActionMode === 'owner' && (
+                  <label>
+                    Owner
+                    <select value={effectiveBatchOwnerUserId} onChange={(event) => setBatchOwnerUserId(event.target.value)} disabled={!canBatchUpdate}>
+                      <option value="">Unassigned</option>
+                      {members.map((member) => (
+                        <option key={member.id} value={member.id}>
+                          {member.displayName} · {member.email}
+                        </option>
+                      ))}
+                    </select>
+                  </label>
+                )}
+                {effectiveBatchActionMode === 'nextStep' && (
+                  <label className="production-batch-next-step">
+                    Next validation
+                    <textarea
+                      value={batchNextStep}
+                      onChange={(event) => setBatchNextStep(event.target.value)}
+                      rows={2}
+                      disabled={!canBatchUpdate}
+                      placeholder="Name the next fact, owner or decision needed."
+                    />
+                  </label>
+                )}
+              </div>
+              <div className="production-batch-actions">
+                <button
+                  className="secondary-button"
+                  type="button"
+                  disabled={!recommendation.targetIds.length || saving}
+                  onClick={selectRecommendedSet}
+                >
+                  {recommendation.buttonLabel}
+                </button>
+                <button
+                  className="primary-button"
+                  type="button"
+                  disabled={!canBatchUpdate || !selectedBatch.length || saving}
+                  onClick={() => void applyBatchAction()}
+                >
+                  {saving ? 'Applying...' : `Apply to ${selectedBatch.length} selected`}
+                </button>
+                <button
+                  className="text-button"
+                  type="button"
+                  disabled={!selectedOpportunityIds.length || saving}
+                  onClick={clearSelection}
+                >
+                  Clear selection
+                </button>
+              </div>
+              <div className="production-batch-shortcuts">
+                <button
+                  type="button"
+                  className="text-button"
+                  onClick={() => selectGaps((item) => !item.ownerUserId, 'owner')}
+                  disabled={!selectedOpportunities.length || saving}
+                >
+                  Owner gaps
+                </button>
+                <button
+                  type="button"
+                  className="text-button"
+                  onClick={() => selectGaps((item) => item.priorityBand === 'unscored', 'priority')}
+                  disabled={!selectedOpportunities.length || saving}
+                >
+                  Unscored
+                </button>
+                <button
+                  type="button"
+                  className="text-button"
+                  onClick={() => selectGaps((item) => !item.nextStep.trim(), 'nextStep')}
+                  disabled={!selectedOpportunities.length || saving}
+                >
+                  Need validation
+                </button>
+                <button
+                  type="button"
+                  className="text-button"
+                  onClick={() => setSelectedOpportunityIds(selectedOpportunities.map((item) => item.id))}
+                  disabled={!selectedOpportunities.length || saving}
+                >
+                  Select all
+                </button>
+              </div>
+            </div>
+          </section>
+        )}
+        {starterPackItem && starterPackDraft && (
+          <OpportunityStarterPackReview
+            discoveryItem={starterPackItem}
+            draft={starterPackDraft}
+            saving={saving}
+            onCancel={() => {
+              setStarterPackItem(null)
+              setStarterPackDraft(null)
+            }}
+            onConfirm={(draft) =>
+              void run(async () => {
+                const result = await apiRequest<{ opportunity: ProductionOpportunity }>(
+                  `${pathFor(props.organisationId, props.assessment.id)}/opportunities`,
+                  {
+                    method: 'POST',
+                    body: JSON.stringify({ discoveryItemId: starterPackItem.id, ...draft }),
+                  },
+                )
+                setSelectedId(result.opportunity.id)
+                setStarterPackItem(null)
+                setStarterPackDraft(null)
+                props.onNotify?.(`Opportunity "${result.opportunity.title}" created from starter pack`)
+              })
+            }
+          />
+        )}
         {selectedDiscovery.length > 0 && (
           <section className="production-data-sheet">
-            <header><div><Sparkles size={16} /><strong>Shortlist hand-off</strong></div><small>{selectedDiscovery.length} selected use cases</small></header>
+            <header>
+              <div>
+                <Sparkles size={16} />
+                <strong>Shortlist hand-off</strong>
+              </div>
+              <small>{selectedDiscovery.length} selected use cases</small>
+            </header>
             <div className="production-promotion-list">
+              {canPromote && selectedDiscovery.some((item) => !opportunitiesByDiscovery.has(item.id)) && (
+                <div className="production-bulk-promotion">
+                  <button className="secondary-button" disabled={saving} onClick={() => void promoteSelectedUseCases()}>
+                    <Sparkles size={14} /> Promote unpromoted use cases
+                  </button>
+                  <small>Uses shared discovery defaults; no values, owners or approvals are asserted.</small>
+                </div>
+              )}
+              {canPromote && selectedDiscovery.some((item) => !opportunitiesByDiscovery.has(item.id)) && (
+                <div className="production-bulk-promotion production-bulk-pack">
+                  <button
+                    className="secondary-button"
+                    disabled={!bulkPackSelection.length || bulkPackLoading}
+                    onClick={() => void generateBulkPacks()}
+                  >
+                    <Sparkles size={14} /> {bulkPackLoading ? 'Drafting packs...' : `Generate opportunity packs for ${bulkPackSelection.length || ''} selected`}
+                  </button>
+                  <small>Check use cases below, then draft a reviewable Microsoft solution and value hypothesis for each before creating them.</small>
+                </div>
+              )}
+              {bulkPackDrafts && (
+                <div className="production-bulk-pack-review">
+                  <header>
+                    <strong>{bulkPackDrafts.length} opportunity pack draft{bulkPackDrafts.length === 1 ? '' : 's'} to review</strong>
+                    <button className="text-button" onClick={() => { setBulkPackDrafts(null); setBulkPackIncluded(new Set()) }}>Discard drafts</button>
+                  </header>
+                  <ul>
+                    {bulkPackDrafts.map((item) => (
+                      <li key={item.discoveryItemId}>
+                        <label>
+                          <input
+                            type="checkbox"
+                            checked={bulkPackIncluded.has(item.discoveryItemId)}
+                            onChange={(event) => setBulkPackIncluded((current) => {
+                              const next = new Set(current)
+                              if (event.target.checked) next.add(item.discoveryItemId)
+                              else next.delete(item.discoveryItemId)
+                              return next
+                            })}
+                          />
+                          <span>
+                            <strong>{item.draft.title}</strong>
+                            <small>{item.draft.microsoftSolutionArea} · {item.draft.opportunityType} · {item.draft.solutionConfidence}</small>
+                          </span>
+                        </label>
+                      </li>
+                    ))}
+                  </ul>
+                  <div className="production-batch-actions">
+                    <button
+                      className="primary-button"
+                      disabled={saving || !bulkPackIncluded.size}
+                      onClick={() => void applyBulkPacks()}
+                    >
+                      {saving ? 'Creating...' : `Create ${bulkPackIncluded.size} opportunit${bulkPackIncluded.size === 1 ? 'y' : 'ies'}`}
+                    </button>
+                  </div>
+                </div>
+              )}
               {selectedDiscovery.map((item) => (
                 <article key={item.id}>
-                  <div><strong>{item.name}</strong><p>{item.description}</p><small>{item.opportunityType ?? 'Approach to confirm'} · {item.notes ? 'Context added' : 'Needs context'}</small></div>
-                  {opportunitiesByDiscovery.has(item.id) ? <span className="production-status"><Check size={13} /> Promoted</span> : canPromote ? <button className="secondary-button" disabled={saving} onClick={() => void run(async () => {
-                    const result = await apiRequest<{ opportunity: ProductionOpportunity }>(`${pathFor(props.organisationId, props.assessment.id)}/opportunities`, { method: 'POST', body: JSON.stringify({ discoveryItemId: item.id }) })
-                    setSelectedId(result.opportunity.id)
-                  })}><Plus size={14} /> Promote</button> : <span className="production-status">Awaiting consultant</span>}
+                  {canPromote && !opportunitiesByDiscovery.has(item.id) && (
+                    <input
+                      type="checkbox"
+                      className="production-bulk-pack-checkbox"
+                      aria-label={`Select ${item.name} for bulk opportunity pack generation`}
+                      checked={bulkPackSelection.includes(item.id)}
+                      onChange={(event) => toggleBulkPackSelection(item.id, event.target.checked)}
+                    />
+                  )}
+                  <div>
+                    <strong>{item.name}</strong>
+                    <p>{item.description}</p>
+                    <small>
+                      {item.opportunityType ?? 'Approach to confirm'} · {item.notes ? 'Context added' : 'Needs context'}
+                    </small>
+                  </div>
+                  {opportunitiesByDiscovery.has(item.id) ? (
+                    <span className="production-status">
+                      <Check size={13} /> Promoted
+                    </span>
+                  ) : canPromote ? (
+                    <div className="production-promotion-actions">
+                      <button
+                        className="secondary-button"
+                        disabled={starterPackLoadingId === item.id}
+                        onClick={() => void openStarterPack(item)}
+                      >
+                        <Sparkles size={14} /> {starterPackLoadingId === item.id ? 'Previewing…' : 'Preview starter pack'}
+                      </button>
+                      <button
+                        className="secondary-button"
+                        disabled={saving}
+                        onClick={() => void run(async () => {
+                          const result = await apiRequest<{ opportunity: ProductionOpportunity }>(
+                            `${pathFor(props.organisationId, props.assessment.id)}/opportunities`,
+                            {
+                              method: 'POST',
+                              body: JSON.stringify({ discoveryItemId: item.id }),
+                            },
+                          )
+                          setSelectedId(result.opportunity.id)
+                        })}
+                      >
+                        <Plus size={14} /> Promote
+                      </button>
+                    </div>
+                  ) : (
+                    <span className="production-status">Awaiting consultant</span>
+                  )}
                 </article>
               ))}
             </div>
+
           </section>
         )}
         {selectedOpportunities.length ? (
           <div className="production-opportunity-workspace">
             <section className="production-data-sheet">
-              <header><div><Target size={16} /><strong>Opportunity portfolio</strong></div><small>Persistent assessment records</small></header>
+              <header>
+                <div>
+                  <Target size={16} />
+                  <strong>Opportunity portfolio</strong>
+                </div>
+                <small>{selectedOpportunityIds.length} selected · Persistent assessment records</small>
+              </header>
               <div className="production-opportunity-list">
                 {selectedOpportunities.map((item) => (
-                  <button key={item.id} className={`production-opportunity-row ${selected?.id === item.id ? 'active' : ''}`} onClick={() => setSelectedId(item.id)}>
-                    <span className="production-opportunity-type">{item.opportunityType ?? 'Unclassified'}</span>
-                    <span className="production-opportunity-copy"><strong>{item.title}</strong><small>{item.microsoftSolutionArea || 'Microsoft solution not mapped'} · {item.priorityBand.replaceAll('_', ' ')}</small></span>
+                  <article
+                    key={item.id}
+                    className={`production-opportunity-row ${selected?.id === item.id ? 'active' : ''}`}
+                  >
+                    <label className="production-opportunity-select">
+                      <input
+                        type="checkbox"
+                        checked={selectedOpportunitySet.has(item.id)}
+                        onChange={(event) => toggleOpportunitySelection(item.id, event.target.checked)}
+                        aria-label={`Select ${item.title}`}
+                      />
+                    </label>
+                    <button
+                      type="button"
+                      className="production-opportunity-row-main"
+                      onClick={() => setSelectedId(item.id)}
+                    >
+                      <span className="production-opportunity-type">{item.opportunityType ?? 'Unclassified'}</span>
+                      <span className="production-opportunity-copy">
+                        <strong>{item.title}</strong>
+                        <small>
+                          {item.microsoftSolutionArea || 'Microsoft solution not mapped'} · {item.priorityBand.replaceAll('_', ' ')}
+                        </small>
+                      </span>
+                    </button>
                     <span className="production-status">{item.status}</span>
-                  </button>
+                  </article>
                 ))}
               </div>
             </section>
-            {selected && <OpportunityEditor key={`${selected.id}-${selected.version}`} opportunity={selected} canEdit={canPromote} saving={saving} onSave={(input) => void run(async () => {
-              await apiRequest(`${pathFor(props.organisationId, props.assessment.id)}/opportunities/${selected.id}`, { method: 'PATCH', body: JSON.stringify({ ...input, expectedVersion: selected.version }) })
-            })} />}
+            {selected && (
+              <OpportunityEditor
+                key={`${selected.id}-${selected.version}`}
+                opportunity={selected}
+                members={members}
+                canEdit={canPromote}
+                saving={saving}
+                onSave={(input) =>
+                  void run(async () => {
+                    await apiRequest(
+                      `${pathFor(props.organisationId, props.assessment.id)}/opportunities/${selected.id}`,
+                      { method: 'PATCH', body: JSON.stringify({ ...input, expectedVersion: selected.version }) },
+                    )
+                  })
+                }
+              />
+            )}
           </div>
         ) : (
-          <div className="production-stage-empty"><h2>No production opportunities yet</h2><p>Choose a use case in guided discovery, then promote it here to begin structured validation.</p><button className="primary-button" onClick={() => props.onNavigate('assessment')}>Open guided discovery <ArrowRight size={15} /></button></div>
+          <div className="production-stage-empty">
+            <h2>No production opportunities yet</h2>
+            <p>Choose a use case in guided discovery, then promote it here to begin structured validation.</p>
+            <button className="primary-button" onClick={() => props.onNavigate('assessment')}>
+              Open guided discovery <ArrowRight size={15} />
+            </button>
+          </div>
         )}
       </StageState>
     </div>
   )
 }
 
+function OpportunityStarterPackReview({
+  discoveryItem,
+  draft,
+  saving,
+  onCancel,
+  onConfirm,
+}: {
+  discoveryItem: DiscoveryItem
+  draft: OpportunityStarterPackDraft
+  saving: boolean
+  onCancel: () => void
+  onConfirm: (draft: OpportunityStarterPackDraft) => void
+}) {
+  const [edited, setEdited] = useState(draft)
+  const set = <K extends keyof OpportunityStarterPackDraft>(key: K, value: OpportunityStarterPackDraft[K]) =>
+    setEdited((current) => ({ ...current, [key]: value }))
+
+  return (
+    <form
+      className="production-data-sheet production-starter-pack-review"
+      onSubmit={(event) => { event.preventDefault(); onConfirm(edited) }}
+    >
+      <header>
+        <div><Sparkles size={16} /><strong>Opportunity starter pack</strong></div>
+        <small>Preview for "{discoveryItem.name}" · review before it becomes an assessment record</small>
+      </header>
+      <p className="production-sheet-note">
+        This draft is a deterministic pattern match, not a validated fact. Edit anything before
+        confirming, and treat the Microsoft solution hypothesis and value assumptions as starting
+        points for a conversation with the process owner.
+      </p>
+      <label>Title<input value={edited.title} onChange={(event) => set('title', event.target.value)} minLength={2} maxLength={160} required /></label>
+      <label>Description<textarea value={edited.description} onChange={(event) => set('description', event.target.value)} rows={2} /></label>
+      <label>Desired outcome<textarea value={edited.desiredOutcome} onChange={(event) => set('desiredOutcome', event.target.value)} rows={2} /></label>
+      <div className="production-form-grid">
+        <label>Approach<select value={edited.opportunityType} onChange={(event) => set('opportunityType', event.target.value as OpportunityStarterPackDraft['opportunityType'])}>
+          <option value="AI">AI</option>
+          <option value="Automation">Automation</option>
+          <option value="AI + Automation">AI + Automation</option>
+        </select></label>
+        <label>Microsoft solution area<input value={edited.microsoftSolutionArea} onChange={(event) => set('microsoftSolutionArea', event.target.value)} /></label>
+      </div>
+      <label>Recommended Microsoft products<input value={edited.microsoftProducts.join(', ')} onChange={(event) => set('microsoftProducts', event.target.value.split(',').map((item) => item.trim()).filter(Boolean))} /></label>
+      <label>Capability<input value={edited.microsoftCapability} onChange={(event) => set('microsoftCapability', event.target.value)} /></label>
+      <label>Solution rationale<textarea value={edited.solutionRationale} onChange={(event) => set('solutionRationale', event.target.value)} rows={2} /></label>
+      <label>Value assumptions<textarea value={edited.valueAssumptions.join('\n')} onChange={(event) => set('valueAssumptions', event.target.value.split('\n').map((item) => item.trim()).filter(Boolean))} rows={3} /></label>
+      <label>Next validation step<textarea value={edited.nextStep} onChange={(event) => set('nextStep', event.target.value)} rows={2} /></label>
+      <div className="production-editor-footer">
+        <button type="button" className="secondary-button" onClick={onCancel}>Discard draft</button>
+        <button type="submit" className="primary-button" disabled={saving}>{saving ? 'Creating…' : 'Apply starter pack'} <Save size={14} /></button>
+      </div>
+    </form>
+  )
+}
+
 function OpportunityEditor({
   opportunity,
+  members = [],
   canEdit,
   saving,
   onSave,
 }: {
   opportunity: ProductionOpportunity
+  members?: RoadmapMember[]
   canEdit: boolean
   saving: boolean
   onSave: (input: Record<string, unknown>) => void
@@ -607,6 +1903,7 @@ function OpportunityEditor({
         title: draft.title,
         description: draft.description,
         desiredOutcome: draft.desiredOutcome,
+        ownerUserId: draft.ownerUserId,
         opportunityType: draft.opportunityType,
         status: draft.status,
         microsoftSolutionArea: draft.microsoftSolutionArea,
@@ -614,12 +1911,29 @@ function OpportunityEditor({
         microsoftCapability: draft.microsoftCapability,
         solutionRationale: draft.solutionRationale,
         solutionConfidence: draft.solutionConfidence,
+        solutionArchitecture: draft.solutionArchitecture ?? '',
+        solutionPrerequisites: draft.solutionPrerequisites ?? [],
+        solutionControls: draft.solutionControls ?? [],
+        licensingConsiderations: draft.licensingConsiderations ?? '',
+        implementationConsiderations: draft.implementationConsiderations ?? '',
+        pilotPlan: draft.pilotPlan ?? '',
+        leadershipRationale: draft.leadershipRationale ?? '',
         annualValue: draft.annualValue,
         investmentRequired: draft.investmentRequired,
+        annualValueLow: draft.annualValueLow ?? null,
+        annualValueBase: draft.annualValueBase ?? null,
+        annualValueHigh: draft.annualValueHigh ?? null,
+        investmentRequiredLow: draft.investmentRequiredLow ?? null,
+        investmentRequiredBase: draft.investmentRequiredBase ?? null,
+        investmentRequiredHigh: draft.investmentRequiredHigh ?? null,
         annualHoursSaved: draft.annualHoursSaved,
         paybackMonths: payback,
         valueConfidence: draft.valueConfidence,
         valueAssumptions: draft.valueAssumptions,
+        valueDriverInputs: draft.valueDriverInputs ?? {},
+        valueFormula: draft.valueFormula ?? '',
+        valueSource: draft.valueSource ?? '',
+        valueSourceMetadata: draft.valueSourceMetadata ?? {},
         valueValidated: draft.valueValidated,
         valueScore: draft.valueScore,
         feasibilityScore: draft.feasibilityScore,
@@ -639,21 +1953,48 @@ function OpportunityEditor({
         <label>Status<select value={draft.status} onChange={(event) => set('status', event.target.value as ProductionOpportunity['status'])} disabled={!canEdit}><option value="candidate">Candidate</option><option value="review">Review</option><option value="validated">Validated</option><option value="modelled">Modelled</option><option value="prioritised">Prioritised</option><option value="approved">Approved</option><option value="rejected">Do not pursue</option></select></label>
         <label>Priority band<select value={draft.priorityBand} onChange={(event) => set('priorityBand', event.target.value as ProductionPriorityBand)} disabled={!canEdit}><option value="unscored">Unscored</option><option value="now">Now</option><option value="next">Next</option><option value="later">Later</option><option value="do_not_pursue">Do not pursue</option></select></label>
       </div>
+      <label>Accountable owner<select value={draft.ownerUserId ?? ''} onChange={(event) => set('ownerUserId', event.target.value || null)} disabled={!canEdit}><option value="">Owner to assign</option>{members.map((member) => <option key={member.id} value={member.id}>{member.displayName} · {member.email}</option>)}</select></label>
       <div className="production-subsection-heading"><strong>Microsoft solution fit</strong><small>Map the recommendation to products the organisation can validate.</small></div>
       <label>Solution area<input value={draft.microsoftSolutionArea} onChange={(event) => set('microsoftSolutionArea', event.target.value)} disabled={!canEdit} placeholder="e.g. Power Platform, Dynamics 365, Fabric" /></label>
       <label>Recommended Microsoft products<input value={draft.microsoftProducts.join(', ')} onChange={(event) => set('microsoftProducts', event.target.value.split(',').map((item) => item.trim()).filter(Boolean))} disabled={!canEdit} placeholder="Power Automate, AI Builder" /></label>
       <label>Capability<input value={draft.microsoftCapability} onChange={(event) => set('microsoftCapability', event.target.value)} disabled={!canEdit} placeholder="Document processing and workflow orchestration" /></label>
       <label>Why is this a fit?<textarea value={draft.solutionRationale} onChange={(event) => set('solutionRationale', event.target.value)} rows={2} disabled={!canEdit} /></label>
+      <label>Architecture summary<textarea value={draft.solutionArchitecture ?? ''} onChange={(event) => set('solutionArchitecture', event.target.value)} rows={2} disabled={!canEdit} placeholder="How the components fit together, e.g. AI Builder extracts fields; Power Automate routes exceptions." /></label>
+      <div className="production-form-grid">
+        <label>Prerequisites<textarea value={(draft.solutionPrerequisites ?? []).join('\n')} onChange={(event) => set('solutionPrerequisites', event.target.value.split('\n').map((item) => item.trim()).filter(Boolean))} rows={2} disabled={!canEdit} placeholder="One per line: data, access or process readiness needed." /></label>
+        <label>Controls<textarea value={(draft.solutionControls ?? []).join('\n')} onChange={(event) => set('solutionControls', event.target.value.split('\n').map((item) => item.trim()).filter(Boolean))} rows={2} disabled={!canEdit} placeholder="One per line: governance, security or human-review controls." /></label>
+      </div>
+      <div className="production-form-grid">
+        <label>Licensing considerations<textarea value={draft.licensingConsiderations ?? ''} onChange={(event) => set('licensingConsiderations', event.target.value)} rows={2} disabled={!canEdit} /></label>
+        <label>Implementation considerations<textarea value={draft.implementationConsiderations ?? ''} onChange={(event) => set('implementationConsiderations', event.target.value)} rows={2} disabled={!canEdit} /></label>
+      </div>
+      <label>Pilot plan<textarea value={draft.pilotPlan ?? ''} onChange={(event) => set('pilotPlan', event.target.value)} rows={2} disabled={!canEdit} placeholder="What a bounded pilot would test, and for how long." /></label>
+      <label>Leadership rationale<textarea value={draft.leadershipRationale ?? ''} onChange={(event) => set('leadershipRationale', event.target.value)} rows={2} disabled={!canEdit} placeholder="Why leadership should care, independent of the technical detail." /></label>
       <div className="production-form-grid">
         <label>Solution confidence<select value={draft.solutionConfidence} onChange={(event) => set('solutionConfidence', event.target.value as ProductionOpportunity['solutionConfidence'])} disabled={!canEdit}><option value="unvalidated">Unvalidated</option><option value="low">Low</option><option value="medium">Medium</option><option value="high">High</option></select></label>
         <label>Value confidence<select value={draft.valueConfidence} onChange={(event) => set('valueConfidence', event.target.value as ProductionOpportunity['valueConfidence'])} disabled={!canEdit}><option value="unvalidated">Unvalidated</option><option value="low">Low</option><option value="medium">Medium</option><option value="high">High</option></select></label>
       </div>
       <div className="production-subsection-heading"><strong>Value and priority model</strong><small>All numbers are assumptions until evidence and an owner validate them.</small></div>
       <div className="production-form-grid production-number-grid">
-        <label>Annual value<input type="number" min="0" value={draft.annualValue ?? ''} onChange={(event) => set('annualValue', event.target.value ? Number(event.target.value) : null)} disabled={!canEdit} /></label>
-        <label>Investment required<input type="number" min="0" value={draft.investmentRequired ?? ''} onChange={(event) => set('investmentRequired', event.target.value ? Number(event.target.value) : null)} disabled={!canEdit} /></label>
-        <label>Hours saved / year<input type="number" min="0" value={draft.annualHoursSaved ?? ''} onChange={(event) => set('annualHoursSaved', event.target.value ? Number(event.target.value) : null)} disabled={!canEdit} /></label>
+        <label>Annual value<input type="number" min="0" value={draft.annualValue ?? ''} onChange={(event) => set('annualValue', event.target.value === '' ? null : Number(event.target.value))} disabled={!canEdit} /></label>
+        <label>Investment required<input type="number" min="0" value={draft.investmentRequired ?? ''} onChange={(event) => set('investmentRequired', event.target.value === '' ? null : Number(event.target.value))} disabled={!canEdit} /></label>
+        <label>Hours saved / year<input type="number" min="0" value={draft.annualHoursSaved ?? ''} onChange={(event) => set('annualHoursSaved', event.target.value === '' ? null : Number(event.target.value))} disabled={!canEdit} /></label>
         <label>Payback months<input value={payback ?? 'Not enough data'} readOnly /></label>
+      </div>
+      <div className="production-subsection-heading"><strong>Range-based value case</strong><small>Use low, base and high assumptions so leadership can see uncertainty instead of a false point estimate.</small></div>
+      <div className="production-form-grid production-number-grid">
+        <label>Annual value · low<input type="number" min="0" value={draft.annualValueLow ?? ''} onChange={(event) => set('annualValueLow', event.target.value === '' ? null : Number(event.target.value))} disabled={!canEdit} /></label>
+        <label>Annual value · base<input type="number" min="0" value={draft.annualValueBase ?? ''} onChange={(event) => set('annualValueBase', event.target.value === '' ? null : Number(event.target.value))} disabled={!canEdit} /></label>
+        <label>Annual value · high<input type="number" min="0" value={draft.annualValueHigh ?? ''} onChange={(event) => set('annualValueHigh', event.target.value === '' ? null : Number(event.target.value))} disabled={!canEdit} /></label>
+      </div>
+      <div className="production-form-grid production-number-grid">
+        <label>Investment · low<input type="number" min="0" value={draft.investmentRequiredLow ?? ''} onChange={(event) => set('investmentRequiredLow', event.target.value === '' ? null : Number(event.target.value))} disabled={!canEdit} /></label>
+        <label>Investment · base<input type="number" min="0" value={draft.investmentRequiredBase ?? ''} onChange={(event) => set('investmentRequiredBase', event.target.value === '' ? null : Number(event.target.value))} disabled={!canEdit} /></label>
+        <label>Investment · high<input type="number" min="0" value={draft.investmentRequiredHigh ?? ''} onChange={(event) => set('investmentRequiredHigh', event.target.value === '' ? null : Number(event.target.value))} disabled={!canEdit} /></label>
+      </div>
+      <div className="production-form-grid">
+        <label>Value formula<input value={draft.valueFormula ?? ''} onChange={(event) => set('valueFormula', event.target.value)} disabled={!canEdit} placeholder="e.g. volume × hours × loaded rate" /></label>
+        <label>Value source<input value={draft.valueSource ?? ''} onChange={(event) => set('valueSource', event.target.value)} disabled={!canEdit} placeholder="Interview, finance data, benchmark or assumption" /></label>
       </div>
       <label>Value assumptions<textarea value={draft.valueAssumptions.join('\n')} onChange={(event) => set('valueAssumptions', event.target.value.split('\n').map((item) => item.trim()).filter(Boolean))} rows={3} disabled={!canEdit} placeholder="One assumption per line: volumes, labour rate, adoption or benchmark." /></label>
       <div className="production-form-grid production-score-grid">
@@ -686,7 +2027,7 @@ export function ProductionValueStage(props: ProductionStageProps) {
         <section className="production-stage-intro"><div><strong>Value is a model, not a promise</strong><p>Record annual benefit, investment, hours saved, payback, confidence and assumptions. A value estimate is not ready for approval until its evidence and owner are clear.</p></div><button className="secondary-button" onClick={() => props.onNavigate('process')}>Review process evidence <ArrowRight size={15} /></button></section>
         {saveError && <div className="workbench-error" role="alert"><CircleAlert size={14} /> {saveError}</div>}
         <div className="production-stage-metrics"><div><small>Opportunities</small><strong>{opportunities.length}</strong><span>Production records</span></div><div><small>Modelled</small><strong>{modelled.length}</strong><span>Value and investment entered</span></div><div><small>Annual value</small><strong>{totalValue ? `${opportunities[0]?.currency ?? 'GBP'} ${Math.round(totalValue).toLocaleString()}` : 'Not set'}</strong><span>Unvalidated total</span></div></div>
-        {opportunities.length ? <div className="production-opportunity-workspace"><section className="production-data-sheet"><header><div><BarChart3 size={16} /><strong>Value register</strong></div><small>Assumptions remain visible</small></header><div className="production-opportunity-list">{opportunities.map((item) => <button key={item.id} className={`production-opportunity-row ${selected?.id === item.id ? 'active' : ''}`} onClick={() => setSelectedId(item.id)}><span className="production-opportunity-copy"><strong>{item.title}</strong><small>{item.annualValue !== null ? `${item.currency} ${Math.round(item.annualValue).toLocaleString()} annual value` : 'No value estimate'} · {item.valueConfidence}</small></span><span className="production-status">{item.valueValidated ? 'Validated' : 'Hypothesis'}</span></button>)}</div></section>{selected && <OpportunityEditor opportunity={selected} canEdit={props.canEdit ?? false} saving={saving} onSave={(input) => void run(async () => { await apiRequest(`${pathFor(props.organisationId, props.assessment.id)}/opportunities/${selected.id}`, { method: 'PATCH', body: JSON.stringify({ ...input, expectedVersion: selected.version }) }) })} />}</div> : <div className="production-stage-empty"><h2>Promote an opportunity before modelling value</h2><p>Use the Opportunities stage to turn a selected discovery use case into a production record.</p><button className="primary-button" onClick={() => props.onNavigate('portfolio')}>Open opportunities <ArrowRight size={15} /></button></div>}
+        {opportunities.length ? <div className="production-opportunity-workspace"><section className="production-data-sheet"><header><div><BarChart3 size={16} /><strong>Value register</strong></div><small>Assumptions remain visible</small></header><div className="production-opportunity-list">{opportunities.map((item) => <button key={item.id} className={`production-opportunity-row ${selected?.id === item.id ? 'active' : ''}`} onClick={() => setSelectedId(item.id)}><span className="production-opportunity-copy"><strong>{item.title}</strong><small>{item.annualValue !== null ? `${item.currency} ${Math.round(item.annualValue).toLocaleString()} annual value` : 'No value estimate'} · {item.valueConfidence}</small></span><span className="production-status">{item.valueValidated ? 'Validated' : 'Hypothesis'}</span></button>)}</div></section>{selected && <OpportunityEditor opportunity={selected} members={[]} canEdit={props.canEdit ?? false} saving={saving} onSave={(input) => void run(async () => { await apiRequest(`${pathFor(props.organisationId, props.assessment.id)}/opportunities/${selected.id}`, { method: 'PATCH', body: JSON.stringify({ ...input, expectedVersion: selected.version }) }) })} />}</div> : <div className="production-stage-empty"><h2>Promote an opportunity before modelling value</h2><p>Use the Opportunities stage to turn a selected discovery use case into a production record.</p><button className="primary-button" onClick={() => props.onNavigate('portfolio')}>Open opportunities <ArrowRight size={15} /></button></div>}
       </StageState>
     </div>
   )
@@ -697,10 +2038,16 @@ export function ProductionRoadmapStage(props: ProductionStageProps) {
   const { saving, error: saveError, run } = useMutation(refresh)
   const [creating, setCreating] = useState(false)
   const [editing, setEditing] = useState<RoadmapInitiativeRecord | null>(null)
+  const [composing, setComposing] = useState(false)
   const [members, setMembers] = useState<RoadmapMember[]>([])
-  const initiatives = data?.initiatives ?? []
-  const opportunities = data?.opportunities ?? []
+  const initiatives = useMemo(() => data?.initiatives ?? [], [data?.initiatives])
+  const opportunities = useMemo(() => data?.opportunities ?? [], [data?.opportunities])
   const grouped = useMemo(() => ['quick_win', 'near_term', 'strategic', 'monitor'].map((stage) => ({ stage, items: initiatives.filter((item) => item.stage === stage) })), [initiatives])
+  const approvedWithoutRoadmap = opportunities.filter(
+    (opportunity) =>
+      (opportunity.status === 'approved' || opportunity.status === 'prioritised') &&
+      !initiatives.some((initiative) => initiative.opportunityId === opportunity.id),
+  )
   useEffect(() => {
     if (!props.canEdit) return
     void apiRequest<{ members: RoadmapMember[] }>(
@@ -711,7 +2058,27 @@ export function ProductionRoadmapStage(props: ProductionStageProps) {
     <div className="page production-stage-page">
       <StageHeader {...props} title="Roadmap" description="Sequence validated opportunities into owned initiatives with timing, measures, dependencies and governance conditions." />
       <StageState error={error} loading={!data}>
-        <section className="production-stage-intro"><div><strong>A roadmap is a set of decisions, not a shortlist sorted by position</strong><p>Each initiative should have an owner, period, success measure and known dependency. Keep unvalidated work in draft until the team agrees what happens next.</p></div>{props.canEdit && <button className="primary-button" onClick={() => setCreating((value) => !value)}><Plus size={15} /> Add initiative</button>}</section>
+        <section className="production-stage-intro"><div><strong>A roadmap is a set of decisions, not a shortlist sorted by position</strong><p>Each initiative should have an owner, period, success measure and known dependency. Keep unvalidated work in draft until the team agrees what happens next.</p></div>{props.canEdit && <div className="heading-actions"><button className="secondary-button" disabled={saving || composing || !approvedWithoutRoadmap.length} onClick={() => {
+          setComposing(true)
+          void run(async () => {
+            for (const opportunity of approvedWithoutRoadmap) {
+              await apiRequest(`${pathFor(props.organisationId, props.assessment.id)}/roadmap`, { method: 'POST', body: JSON.stringify({
+                opportunityId: opportunity.id,
+                title: `Pilot: ${opportunity.title}`,
+                description: opportunity.desiredOutcome || opportunity.description,
+                stage: opportunity.priorityBand === 'now' ? 'quick_win' : opportunity.priorityBand === 'later' ? 'strategic' : 'near_term',
+                period: opportunity.priorityBand === 'now' ? 'Next 90 days' : 'Timing to confirm',
+                status: 'draft',
+                expectedValue: opportunity.annualValue,
+                currency: opportunity.currency,
+                successMeasures: ['Confirm measurable baseline and target outcome'],
+                risks: opportunity.valueAssumptions.slice(0, 2),
+                notes: 'Composed from an approved production opportunity; confirm owner, timing and dependencies.',
+                dependencyIds: [],
+              }) })
+            }
+          }).finally(() => setComposing(false))
+        }}><Sparkles size={14} /> {composing ? 'Composing...' : `Compose ${approvedWithoutRoadmap.length || ''} pilots`}</button><button className="primary-button" onClick={() => setCreating((value) => !value)}><Plus size={15} /> Add initiative</button></div>}</section>
         {saveError && <div className="workbench-error" role="alert"><CircleAlert size={14} /> {saveError}</div>}
         {(creating || editing) && <RoadmapForm
           key={editing?.id ?? 'new'}

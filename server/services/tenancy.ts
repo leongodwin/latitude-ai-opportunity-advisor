@@ -13,8 +13,10 @@ export async function requireAssessment(
     status: string
     progress: number
     version: number
+    updatedAt: string
   }>(
-    `SELECT id, name, depth, status, progress, version
+    `SELECT id, name, depth, status, progress, version,
+            updated_at AS "updatedAt"
      FROM assessments
      WHERE id = $1 AND organisation_id = $2`,
     [assessmentId, organisationId],

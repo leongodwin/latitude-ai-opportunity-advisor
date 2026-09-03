@@ -7,6 +7,18 @@ import { authenticate } from '../middleware/auth'
 import { requireOrganisationRole } from '../services/authorisation'
 import { requireAssessment } from '../services/tenancy'
 import type { AuthenticatedRequest, MembershipRole } from '../types'
+import { calculateOpportunityValue } from '../lib/opportunity-value'
+import {
+  calculateAssessmentProgress,
+  type AssessmentProgressCounts,
+} from '../lib/assessment-progress'
+import {
+  defaultProcessStarterPack,
+  planStarterPackActivities,
+} from '../lib/process-starter-pack'
+import { evaluateDecisionReadiness } from '../lib/readiness'
+import { buildAssessmentCockpit } from '../lib/cockpit'
+import { composeDecisionAskDrafts, composeRoadmapDrafts } from '../lib/roadmap-composer'
 
 const router = Router()
 const uuidSchema = z.string().uuid()
@@ -83,13 +95,30 @@ const opportunityFieldsSchema = z.object({
   microsoftCapability: z.string().trim().max(500).optional(),
   solutionRationale: z.string().trim().max(3000).optional(),
   solutionConfidence: z.enum(['unvalidated', 'low', 'medium', 'high']).optional(),
+  solutionArchitecture: z.string().trim().max(3000).optional(),
+  solutionPrerequisites: stringListSchema.optional(),
+  solutionControls: stringListSchema.optional(),
+  licensingConsiderations: z.string().trim().max(2000).optional(),
+  implementationConsiderations: z.string().trim().max(2000).optional(),
+  pilotPlan: z.string().trim().max(2000).optional(),
+  leadershipRationale: z.string().trim().max(2000).optional(),
   currency: currencySchema.optional(),
   annualValue: z.number().finite().min(0).nullable().optional(),
+  annualValueLow: z.number().finite().min(0).nullable().optional(),
+  annualValueBase: z.number().finite().min(0).nullable().optional(),
+  annualValueHigh: z.number().finite().min(0).nullable().optional(),
   investmentRequired: z.number().finite().min(0).nullable().optional(),
+  investmentRequiredLow: z.number().finite().min(0).nullable().optional(),
+  investmentRequiredBase: z.number().finite().min(0).nullable().optional(),
+  investmentRequiredHigh: z.number().finite().min(0).nullable().optional(),
   annualHoursSaved: z.number().finite().min(0).nullable().optional(),
   paybackMonths: z.number().finite().min(0).nullable().optional(),
   valueConfidence: z.enum(['unvalidated', 'low', 'medium', 'high']).optional(),
   valueAssumptions: stringListSchema.optional(),
+  valueDriverInputs: jsonRecordSchema.optional(),
+  valueFormula: z.string().trim().max(2000).optional(),
+  valueSource: z.string().trim().max(1000).optional(),
+  valueSourceMetadata: jsonRecordSchema.optional(),
   valueValidated: z.boolean().optional(),
   valueScore: z.number().int().min(1).max(5).nullable().optional(),
   feasibilityScore: z.number().int().min(1).max(5).nullable().optional(),
@@ -138,6 +167,7 @@ const validationFieldsSchema = z.object({
     'other',
   ]).optional(),
   sourceReference: z.string().trim().max(1000).optional(),
+  sourceArtifactId: uuidSchema.nullable().optional(),
   confidence: z.enum(['unverified', 'low', 'medium', 'high']).optional(),
   provenance: z.enum([
     'organisation',
@@ -213,6 +243,39 @@ const expectedVersionSchema = z.object({
   expectedVersion: z.coerce.number().int().positive(),
 })
 
+function requireCompleteValueModel(input: {
+  valueValidated?: boolean
+  annualValueLow?: number | null
+  annualValueBase?: number | null
+  annualValueHigh?: number | null
+  investmentRequiredLow?: number | null
+  investmentRequiredBase?: number | null
+  investmentRequiredHigh?: number | null
+  valueFormula?: string
+  valueSource?: string
+  valueAssumptions?: string[]
+}) {
+  if (input.valueValidated !== true) return
+  const complete = [
+    input.annualValueLow,
+    input.annualValueBase,
+    input.annualValueHigh,
+    input.investmentRequiredLow,
+    input.investmentRequiredBase,
+    input.investmentRequiredHigh,
+  ].every((value) => value !== null && value !== undefined)
+    && Boolean(input.valueFormula?.trim())
+    && Boolean(input.valueSource?.trim())
+    && Boolean(input.valueAssumptions?.length)
+  if (!complete) {
+    throw new AppError(
+      400,
+      'incomplete_value_model',
+      'A validated value case requires low, base and high value and investment, a formula, source and assumptions',
+    )
+  }
+}
+
 const opportunitySelect = `
   opportunity.id, opportunity.discovery_item_id AS "discoveryItemId",
   opportunity.process_knowledge_id AS "processKnowledgeId",
@@ -224,12 +287,29 @@ const opportunitySelect = `
   opportunity.microsoft_capability AS "microsoftCapability",
   opportunity.solution_rationale AS "solutionRationale",
   opportunity.solution_confidence AS "solutionConfidence",
+  opportunity.solution_architecture AS "solutionArchitecture",
+  opportunity.solution_prerequisites AS "solutionPrerequisites",
+  opportunity.solution_controls AS "solutionControls",
+  opportunity.licensing_considerations AS "licensingConsiderations",
+  opportunity.implementation_considerations AS "implementationConsiderations",
+  opportunity.pilot_plan AS "pilotPlan",
+  opportunity.leadership_rationale AS "leadershipRationale",
   opportunity.currency, opportunity.annual_value::float8 AS "annualValue",
+  opportunity.annual_value_low::float8 AS "annualValueLow",
+  opportunity.annual_value_base::float8 AS "annualValueBase",
+  opportunity.annual_value_high::float8 AS "annualValueHigh",
   opportunity.investment_required::float8 AS "investmentRequired",
+  opportunity.investment_required_low::float8 AS "investmentRequiredLow",
+  opportunity.investment_required_base::float8 AS "investmentRequiredBase",
+  opportunity.investment_required_high::float8 AS "investmentRequiredHigh",
   opportunity.annual_hours_saved::float8 AS "annualHoursSaved",
   opportunity.payback_months::float8 AS "paybackMonths",
   opportunity.value_confidence AS "valueConfidence",
   opportunity.value_assumptions AS "valueAssumptions",
+  opportunity.value_driver_inputs AS "valueDriverInputs",
+  opportunity.value_formula AS "valueFormula",
+  opportunity.value_source AS "valueSource",
+  opportunity.value_source_metadata AS "valueSourceMetadata",
   opportunity.value_validated AS "valueValidated",
   opportunity.value_score AS "valueScore",
   opportunity.feasibility_score AS "feasibilityScore",
@@ -245,6 +325,23 @@ const opportunitySelect = `
   opportunity.updated_by AS "updatedBy",
   opportunity.created_at AS "createdAt", opportunity.updated_at AS "updatedAt"`
 
+function decorateOpportunity<T extends Record<string, unknown>>(opportunity: T) {
+  return {
+    ...opportunity,
+    ...calculateOpportunityValue({
+      annualValue: opportunity.annualValue as number | null,
+      annualValueLow: opportunity.annualValueLow as number | null,
+      annualValueBase: opportunity.annualValueBase as number | null,
+      annualValueHigh: opportunity.annualValueHigh as number | null,
+      investmentRequired: opportunity.investmentRequired as number | null,
+      investmentRequiredLow: opportunity.investmentRequiredLow as number | null,
+      investmentRequiredBase: opportunity.investmentRequiredBase as number | null,
+      investmentRequiredHigh: opportunity.investmentRequiredHigh as number | null,
+      valueConfidence: opportunity.valueConfidence as 'unvalidated' | 'low' | 'medium' | 'high',
+    }),
+  }
+}
+
 const validationSelect = `
   validation.id, validation.knowledge_item_id AS "knowledgeItemId",
   validation.discovery_item_id AS "discoveryItemId",
@@ -253,6 +350,7 @@ const validationSelect = `
   validation.response, validation.outcome,
   validation.evidence_type AS "evidenceType",
   validation.source_reference AS "sourceReference",
+  validation.source_artifact_id AS "sourceArtifactId",
   validation.confidence, validation.provenance, validation.status,
   validation.observed_on AS "observedOn", validation.version,
   validation.created_by AS "createdBy", validation.updated_by AS "updatedBy",
@@ -353,6 +451,49 @@ async function requireWorkflowReferences(
     }))
   }
   await Promise.all(checks)
+}
+
+async function requireSourceArtifactReference(
+  organisationId: string,
+  assessmentId: string,
+  sourceArtifactId: string | null | undefined,
+) {
+  if (!sourceArtifactId) return
+  const result = await pool.query(
+    `SELECT 1 FROM source_artifacts
+     WHERE id = $1 AND organisation_id = $2 AND assessment_id = $3
+       AND status = 'active'`,
+    [sourceArtifactId, organisationId, assessmentId],
+  )
+  if (!result.rowCount) {
+    throw new AppError(400, 'invalid_source_artifact', 'Source artifact not found')
+  }
+}
+
+async function inferOpportunityReference(
+  organisationId: string,
+  assessmentId: string,
+  input: {
+    opportunityId?: string | null
+    discoveryItemId?: string | null
+    knowledgeItemId?: string | null
+  },
+) {
+  if (input.opportunityId) return input.opportunityId
+  const result = await pool.query<{ id: string }>(
+    `SELECT id
+     FROM assessment_opportunities
+     WHERE organisation_id = $1 AND assessment_id = $2
+       AND status <> 'archived'
+       AND (
+         ($3::uuid IS NOT NULL AND discovery_item_id = $3::uuid)
+         OR ($4::uuid IS NOT NULL AND process_knowledge_id = $4::uuid)
+       )
+     ORDER BY updated_at DESC
+     LIMIT 1`,
+    [organisationId, assessmentId, input.discoveryItemId ?? null, input.knowledgeItemId ?? null],
+  )
+  return result.rows[0]?.id ?? null
 }
 
 function requireValidationSubjectReference(
@@ -457,6 +598,89 @@ function requireValidDateRange(
   }
 }
 
+async function loadAssessmentProgress(
+  client: { query: <R extends import('pg').QueryResultRow = import('pg').QueryResultRow>(text: string, values?: readonly unknown[]) => Promise<import('pg').QueryResult<R>> },
+  organisationId: string,
+  assessmentId: string,
+) {
+  const result = await client.query<AssessmentProgressCounts>(
+    `WITH opportunities AS (
+       SELECT id, discovery_item_id, process_knowledge_id, title, description,
+              desired_outcome, owner_user_id, next_step, annual_value,
+              annual_value_low, annual_value_base, annual_value_high,
+              microsoft_solution_area, microsoft_products, microsoft_capability
+       FROM assessment_opportunities
+       WHERE organisation_id = $1 AND assessment_id = $2 AND status <> 'archived'
+     ),
+     validations AS (
+       SELECT v.*,
+              EXISTS (
+                SELECT 1 FROM opportunities o
+                WHERE o.id = v.opportunity_id
+                   OR (v.opportunity_id IS NULL AND o.discovery_item_id = v.discovery_item_id)
+                   OR (v.opportunity_id IS NULL AND o.process_knowledge_id = v.knowledge_item_id)
+              ) AS linked
+       FROM assessment_validation_records v
+       WHERE v.organisation_id = $1 AND v.assessment_id = $2 AND v.status <> 'superseded'
+     ),
+     roadmap AS (
+       SELECT DISTINCT r.opportunity_id
+       FROM roadmap_initiatives r
+       WHERE r.organisation_id = $1 AND r.assessment_id = $2
+         AND r.opportunity_id IS NOT NULL AND r.status <> 'cancelled'
+         AND r.owner_user_id IS NOT NULL AND r.target_date IS NOT NULL
+         AND jsonb_array_length(r.success_measures) > 0
+     )
+     SELECT
+       (SELECT count(*)::int FROM assessment_discovery_items
+        WHERE organisation_id = $1 AND assessment_id = $2
+          AND kind = 'use_case' AND status = 'selected') AS "selectedDiscovery",
+       (SELECT count(*)::int FROM opportunities) AS opportunities,
+       (SELECT count(*)::int FROM opportunities
+        WHERE title <> '' AND description <> '' AND desired_outcome <> ''
+          AND owner_user_id IS NOT NULL AND next_step <> '') AS "completeOpportunities",
+       (SELECT count(*)::int FROM validations WHERE linked) AS evidence,
+       (SELECT count(*)::int FROM validations
+        WHERE linked AND (status = 'validated' OR outcome = 'confirmed')) AS "confirmedEvidence",
+       (SELECT count(*)::int FROM validations
+        WHERE subject_type IN ('process', 'activity')) AS "processValidations",
+       (SELECT count(*)::int FROM validations
+        WHERE subject_type IN ('process', 'activity')
+          AND (status = 'validated' OR outcome = 'confirmed')) AS "confirmedProcessValidations",
+       (SELECT count(*)::int FROM opportunities
+        WHERE annual_value IS NOT NULL OR annual_value_low IS NOT NULL
+           OR annual_value_base IS NOT NULL OR annual_value_high IS NOT NULL) AS value,
+       (SELECT count(*)::int FROM opportunities
+        WHERE microsoft_solution_area <> '' OR cardinality(microsoft_products) > 0
+           OR microsoft_capability <> '') AS solution,
+       (SELECT count(*)::int FROM roadmap) AS roadmap,
+       (SELECT count(*)::int FROM roadmap
+        WHERE opportunity_id IN (SELECT id FROM opportunities)) AS "roadmapReady",
+       (SELECT count(*)::int FROM validations
+        WHERE linked AND subject_type = 'decision') AS decisions,
+       (SELECT count(*)::int FROM validations
+        WHERE linked AND subject_type = 'decision'
+          AND (status = 'validated' OR outcome = 'confirmed')) AS "confirmedDecisions"`,
+    [organisationId, assessmentId],
+  )
+  const counts = result.rows[0] ?? {
+    selectedDiscovery: 0,
+    opportunities: 0,
+    completeOpportunities: 0,
+    evidence: 0,
+    confirmedEvidence: 0,
+    processValidations: 0,
+    confirmedProcessValidations: 0,
+    value: 0,
+    solution: 0,
+    roadmap: 0,
+    roadmapReady: 0,
+    decisions: 0,
+    confirmedDecisions: 0,
+  }
+  return calculateAssessmentProgress(counts)
+}
+
 router.use(authenticate)
 
 router.get(
@@ -492,7 +716,22 @@ router.get(
        ORDER BY updated_at DESC`,
       [organisationId],
     )
-    response.json({ assessments: assessments.rows })
+    const enriched = await Promise.all(
+      assessments.rows.map(async (assessment) => {
+        const calculation = await loadAssessmentProgress(
+          pool,
+          organisationId,
+          assessment.id,
+        )
+        return {
+          ...assessment,
+          progress: calculation.progress,
+          progressBreakdown: calculation.breakdown,
+          readiness: calculation.readiness,
+        }
+      }),
+    )
+    response.json({ assessments: enriched })
   }),
 )
 
@@ -534,6 +773,160 @@ router.post(
          VALUES ($1, $2, 'facilitator')`,
         [row.id, auth.user.id],
       )
+      const functionResult = await client.query<{ id: string }>(
+        `SELECT id FROM knowledge_items
+         WHERE organisation_id = $1 AND kind = 'function' AND status = 'active'
+           AND lower(name) = lower($2)
+         FOR UPDATE`,
+        [organisationId, defaultProcessStarterPack.functionName],
+      )
+      let functionId = functionResult.rows[0]?.id
+      if (!functionId) {
+        const createdFunction = await client.query<{ id: string }>(
+          `INSERT INTO knowledge_items
+            (organisation_id, kind, name, description, sort_order, created_by, updated_by)
+           VALUES ($1, 'function', $2, $3, 10, $4, $4)
+           RETURNING id`,
+          [
+            organisationId,
+            defaultProcessStarterPack.functionName,
+            defaultProcessStarterPack.functionDescription,
+            auth.user.id,
+          ],
+        )
+        functionId = createdFunction.rows[0].id
+      }
+
+      await client.query(
+        `SELECT pg_advisory_xact_lock(hashtextextended($1, 0))`,
+        [`${organisationId}:${functionId}:${defaultProcessStarterPack.processName.toLowerCase()}`],
+      )
+      const processResult = await client.query<{ id: string; name: string }>(
+        `SELECT id, name FROM knowledge_items
+         WHERE organisation_id = $1 AND parent_id = $2 AND kind = 'process'
+           AND status = 'active' AND lower(name) = lower($3)
+         FOR UPDATE`,
+        [organisationId, functionId, defaultProcessStarterPack.processName],
+      )
+      let processId = processResult.rows[0]?.id
+      if (!processId) {
+        const createdProcess = await client.query<{ id: string; name: string }>(
+          `INSERT INTO knowledge_items
+            (organisation_id, parent_id, kind, name, description, metadata, created_by, updated_by)
+           VALUES ($1, $2, 'process', $3, $4, $5::jsonb, $6, $6)
+           RETURNING id, name`,
+          [
+            organisationId,
+            functionId,
+            defaultProcessStarterPack.processName,
+            defaultProcessStarterPack.processDescription,
+            JSON.stringify({
+              systems: defaultProcessStarterPack.systems,
+              controls: defaultProcessStarterPack.controls,
+              evidencePrompts: defaultProcessStarterPack.evidencePrompts,
+              source: 'assessment_starter_pack',
+            }),
+            auth.user.id,
+          ],
+        )
+        processId = createdProcess.rows[0].id
+      }
+      const existingActivities = await client.query<{ id: string; name: string }>(
+        `SELECT id, name FROM knowledge_items
+         WHERE organisation_id = $1 AND parent_id = $2 AND kind = 'activity'
+           AND status = 'active'`,
+        [organisationId, processId],
+      )
+      const activityPlan = planStarterPackActivities(
+        defaultProcessStarterPack.activities,
+        existingActivities.rows,
+      )
+      const activityIds = [...existingActivities.rows.map((item) => item.id)]
+      for (const activity of activityPlan.toCreate) {
+        const createdActivity = await client.query<{ id: string }>(
+          `INSERT INTO knowledge_items
+            (organisation_id, parent_id, kind, name, description, created_by, updated_by)
+           VALUES ($1, $2, 'activity', $3, $4, $5, $5)
+           RETURNING id`,
+          [
+            organisationId,
+            processId,
+            activity.name,
+            activity.description ?? '',
+            auth.user.id,
+          ],
+        )
+        activityIds.push(createdActivity.rows[0].id)
+      }
+      for (const knowledgeItemId of [processId, ...activityIds]) {
+        await client.query(
+          `INSERT INTO assessment_knowledge_items
+            (organisation_id, assessment_id, knowledge_item_id, created_by)
+           VALUES ($1, $2, $3, $4)
+           ON CONFLICT (assessment_id, knowledge_item_id) DO NOTHING`,
+          [organisationId, row.id, knowledgeItemId, auth.user.id],
+        )
+      }
+      await client.query(
+        `INSERT INTO assessment_validation_records
+          (organisation_id, assessment_id, knowledge_item_id, subject_type,
+           question, response, outcome, evidence_type, source_reference,
+           confidence, provenance, status, created_by, updated_by)
+         VALUES ($1, $2, $3, 'process', $4, $5, 'review', 'assumption', $6,
+                 'unverified', 'assumption', 'open', $7, $7)
+         ON CONFLICT DO NOTHING`,
+        [
+          organisationId,
+          row.id,
+          processId,
+          defaultProcessStarterPack.evidencePrompts[0],
+          `Starter pack draft for ${defaultProcessStarterPack.processName}; confirm with the process owner.`,
+          `Assessment starter pack: ${defaultProcessStarterPack.processName}`,
+          auth.user.id,
+        ],
+      )
+      const activityNames = [
+        ...existingActivities.rows.map((item) => item.name),
+        ...activityPlan.toCreate.map((item) => item.name),
+      ]
+      for (const [index, activityId] of activityIds.entries()) {
+        const activityName = activityNames[index] ?? 'this activity'
+        await client.query(
+          `INSERT INTO assessment_validation_records
+            (organisation_id, assessment_id, knowledge_item_id, subject_type,
+             question, response, outcome, evidence_type, source_reference,
+             confidence, provenance, status, created_by, updated_by)
+           VALUES ($1, $2, $3, 'activity', $4, $5, 'review', 'assumption', $6,
+                   'unverified', 'assumption', 'open', $7, $7)
+           ON CONFLICT DO NOTHING`,
+          [
+            organisationId,
+            row.id,
+            activityId,
+            `Confirm how "${activityName}" is performed and what evidence supports it.`,
+            `Starter pack draft for ${activityName}; confirm with the process owner.`,
+            `Assessment starter pack: ${activityName}`,
+            auth.user.id,
+          ],
+        )
+      }
+      await client.query(
+        `INSERT INTO audit_events
+          (organisation_id, actor_user_id, action, entity_type, entity_id, metadata)
+         VALUES ($1, $2, 'knowledge.starter_pack_seeded', 'knowledge_item', $3, $4::jsonb)`,
+        [
+          organisationId,
+          auth.user.id,
+          processId,
+          JSON.stringify({
+            assessmentId: row.id,
+            functionName: defaultProcessStarterPack.functionName,
+            processName: defaultProcessStarterPack.processName,
+            activitiesCreated: activityPlan.toCreate.length,
+            activitiesAlreadyPresent: activityPlan.alreadyPresent,
+          }),
+        ],
+      )
       await client.query(
         `INSERT INTO audit_events
           (organisation_id, actor_user_id, action, entity_type, entity_id, metadata)
@@ -542,7 +935,15 @@ router.post(
           organisationId,
           auth.user.id,
           row.id,
-          JSON.stringify({ depth: input.depth }),
+          JSON.stringify({
+            depth: input.depth,
+            starterPack: {
+              function: defaultProcessStarterPack.functionName,
+              process: defaultProcessStarterPack.processName,
+              activitiesCreated: activityPlan.toCreate.length,
+              activitiesAlreadyPresent: activityPlan.alreadyPresent,
+            },
+          }),
         ],
       )
       return row
@@ -647,98 +1048,12 @@ const recalculateProgressHandler = asyncHandler(async (request, response) => {
   )
 
   const result = await withTransaction(async (client) => {
-    const coverage = await client.query<{
-      selected_count: number
-      opportunity_count: number
-      validation_count: number
-      value_count: number
-      solution_count: number
-      score_count: number
-      roadmap_count: number
-    }>(
-      `SELECT
-         (
-           SELECT count(*)::int
-           FROM assessment_discovery_items
-           WHERE organisation_id = $1 AND assessment_id = $2
-             AND kind = 'use_case' AND status = 'selected'
-         ) AS selected_count,
-         (
-           SELECT count(*)::int
-           FROM assessment_opportunities
-           WHERE organisation_id = $1 AND assessment_id = $2
-             AND status <> 'archived'
-         ) AS opportunity_count,
-         (
-           SELECT count(DISTINCT opportunity_id)::int
-           FROM assessment_validation_records
-           WHERE organisation_id = $1 AND assessment_id = $2
-             AND opportunity_id IS NOT NULL
-             AND (status = 'validated' OR outcome IN ('confirmed', 'partial'))
-         ) AS validation_count,
-         (
-           SELECT count(*)::int
-           FROM assessment_opportunities
-           WHERE organisation_id = $1 AND assessment_id = $2
-             AND status <> 'archived'
-             AND (
-               value_validated
-               OR (
-                 value_confidence <> 'unvalidated'
-                 AND (annual_value IS NOT NULL OR annual_hours_saved IS NOT NULL)
-               )
-             )
-         ) AS value_count,
-         (
-           SELECT count(*)::int
-           FROM assessment_opportunities
-           WHERE organisation_id = $1 AND assessment_id = $2
-             AND status <> 'archived'
-             AND (
-               microsoft_solution_area <> ''
-               OR cardinality(microsoft_products) > 0
-               OR microsoft_capability <> ''
-             )
-         ) AS solution_count,
-         (
-           SELECT count(*)::int
-           FROM assessment_opportunities
-           WHERE organisation_id = $1 AND assessment_id = $2
-             AND status <> 'archived' AND weighted_score IS NOT NULL
-         ) AS score_count,
-         (
-           SELECT count(DISTINCT opportunity_id)::int
-           FROM roadmap_initiatives
-           WHERE organisation_id = $1 AND assessment_id = $2
-             AND opportunity_id IS NOT NULL AND status <> 'cancelled'
-         ) AS roadmap_count`,
-      [organisationId, assessmentId],
+    const calculation = await loadAssessmentProgress(
+      client,
+      organisationId,
+      assessmentId,
     )
-    const counts = coverage.rows[0]
-    const ratio = (complete: number, total: number) =>
-      total ? Math.min(complete / total, 1) : 0
-    const breakdown = {
-      discovery: counts.selected_count ? 20 : 0,
-      opportunities: Math.round(
-        ratio(counts.opportunity_count, counts.selected_count) * 20,
-      ),
-      validation: Math.round(
-        ratio(counts.validation_count, counts.opportunity_count) * 20,
-      ),
-      valueSolutionPriority: Math.round(
-        ratio(
-          counts.value_count + counts.solution_count + counts.score_count,
-          counts.opportunity_count * 3,
-        ) * 20,
-      ),
-      roadmap: Math.round(
-        ratio(counts.roadmap_count, counts.opportunity_count) * 20,
-      ),
-    }
-    const progress = Object.values(breakdown).reduce(
-      (total, points) => total + points,
-      0,
-    )
+    const { progress } = calculation
     const updated = await client.query(
       `UPDATE assessments
        SET progress = $1, version = version + 1, updated_at = now()
@@ -764,7 +1079,6 @@ const recalculateProgressHandler = asyncHandler(async (request, response) => {
         'This assessment changed elsewhere. Refresh before recalculating progress.',
       )
     }
-    const calculation = { progress, breakdown, counts }
     await client.query(
       `INSERT INTO audit_events
         (organisation_id, actor_user_id, action, entity_type, entity_id, metadata)
@@ -785,6 +1099,17 @@ const recalculateProgressHandler = asyncHandler(async (request, response) => {
   response.json(result)
 })
 
+router.get(
+  '/organisations/:organisationId/assessments/:assessmentId/progress',
+  asyncHandler(async (request, response) => {
+    const organisationId = uuidSchema.parse(request.params.organisationId)
+    const assessmentId = uuidSchema.parse(request.params.assessmentId)
+    const auth = (request as AuthenticatedRequest).auth
+    await requireAssessmentAccess(organisationId, assessmentId, auth.user.id, readRoles)
+    response.json(await loadAssessmentProgress(pool, organisationId, assessmentId))
+  }),
+)
+
 router.put(
   '/organisations/:organisationId/assessments/:assessmentId/progress',
   recalculateProgressHandler,
@@ -792,6 +1117,83 @@ router.put(
 router.post(
   '/organisations/:organisationId/assessments/:assessmentId/progress/recalculate',
   recalculateProgressHandler,
+)
+
+router.get(
+  '/organisations/:organisationId/assessments/:assessmentId/cockpit',
+  asyncHandler(async (request, response) => {
+    const organisationId = uuidSchema.parse(request.params.organisationId)
+    const assessmentId = uuidSchema.parse(request.params.assessmentId)
+    const auth = (request as AuthenticatedRequest).auth
+    await requireAssessmentAccess(
+      organisationId,
+      assessmentId,
+      auth.user.id,
+      readRoles,
+    )
+    const [progress, opportunities, validations, roadmap, preparationTasks, decisionAsks] = await Promise.all([
+      loadAssessmentProgress(pool, organisationId, assessmentId),
+      pool.query(
+        `SELECT id, title, owner_user_id AS "ownerUserId", value_validated AS "valueValidated",
+           annual_value_low::float8 AS "annualValueLow", annual_value_base::float8 AS "annualValueBase",
+           annual_value_high::float8 AS "annualValueHigh", investment_required_low::float8 AS "investmentRequiredLow",
+           investment_required_base::float8 AS "investmentRequiredBase", investment_required_high::float8 AS "investmentRequiredHigh",
+           value_formula AS "valueFormula", value_source AS "valueSource", value_assumptions AS "valueAssumptions",
+           microsoft_solution_area AS "microsoftSolutionArea", microsoft_products AS "microsoftProducts",
+           microsoft_capability AS "microsoftCapability", solution_rationale AS "solutionRationale",
+           solution_architecture AS "solutionArchitecture", solution_prerequisites AS "solutionPrerequisites",
+           solution_controls AS "solutionControls", licensing_considerations AS "licensingConsiderations",
+           implementation_considerations AS "implementationConsiderations", pilot_plan AS "pilotPlan",
+           leadership_rationale AS "leadershipRationale"
+         FROM assessment_opportunities
+         WHERE organisation_id = $1 AND assessment_id = $2 AND status <> 'archived'`,
+        [organisationId, assessmentId],
+      ),
+      pool.query(
+        `SELECT opportunity_id AS "opportunityId", status, outcome,
+           source_artifact_id AS "sourceArtifactId", source_reference AS "sourceReference",
+           (source_artifact_id IS NULL OR EXISTS (
+             SELECT 1 FROM source_artifacts artifact
+             WHERE artifact.id = validation.source_artifact_id AND artifact.status = 'active'
+           )) AS "sourceArtifactActive"
+         FROM assessment_validation_records validation
+         WHERE organisation_id = $1 AND assessment_id = $2 AND status <> 'superseded'`,
+        [organisationId, assessmentId],
+      ),
+      pool.query(
+        `SELECT opportunity_id AS "opportunityId", owner_user_id AS "ownerUserId",
+           target_date AS "targetDate", success_measures AS "successMeasures", status
+         FROM roadmap_initiatives
+         WHERE organisation_id = $1 AND assessment_id = $2`,
+        [organisationId, assessmentId],
+      ),
+      pool.query(
+        `SELECT status, due_date::text AS "dueDate"
+         FROM assessment_preparation_tasks
+         WHERE organisation_id = $1 AND assessment_id = $2`,
+        [organisationId, assessmentId],
+      ),
+      pool.query(
+        `SELECT status, due_date::text AS "dueDate"
+         FROM assessment_decision_asks
+         WHERE organisation_id = $1 AND assessment_id = $2`,
+        [organisationId, assessmentId],
+      ),
+    ])
+    const readiness = evaluateDecisionReadiness({
+      opportunities: opportunities.rows,
+      validations: validations.rows,
+      roadmap: roadmap.rows,
+    })
+    const cockpit = buildAssessmentCockpit({
+      progress,
+      readiness,
+      opportunityCount: opportunities.rowCount ?? 0,
+      preparationTasks: preparationTasks.rows,
+      decisionAsks: decisionAsks.rows,
+    })
+    response.json({ cockpit, readiness, progress })
+  }),
 )
 
 router.get(
@@ -816,7 +1218,7 @@ router.get(
          opportunity.updated_at DESC`,
       [organisationId, assessmentId],
     )
-    response.json({ opportunities: result.rows })
+    response.json({ opportunities: result.rows.map(decorateOpportunity) })
   }),
 )
 
@@ -844,7 +1246,7 @@ router.get(
     if (!result.rowCount) {
       throw new AppError(404, 'opportunity_not_found', 'Opportunity not found')
     }
-    response.json({ opportunity: result.rows[0] })
+    response.json({ opportunity: decorateOpportunity(result.rows[0]) })
   }),
 )
 
@@ -868,6 +1270,7 @@ router.post(
         knowledgeKinds: ['process'],
       }),
     ])
+    requireCompleteValueModel(input)
     const discovery = await pool.query<{
       name: string
       description: string
@@ -935,13 +1338,30 @@ router.post(
       if (input.microsoftCapability !== undefined) add('microsoft_capability', input.microsoftCapability, '::text')
       if (input.solutionRationale !== undefined) add('solution_rationale', input.solutionRationale, '::text')
       if (input.solutionConfidence !== undefined) add('solution_confidence', input.solutionConfidence, '::text')
+      if (input.solutionArchitecture !== undefined) add('solution_architecture', input.solutionArchitecture, '::text')
+      if (input.solutionPrerequisites !== undefined) add('solution_prerequisites', input.solutionPrerequisites, '::text[]')
+      if (input.solutionControls !== undefined) add('solution_controls', input.solutionControls, '::text[]')
+      if (input.licensingConsiderations !== undefined) add('licensing_considerations', input.licensingConsiderations, '::text')
+      if (input.implementationConsiderations !== undefined) add('implementation_considerations', input.implementationConsiderations, '::text')
+      if (input.pilotPlan !== undefined) add('pilot_plan', input.pilotPlan, '::text')
+      if (input.leadershipRationale !== undefined) add('leadership_rationale', input.leadershipRationale, '::text')
       if (input.currency !== undefined) add('currency', input.currency, '::text')
       if (input.annualValue !== undefined) add('annual_value', input.annualValue, '::numeric')
+      if (input.annualValueLow !== undefined) add('annual_value_low', input.annualValueLow, '::numeric')
+      if (input.annualValueBase !== undefined) add('annual_value_base', input.annualValueBase, '::numeric')
+      if (input.annualValueHigh !== undefined) add('annual_value_high', input.annualValueHigh, '::numeric')
       if (input.investmentRequired !== undefined) add('investment_required', input.investmentRequired, '::numeric')
+      if (input.investmentRequiredLow !== undefined) add('investment_required_low', input.investmentRequiredLow, '::numeric')
+      if (input.investmentRequiredBase !== undefined) add('investment_required_base', input.investmentRequiredBase, '::numeric')
+      if (input.investmentRequiredHigh !== undefined) add('investment_required_high', input.investmentRequiredHigh, '::numeric')
       if (input.annualHoursSaved !== undefined) add('annual_hours_saved', input.annualHoursSaved, '::numeric')
       if (input.paybackMonths !== undefined) add('payback_months', input.paybackMonths, '::numeric')
       if (input.valueConfidence !== undefined) add('value_confidence', input.valueConfidence, '::text')
       if (input.valueAssumptions !== undefined) add('value_assumptions', JSON.stringify(input.valueAssumptions), '::jsonb')
+      if (input.valueDriverInputs !== undefined) add('value_driver_inputs', JSON.stringify(input.valueDriverInputs), '::jsonb')
+      if (input.valueFormula !== undefined) add('value_formula', input.valueFormula, '::text')
+      if (input.valueSource !== undefined) add('value_source', input.valueSource, '::text')
+      if (input.valueSourceMetadata !== undefined) add('value_source_metadata', JSON.stringify(input.valueSourceMetadata), '::jsonb')
       if (input.valueValidated !== undefined) add('value_validated', input.valueValidated, '::boolean')
       if (input.valueScore !== undefined) add('value_score', input.valueScore, '::smallint')
       if (input.feasibilityScore !== undefined) add('feasibility_score', input.feasibilityScore, '::smallint')
@@ -981,9 +1401,178 @@ router.post(
           JSON.stringify({ assessmentId, discoveryItemId: input.discoveryItemId }),
         ],
       )
-      return created.rows[0]
+      return decorateOpportunity(created.rows[0])
     })
     response.status(201).json({ opportunity })
+  }),
+)
+
+const bulkOpportunityItemSchema = opportunityFieldsSchema.extend({
+  discoveryItemId: uuidSchema,
+})
+const bulkCreateOpportunitySchema = z.object({
+  items: z.array(bulkOpportunityItemSchema).min(1).max(25),
+})
+
+router.post(
+  '/organisations/:organisationId/assessments/:assessmentId/opportunities/bulk',
+  asyncHandler(async (request, response) => {
+    const organisationId = uuidSchema.parse(request.params.organisationId)
+    const assessmentId = uuidSchema.parse(request.params.assessmentId)
+    const input = bulkCreateOpportunitySchema.parse(request.body)
+    const auth = (request as AuthenticatedRequest).auth
+    await requireAssessmentAccess(
+      organisationId,
+      assessmentId,
+      auth.user.id,
+      workflowWriteRoles,
+    )
+
+    const created: unknown[] = []
+    const skipped: Array<{ discoveryItemId: string; reason: string }> = []
+
+    await withTransaction(async (client) => {
+      for (const item of input.items) {
+        await client.query('SAVEPOINT bulk_opportunity')
+        try {
+          requireCompleteValueModel(item)
+          await Promise.all([
+            requireMemberReference(organisationId, item.ownerUserId),
+            requireWorkflowReferences(organisationId, assessmentId, {
+              knowledgeItemId: item.processKnowledgeId,
+              knowledgeKinds: ['process'],
+            }),
+          ])
+          const discovery = await client.query<{
+            name: string
+            description: string
+            opportunity_type: 'AI' | 'Automation' | 'AI + Automation' | null
+          }>(
+            `SELECT name, description, opportunity_type
+             FROM assessment_discovery_items
+             WHERE id = $1 AND organisation_id = $2 AND assessment_id = $3
+               AND kind = 'use_case' AND status = 'selected'`,
+            [item.discoveryItemId, organisationId, assessmentId],
+          )
+          if (!discovery.rowCount) {
+            throw new AppError(
+              400,
+              'invalid_discovery_item',
+              'A selected discovery use case is required',
+            )
+          }
+          const source = discovery.rows[0]
+          const columns = [
+            'organisation_id',
+            'assessment_id',
+            'discovery_item_id',
+            'title',
+            'description',
+            'opportunity_type',
+            'created_by',
+            'updated_by',
+          ]
+          const values: unknown[] = [
+            organisationId,
+            assessmentId,
+            item.discoveryItemId,
+            item.title ?? source.name,
+            item.description ?? source.description,
+            item.opportunityType !== undefined ? item.opportunityType : source.opportunity_type,
+            auth.user.id,
+            auth.user.id,
+          ]
+          const placeholders = [
+            '$1::uuid', '$2::uuid', '$3::uuid', '$4::text', '$5::text', '$6::text', '$7::uuid', '$8::uuid',
+          ]
+          const add = (column: string, value: unknown, cast = '') => {
+            columns.push(column)
+            values.push(value)
+            placeholders.push(`$${values.length}${cast}`)
+          }
+          if (item.processKnowledgeId !== undefined) add('process_knowledge_id', item.processKnowledgeId, '::uuid')
+          if (item.ownerUserId !== undefined) add('owner_user_id', item.ownerUserId, '::uuid')
+          if (item.desiredOutcome !== undefined) add('desired_outcome', item.desiredOutcome, '::text')
+          if (item.status !== undefined) add('status', item.status, '::text')
+          if (item.microsoftSolutionArea !== undefined) add('microsoft_solution_area', item.microsoftSolutionArea, '::text')
+          if (item.microsoftProducts !== undefined) add('microsoft_products', item.microsoftProducts, '::text[]')
+          if (item.microsoftCapability !== undefined) add('microsoft_capability', item.microsoftCapability, '::text')
+          if (item.solutionRationale !== undefined) add('solution_rationale', item.solutionRationale, '::text')
+          if (item.solutionConfidence !== undefined) add('solution_confidence', item.solutionConfidence, '::text')
+          if (item.solutionArchitecture !== undefined) add('solution_architecture', item.solutionArchitecture, '::text')
+          if (item.solutionPrerequisites !== undefined) add('solution_prerequisites', item.solutionPrerequisites, '::text[]')
+          if (item.solutionControls !== undefined) add('solution_controls', item.solutionControls, '::text[]')
+          if (item.licensingConsiderations !== undefined) add('licensing_considerations', item.licensingConsiderations, '::text')
+          if (item.implementationConsiderations !== undefined) add('implementation_considerations', item.implementationConsiderations, '::text')
+          if (item.pilotPlan !== undefined) add('pilot_plan', item.pilotPlan, '::text')
+          if (item.leadershipRationale !== undefined) add('leadership_rationale', item.leadershipRationale, '::text')
+          if (item.currency !== undefined) add('currency', item.currency, '::text')
+          if (item.annualValue !== undefined) add('annual_value', item.annualValue, '::numeric')
+          if (item.annualValueLow !== undefined) add('annual_value_low', item.annualValueLow, '::numeric')
+          if (item.annualValueBase !== undefined) add('annual_value_base', item.annualValueBase, '::numeric')
+          if (item.annualValueHigh !== undefined) add('annual_value_high', item.annualValueHigh, '::numeric')
+          if (item.investmentRequired !== undefined) add('investment_required', item.investmentRequired, '::numeric')
+          if (item.investmentRequiredLow !== undefined) add('investment_required_low', item.investmentRequiredLow, '::numeric')
+          if (item.investmentRequiredBase !== undefined) add('investment_required_base', item.investmentRequiredBase, '::numeric')
+          if (item.investmentRequiredHigh !== undefined) add('investment_required_high', item.investmentRequiredHigh, '::numeric')
+          if (item.annualHoursSaved !== undefined) add('annual_hours_saved', item.annualHoursSaved, '::numeric')
+          if (item.paybackMonths !== undefined) add('payback_months', item.paybackMonths, '::numeric')
+          if (item.valueConfidence !== undefined) add('value_confidence', item.valueConfidence, '::text')
+          if (item.valueAssumptions !== undefined) add('value_assumptions', JSON.stringify(item.valueAssumptions), '::jsonb')
+          if (item.valueDriverInputs !== undefined) add('value_driver_inputs', JSON.stringify(item.valueDriverInputs), '::jsonb')
+          if (item.valueFormula !== undefined) add('value_formula', item.valueFormula, '::text')
+          if (item.valueSource !== undefined) add('value_source', item.valueSource, '::text')
+          if (item.valueSourceMetadata !== undefined) add('value_source_metadata', JSON.stringify(item.valueSourceMetadata), '::jsonb')
+          if (item.valueValidated !== undefined) add('value_validated', item.valueValidated, '::boolean')
+          if (item.valueScore !== undefined) add('value_score', item.valueScore, '::smallint')
+          if (item.feasibilityScore !== undefined) add('feasibility_score', item.feasibilityScore, '::smallint')
+          if (item.readinessScore !== undefined) add('readiness_score', item.readinessScore, '::smallint')
+          if (item.strategicAlignmentScore !== undefined) add('strategic_alignment_score', item.strategicAlignmentScore, '::smallint')
+          if (item.riskScore !== undefined) add('risk_score', item.riskScore, '::smallint')
+          if (item.weightedScore !== undefined) add('weighted_score', item.weightedScore, '::numeric')
+          if (item.scoringWeights !== undefined) add('scoring_weights', JSON.stringify(item.scoringWeights), '::jsonb')
+          if (item.scoreRationale !== undefined) add('score_rationale', item.scoreRationale, '::text')
+          if (item.priorityBand !== undefined) add('priority_band', item.priorityBand, '::text')
+          if (item.nextStep !== undefined) add('next_step', item.nextStep, '::text')
+          if (item.provenance !== undefined) add('provenance', JSON.stringify(item.provenance), '::jsonb')
+
+          const insertResult = await client.query(
+            `INSERT INTO assessment_opportunities AS opportunity
+              (${columns.join(', ')})
+             VALUES (${placeholders.join(', ')})
+             ON CONFLICT (assessment_id, discovery_item_id) DO NOTHING
+             RETURNING ${opportunitySelect}`,
+            values,
+          )
+          if (!insertResult.rowCount) {
+            await client.query('ROLLBACK TO SAVEPOINT bulk_opportunity')
+            skipped.push({ discoveryItemId: item.discoveryItemId, reason: 'opportunity_exists' })
+            continue
+          }
+          await client.query(
+            `INSERT INTO audit_events
+              (organisation_id, actor_user_id, action, entity_type, entity_id, metadata)
+             VALUES ($1, $2, 'opportunity.created', 'assessment_opportunity', $3, $4::jsonb)`,
+            [
+              organisationId,
+              auth.user.id,
+              insertResult.rows[0].id,
+              JSON.stringify({ assessmentId, discoveryItemId: item.discoveryItemId, bulk: true }),
+            ],
+          )
+          await client.query('RELEASE SAVEPOINT bulk_opportunity')
+          created.push(decorateOpportunity(insertResult.rows[0]))
+        } catch (itemError) {
+          await client.query('ROLLBACK TO SAVEPOINT bulk_opportunity')
+          skipped.push({
+            discoveryItemId: item.discoveryItemId,
+            reason: itemError instanceof AppError ? itemError.message : 'Could not create this opportunity',
+          })
+        }
+      }
+    })
+
+    response.status(created.length ? 201 : 200).json({ opportunities: created, skipped })
   }),
 )
 
@@ -1006,6 +1595,42 @@ const updateOpportunityHandler = asyncHandler(async (request, response) => {
         knowledgeKinds: ['process'],
       }),
     ])
+    if (input.valueValidated === true) {
+      const currentValue = await pool.query<{
+        annual_value_low: number | null
+        annual_value_base: number | null
+        annual_value_high: number | null
+        investment_required_low: number | null
+        investment_required_base: number | null
+        investment_required_high: number | null
+        value_formula: string
+        value_source: string
+        value_assumptions: string[]
+      }>(
+        `SELECT annual_value_low, annual_value_base, annual_value_high,
+                investment_required_low, investment_required_base, investment_required_high,
+                value_formula, value_source, value_assumptions
+         FROM assessment_opportunities
+         WHERE id = $1 AND organisation_id = $2 AND assessment_id = $3`,
+        [opportunityId, organisationId, assessmentId],
+      )
+      if (!currentValue.rowCount) {
+        throw new AppError(404, 'opportunity_not_found', 'Opportunity not found')
+      }
+      const current = currentValue.rows[0]
+      requireCompleteValueModel({
+        valueValidated: true,
+        annualValueLow: input.annualValueLow ?? current.annual_value_low,
+        annualValueBase: input.annualValueBase ?? current.annual_value_base,
+        annualValueHigh: input.annualValueHigh ?? current.annual_value_high,
+        investmentRequiredLow: input.investmentRequiredLow ?? current.investment_required_low,
+        investmentRequiredBase: input.investmentRequiredBase ?? current.investment_required_base,
+        investmentRequiredHigh: input.investmentRequiredHigh ?? current.investment_required_high,
+        valueFormula: input.valueFormula ?? current.value_formula,
+        valueSource: input.valueSource ?? current.value_source,
+        valueAssumptions: input.valueAssumptions ?? current.value_assumptions,
+      })
+    }
 
     const opportunity = await withTransaction(async (client) => {
       const assignments: string[] = []
@@ -1022,13 +1647,30 @@ const updateOpportunityHandler = asyncHandler(async (request, response) => {
       if (input.microsoftCapability !== undefined) addUpdate(assignments, values, 'microsoft_capability', input.microsoftCapability, '::text')
       if (input.solutionRationale !== undefined) addUpdate(assignments, values, 'solution_rationale', input.solutionRationale, '::text')
       if (input.solutionConfidence !== undefined) addUpdate(assignments, values, 'solution_confidence', input.solutionConfidence, '::text')
+      if (input.solutionArchitecture !== undefined) addUpdate(assignments, values, 'solution_architecture', input.solutionArchitecture, '::text')
+      if (input.solutionPrerequisites !== undefined) addUpdate(assignments, values, 'solution_prerequisites', input.solutionPrerequisites, '::text[]')
+      if (input.solutionControls !== undefined) addUpdate(assignments, values, 'solution_controls', input.solutionControls, '::text[]')
+      if (input.licensingConsiderations !== undefined) addUpdate(assignments, values, 'licensing_considerations', input.licensingConsiderations, '::text')
+      if (input.implementationConsiderations !== undefined) addUpdate(assignments, values, 'implementation_considerations', input.implementationConsiderations, '::text')
+      if (input.pilotPlan !== undefined) addUpdate(assignments, values, 'pilot_plan', input.pilotPlan, '::text')
+      if (input.leadershipRationale !== undefined) addUpdate(assignments, values, 'leadership_rationale', input.leadershipRationale, '::text')
       if (input.currency !== undefined) addUpdate(assignments, values, 'currency', input.currency, '::text')
       if (input.annualValue !== undefined) addUpdate(assignments, values, 'annual_value', input.annualValue, '::numeric')
+      if (input.annualValueLow !== undefined) addUpdate(assignments, values, 'annual_value_low', input.annualValueLow, '::numeric')
+      if (input.annualValueBase !== undefined) addUpdate(assignments, values, 'annual_value_base', input.annualValueBase, '::numeric')
+      if (input.annualValueHigh !== undefined) addUpdate(assignments, values, 'annual_value_high', input.annualValueHigh, '::numeric')
       if (input.investmentRequired !== undefined) addUpdate(assignments, values, 'investment_required', input.investmentRequired, '::numeric')
+      if (input.investmentRequiredLow !== undefined) addUpdate(assignments, values, 'investment_required_low', input.investmentRequiredLow, '::numeric')
+      if (input.investmentRequiredBase !== undefined) addUpdate(assignments, values, 'investment_required_base', input.investmentRequiredBase, '::numeric')
+      if (input.investmentRequiredHigh !== undefined) addUpdate(assignments, values, 'investment_required_high', input.investmentRequiredHigh, '::numeric')
       if (input.annualHoursSaved !== undefined) addUpdate(assignments, values, 'annual_hours_saved', input.annualHoursSaved, '::numeric')
       if (input.paybackMonths !== undefined) addUpdate(assignments, values, 'payback_months', input.paybackMonths, '::numeric')
       if (input.valueConfidence !== undefined) addUpdate(assignments, values, 'value_confidence', input.valueConfidence, '::text')
       if (input.valueAssumptions !== undefined) addUpdate(assignments, values, 'value_assumptions', JSON.stringify(input.valueAssumptions), '::jsonb')
+      if (input.valueDriverInputs !== undefined) addUpdate(assignments, values, 'value_driver_inputs', JSON.stringify(input.valueDriverInputs), '::jsonb')
+      if (input.valueFormula !== undefined) addUpdate(assignments, values, 'value_formula', input.valueFormula, '::text')
+      if (input.valueSource !== undefined) addUpdate(assignments, values, 'value_source', input.valueSource, '::text')
+      if (input.valueSourceMetadata !== undefined) addUpdate(assignments, values, 'value_source_metadata', JSON.stringify(input.valueSourceMetadata), '::jsonb')
       if (input.valueValidated !== undefined) addUpdate(assignments, values, 'value_validated', input.valueValidated, '::boolean')
       if (input.valueScore !== undefined) addUpdate(assignments, values, 'value_score', input.valueScore, '::smallint')
       if (input.feasibilityScore !== undefined) addUpdate(assignments, values, 'feasibility_score', input.feasibilityScore, '::smallint')
@@ -1087,7 +1729,7 @@ const updateOpportunityHandler = asyncHandler(async (request, response) => {
           }),
         ],
       )
-      return updated.rows[0]
+      return decorateOpportunity(updated.rows[0])
     })
     response.json({ opportunity })
 })
@@ -1209,30 +1851,41 @@ router.post(
           ? [input.subjectType]
           : undefined,
     })
+    await requireSourceArtifactReference(
+          organisationId,
+          assessmentId,
+          input.sourceArtifactId,
+    )
+    const linkedOpportunityId = await inferOpportunityReference(
+      organisationId,
+      assessmentId,
+      input,
+    )
 
     const validation = await withTransaction(async (client) => {
       const created = await client.query(
         `INSERT INTO assessment_validation_records AS validation
           (organisation_id, assessment_id, knowledge_item_id, discovery_item_id,
            opportunity_id, subject_type, question, response, outcome,
-           evidence_type, source_reference, confidence, provenance, status,
+          evidence_type, source_reference, source_artifact_id, confidence, provenance, status,
            observed_on, created_by, updated_by)
          VALUES
           ($1, $2, $3, $4, $5, $6, $7, $8, $9, $10, $11, $12, $13,
-           $14, $15, $16, $16)
+           $14, $15, $16, $17, $17)
          RETURNING ${validationSelect}`,
         [
           organisationId,
           assessmentId,
           input.knowledgeItemId ?? null,
           input.discoveryItemId ?? null,
-          input.opportunityId ?? null,
+          linkedOpportunityId,
           input.subjectType,
           input.question ?? '',
           input.response,
           input.outcome ?? 'review',
           input.evidenceType ?? 'other',
           input.sourceReference ?? '',
+          input.sourceArtifactId ?? null,
           input.confidence ?? 'unverified',
           input.provenance ?? 'organisation',
           input.status ?? 'open',
@@ -1251,13 +1904,151 @@ router.post(
           JSON.stringify({
             assessmentId,
             subjectType: input.subjectType,
-            opportunityId: input.opportunityId ?? null,
+            opportunityId: linkedOpportunityId,
           }),
         ],
       )
       return created.rows[0]
     })
     response.status(201).json({ validation })
+  }),
+)
+
+const bulkValidationSharedSchema = validationFieldsSchema.omit({
+  knowledgeItemId: true,
+  discoveryItemId: true,
+  opportunityId: true,
+}).extend({
+  subjectType: z.enum([
+    'process',
+    'activity',
+    'opportunity',
+    'evidence',
+    'assumption',
+    'decision',
+  ]),
+  response: z.string().trim().min(2).max(6000),
+})
+const bulkValidationSubjectSchema = z.object({
+  knowledgeItemId: uuidSchema.nullable().optional(),
+  discoveryItemId: uuidSchema.nullable().optional(),
+  opportunityId: uuidSchema.nullable().optional(),
+  subjectType: bulkValidationSharedSchema.shape.subjectType.optional(),
+  question: z.string().trim().max(2000).optional(),
+  response: z.string().trim().min(2).max(6000).optional(),
+}).refine(
+  (value) => Boolean(value.knowledgeItemId || value.discoveryItemId || value.opportunityId),
+  { message: 'A validation record must reference assessment evidence or work' },
+)
+const bulkValidationSchema = z.object({
+  shared: bulkValidationSharedSchema,
+  subjects: z.array(bulkValidationSubjectSchema).min(1).max(50),
+})
+
+router.post(
+  '/organisations/:organisationId/assessments/:assessmentId/validations/bulk',
+  asyncHandler(async (request, response) => {
+    const organisationId = uuidSchema.parse(request.params.organisationId)
+    const assessmentId = uuidSchema.parse(request.params.assessmentId)
+    const input = bulkValidationSchema.parse(request.body)
+    const auth = (request as AuthenticatedRequest).auth
+    await requireAssessmentAccess(
+      organisationId,
+      assessmentId,
+      auth.user.id,
+      evidenceWriteRoles,
+    )
+
+    const created: unknown[] = []
+    const failed: Array<{ index: number; reason: string }> = []
+
+    await withTransaction(async (client) => {
+      for (const [index, subject] of input.subjects.entries()) {
+        await client.query('SAVEPOINT bulk_validation')
+        try {
+          const record = {
+            ...input.shared,
+            ...subject,
+            subjectType: subject.subjectType ?? input.shared.subjectType,
+            response: subject.response ?? input.shared.response,
+          }
+          requireValidationSubjectReference(record.subjectType, record)
+          await requireWorkflowReferences(organisationId, assessmentId, {
+            ...record,
+            knowledgeKinds:
+              record.subjectType === 'process' || record.subjectType === 'activity'
+                ? [record.subjectType]
+                : undefined,
+          })
+          await requireSourceArtifactReference(
+            organisationId,
+            assessmentId,
+            record.sourceArtifactId,
+          )
+          const linkedOpportunityId = await inferOpportunityReference(
+            organisationId,
+            assessmentId,
+            record,
+          )
+          const insertResult = await client.query(
+            `INSERT INTO assessment_validation_records AS validation
+              (organisation_id, assessment_id, knowledge_item_id, discovery_item_id,
+               opportunity_id, subject_type, question, response, outcome,
+              evidence_type, source_reference, source_artifact_id, confidence, provenance, status,
+               observed_on, created_by, updated_by)
+             VALUES
+              ($1, $2, $3, $4, $5, $6, $7, $8, $9, $10, $11, $12, $13,
+               $14, $15, $16, $17, $17)
+             RETURNING ${validationSelect}`,
+            [
+              organisationId,
+              assessmentId,
+              record.knowledgeItemId ?? null,
+              record.discoveryItemId ?? null,
+              linkedOpportunityId,
+              record.subjectType,
+              record.question ?? '',
+              record.response,
+              record.outcome ?? 'review',
+              record.evidenceType ?? 'other',
+              record.sourceReference ?? '',
+              record.sourceArtifactId ?? null,
+              record.confidence ?? 'unverified',
+              record.provenance ?? 'organisation',
+              record.status ?? 'open',
+              record.observedOn ?? null,
+              auth.user.id,
+            ],
+          )
+          await client.query(
+            `INSERT INTO audit_events
+              (organisation_id, actor_user_id, action, entity_type, entity_id, metadata)
+             VALUES ($1, $2, 'validation.created', 'assessment_validation', $3, $4::jsonb)`,
+            [
+              organisationId,
+              auth.user.id,
+              insertResult.rows[0].id,
+              JSON.stringify({
+                assessmentId,
+                subjectType: record.subjectType,
+                opportunityId: linkedOpportunityId,
+                bulk: true,
+              }),
+            ],
+          )
+          await client.query('RELEASE SAVEPOINT bulk_validation')
+          created.push(insertResult.rows[0])
+        } catch (itemError) {
+          await client.query('ROLLBACK TO SAVEPOINT bulk_validation')
+          failed.push({
+            index,
+            reason: itemError instanceof AppError ? itemError.message : 'Could not create this validation record',
+          })
+        }
+      }
+    })
+
+    response.status(created.length ? 201 : 200).json({ validations: created, failed })
   }),
 )
 
@@ -1277,10 +2068,11 @@ const updateValidationHandler = asyncHandler(async (request, response) => {
       knowledge_item_id: string | null
       discovery_item_id: string | null
       opportunity_id: string | null
+      source_artifact_id: string | null
       created_by: string | null
       subject_type: z.infer<typeof validationFieldsSchema>['subjectType']
     }>(
-      `SELECT knowledge_item_id, discovery_item_id, opportunity_id, created_by,
+      `SELECT knowledge_item_id, discovery_item_id, opportunity_id, source_artifact_id, created_by,
          subject_type
        FROM assessment_validation_records
        WHERE id = $1 AND organisation_id = $2 AND assessment_id = $3`,
@@ -1306,6 +2098,21 @@ const updateValidationHandler = asyncHandler(async (request, response) => {
       opportunityId: input.opportunityId !== undefined
         ? input.opportunityId
         : current.rows[0].opportunity_id,
+    }
+    await requireSourceArtifactReference(
+      organisationId,
+      assessmentId,
+      input.sourceArtifactId !== undefined
+        ? input.sourceArtifactId
+        : current.rows[0].source_artifact_id,
+    )
+    const inferredOpportunityId = await inferOpportunityReference(
+      organisationId,
+      assessmentId,
+      references,
+    )
+    if (references.opportunityId === null && inferredOpportunityId) {
+      references.opportunityId = inferredOpportunityId
     }
     const subjectType = input.subjectType ?? current.rows[0].subject_type
     if (
@@ -1334,6 +2141,8 @@ const updateValidationHandler = asyncHandler(async (request, response) => {
       if (input.knowledgeItemId !== undefined) addUpdate(assignments, values, 'knowledge_item_id', input.knowledgeItemId, '::uuid')
       if (input.discoveryItemId !== undefined) addUpdate(assignments, values, 'discovery_item_id', input.discoveryItemId, '::uuid')
       if (input.opportunityId !== undefined) addUpdate(assignments, values, 'opportunity_id', input.opportunityId, '::uuid')
+      else if (current.rows[0].opportunity_id === null && inferredOpportunityId) addUpdate(assignments, values, 'opportunity_id', inferredOpportunityId, '::uuid')
+      if (input.sourceArtifactId !== undefined) addUpdate(assignments, values, 'source_artifact_id', input.sourceArtifactId, '::uuid')
       if (input.subjectType !== undefined) addUpdate(assignments, values, 'subject_type', input.subjectType, '::text')
       if (input.question !== undefined) addUpdate(assignments, values, 'question', input.question, '::text')
       if (input.response !== undefined) addUpdate(assignments, values, 'response', input.response, '::text')
@@ -1787,6 +2596,221 @@ router.delete(
       )
     })
     response.status(204).send()
+  }),
+)
+
+async function loadOpportunitiesForComposer(
+  organisationId: string,
+  assessmentId: string,
+) {
+  const opportunities = await pool.query(
+    `SELECT id, title, description, desired_outcome AS "desiredOutcome",
+       priority_band AS "priorityBand", status, owner_user_id AS "ownerUserId",
+       annual_value::float8 AS "annualValue", currency, value_assumptions AS "valueAssumptions"
+     FROM assessment_opportunities
+     WHERE organisation_id = $1 AND assessment_id = $2 AND status <> 'archived'`,
+    [organisationId, assessmentId],
+  )
+  const covered = await pool.query<{ opportunityId: string }>(
+    `SELECT DISTINCT opportunity_id AS "opportunityId"
+     FROM roadmap_initiatives
+     WHERE organisation_id = $1 AND assessment_id = $2 AND opportunity_id IS NOT NULL`,
+    [organisationId, assessmentId],
+  )
+  return { opportunities: opportunities.rows, coveredOpportunityIds: covered.rows.map((row) => row.opportunityId) }
+}
+
+async function loadReadinessForComposer(organisationId: string, assessmentId: string) {
+  const [opportunities, validations, roadmap] = await Promise.all([
+    pool.query(
+      `SELECT id, title, owner_user_id AS "ownerUserId", value_validated AS "valueValidated",
+         annual_value_low::float8 AS "annualValueLow", annual_value_base::float8 AS "annualValueBase",
+         annual_value_high::float8 AS "annualValueHigh", investment_required_low::float8 AS "investmentRequiredLow",
+         investment_required_base::float8 AS "investmentRequiredBase", investment_required_high::float8 AS "investmentRequiredHigh",
+         value_formula AS "valueFormula", value_source AS "valueSource", value_assumptions AS "valueAssumptions",
+         microsoft_solution_area AS "microsoftSolutionArea", microsoft_products AS "microsoftProducts",
+         microsoft_capability AS "microsoftCapability", solution_rationale AS "solutionRationale",
+         solution_architecture AS "solutionArchitecture", solution_prerequisites AS "solutionPrerequisites",
+         solution_controls AS "solutionControls", licensing_considerations AS "licensingConsiderations",
+         implementation_considerations AS "implementationConsiderations", pilot_plan AS "pilotPlan",
+         leadership_rationale AS "leadershipRationale"
+       FROM assessment_opportunities WHERE organisation_id = $1 AND assessment_id = $2 AND status <> 'archived'`,
+      [organisationId, assessmentId],
+    ),
+    pool.query(
+      `SELECT opportunity_id AS "opportunityId", status, outcome,
+         source_artifact_id AS "sourceArtifactId", source_reference AS "sourceReference",
+         (source_artifact_id IS NULL OR EXISTS (
+           SELECT 1 FROM source_artifacts artifact
+           WHERE artifact.id = validation.source_artifact_id AND artifact.status = 'active'
+         )) AS "sourceArtifactActive"
+       FROM assessment_validation_records validation WHERE organisation_id = $1 AND assessment_id = $2 AND status <> 'superseded'`,
+      [organisationId, assessmentId],
+    ),
+    pool.query(
+      `SELECT opportunity_id AS "opportunityId", owner_user_id AS "ownerUserId",
+         target_date AS "targetDate", success_measures AS "successMeasures", status
+       FROM roadmap_initiatives WHERE organisation_id = $1 AND assessment_id = $2`,
+      [organisationId, assessmentId],
+    ),
+  ])
+  return evaluateDecisionReadiness({
+    opportunities: opportunities.rows,
+    validations: validations.rows,
+    roadmap: roadmap.rows,
+  })
+}
+
+router.get(
+  '/organisations/:organisationId/assessments/:assessmentId/roadmap-composer/preview',
+  asyncHandler(async (request, response) => {
+    const organisationId = uuidSchema.parse(request.params.organisationId)
+    const assessmentId = uuidSchema.parse(request.params.assessmentId)
+    const auth = (request as AuthenticatedRequest).auth
+    await requireAssessmentAccess(
+      organisationId,
+      assessmentId,
+      auth.user.id,
+      readRoles,
+    )
+    const [{ opportunities, coveredOpportunityIds }, readiness, existingAsks] = await Promise.all([
+      loadOpportunitiesForComposer(organisationId, assessmentId),
+      loadReadinessForComposer(organisationId, assessmentId),
+      pool.query<{ ask: string }>(
+        `SELECT ask FROM assessment_decision_asks
+         WHERE organisation_id = $1 AND assessment_id = $2 AND status = 'open'`,
+        [organisationId, assessmentId],
+      ),
+    ])
+    const roadmapDrafts = composeRoadmapDrafts(opportunities, coveredOpportunityIds)
+    const decisionAskDrafts = composeDecisionAskDrafts(
+      readiness.gates,
+      existingAsks.rows.map((row) => row.ask),
+    )
+    response.json({ roadmapDrafts, decisionAskDrafts })
+  }),
+)
+
+const composeApplySchema = z.object({
+  opportunityIds: z.array(uuidSchema).max(50).default([]),
+  decisionAsks: z.array(z.string().trim().min(1).max(500)).max(50).default([]),
+})
+
+router.post(
+  '/organisations/:organisationId/assessments/:assessmentId/roadmap-composer/apply',
+  asyncHandler(async (request, response) => {
+    const organisationId = uuidSchema.parse(request.params.organisationId)
+    const assessmentId = uuidSchema.parse(request.params.assessmentId)
+    const input = composeApplySchema.parse(request.body)
+    const auth = (request as AuthenticatedRequest).auth
+    await requireAssessmentAccess(
+      organisationId,
+      assessmentId,
+      auth.user.id,
+      workflowWriteRoles,
+    )
+
+    const { opportunities, coveredOpportunityIds } = await loadOpportunitiesForComposer(
+      organisationId,
+      assessmentId,
+    )
+    const roadmapDrafts = composeRoadmapDrafts(opportunities, coveredOpportunityIds)
+      .filter((draft) => input.opportunityIds.includes(draft.opportunityId))
+
+    const createdInitiatives: unknown[] = []
+    const createdDecisionAsks: unknown[] = []
+    const failed: Array<{ opportunityId: string; reason: string }> = []
+
+    await withTransaction(async (client) => {
+      for (const draft of roadmapDrafts) {
+        await client.query('SAVEPOINT compose_initiative')
+        try {
+          const created = await client.query<{ id: string }>(
+            `INSERT INTO roadmap_initiatives
+              (organisation_id, assessment_id, opportunity_id, owner_user_id,
+               title, description, stage, period, status, expected_value, currency,
+               success_measures, risks, notes, created_by, updated_by)
+             VALUES ($1, $2, $3, $4, $5, $6, $7, $8, $9, $10, $11, $12::jsonb, $13::jsonb, $14, $15, $15)
+             RETURNING id`,
+            [
+              organisationId,
+              assessmentId,
+              draft.opportunityId,
+              draft.ownerUserId,
+              draft.title,
+              draft.description,
+              draft.stage,
+              draft.period,
+              draft.status,
+              draft.expectedValue,
+              draft.currency,
+              JSON.stringify(draft.successMeasures),
+              JSON.stringify(draft.risks),
+              draft.notes,
+              auth.user.id,
+            ],
+          )
+          await client.query(
+            `INSERT INTO audit_events
+              (organisation_id, actor_user_id, action, entity_type, entity_id, metadata)
+             VALUES ($1, $2, 'roadmap.created', 'roadmap_initiative', $3, $4::jsonb)`,
+            [organisationId, auth.user.id, created.rows[0].id, JSON.stringify({ assessmentId, opportunityId: draft.opportunityId, composed: true })],
+          )
+          const selected = await client.query(
+            `SELECT ${roadmapSelect} FROM roadmap_initiatives initiative WHERE initiative.id = $1`,
+            [created.rows[0].id],
+          )
+          await client.query('RELEASE SAVEPOINT compose_initiative')
+          createdInitiatives.push(selected.rows[0])
+        } catch (itemError) {
+          await client.query('ROLLBACK TO SAVEPOINT compose_initiative')
+          failed.push({
+            opportunityId: draft.opportunityId,
+            reason: itemError instanceof AppError ? itemError.message : 'Could not create this roadmap initiative',
+          })
+        }
+      }
+
+      for (const ask of input.decisionAsks) {
+        await client.query('SAVEPOINT compose_ask')
+        try {
+          const created = await client.query(
+            `INSERT INTO assessment_decision_asks
+              (organisation_id, assessment_id, ask, owner_label, status, source, created_by, updated_by)
+             SELECT $1, $2, $3, '', 'open', 'gate_composer', $4, $4
+             WHERE NOT EXISTS (
+               SELECT 1 FROM assessment_decision_asks
+               WHERE assessment_id = $2 AND ask = $3 AND status <> 'cancelled'
+             )
+             RETURNING id, ask, owner_user_id AS "ownerUserId", owner_label AS "ownerLabel",
+               status, due_date AS "dueDate", source, version, created_at AS "createdAt", updated_at AS "updatedAt"`,
+            [organisationId, assessmentId, ask, auth.user.id],
+          )
+          if (created.rowCount) {
+            await client.query(
+              `INSERT INTO audit_events
+                (organisation_id, actor_user_id, action, entity_type, entity_id, metadata)
+               VALUES ($1, $2, 'decision_ask.created', 'decision_ask', $3, $4::jsonb)`,
+              [organisationId, auth.user.id, created.rows[0].id, JSON.stringify({ assessmentId, source: 'gate_composer' })],
+            )
+            createdDecisionAsks.push(created.rows[0])
+          }
+          await client.query('RELEASE SAVEPOINT compose_ask')
+        } catch (itemError) {
+          await client.query('ROLLBACK TO SAVEPOINT compose_ask')
+          failed.push({
+            opportunityId: ask,
+            reason: itemError instanceof AppError ? itemError.message : 'Could not create this decision ask',
+          })
+        }
+      }
+    })
+
+    response.status(createdInitiatives.length || createdDecisionAsks.length ? 201 : 200).json({
+      initiatives: createdInitiatives,
+      decisionAsks: createdDecisionAsks,
+      failed,
+    })
   }),
 )
 

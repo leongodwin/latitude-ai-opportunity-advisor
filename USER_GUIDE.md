@@ -137,6 +137,7 @@ The main navigation is on the left.
 | **Assessment** | Start guided discovery, review the shortlist, record evidence and ask the advisor questions. |
 | **Process** | Review the organisation-owned process context from the shared knowledge base. |
 | **Opportunities** | Review the selected use-case shortlist for the active assessment. |
+| **Decision Room** | Turn the working record into a leadership-ready view of decisions, evidence gaps, value confidence and roadmap readiness. Drafted opportunity packs appear in a review queue and do not change records until accepted. |
 | **Value** | Check whether shortlisted opportunities have enough classification and evidence for value modelling. |
 | **Roadmap** | Discuss a working sequence for shortlisted opportunities; confirm ownership and dependencies in the evidence log. |
 | **Executive report** | Generate, review, finalise and export a report. |
@@ -352,14 +353,20 @@ selected **Assessment** page starts with the guided discovery library, then
 shows the saved shortlist, evidence log and advisor output.
 
 In an authenticated workspace, select **Process** in the left navigation to review
-the organisation-owned process register. Open **Process library** to choose a
-function and add editable starter processes. Select **Add activity** to capture
-client-specific work inside a process. Use **Workspace admin -> Knowledge** when
-you need to restructure or archive the wider hierarchy.
+the organisation-owned process route. New assessments seed a reviewable Finance /
+Accounts payable starter route with activities and open evidence questions.
+Open **Process library** to choose a function and review additional starter
+templates, each with typical activities, common systems, controls and evidence
+prompts. Select **Apply starter pack** to create the process and its activities
+in one action; applying the same pack twice never creates duplicates. Select
+**Add activity** to capture client-specific work inside a process. Every
+production route change is versioned, audited and linked to an assessment
+evidence record. Use **Workspace admin -> Knowledge** when you need to
+restructure or archive the wider hierarchy.
 
-The richer process sheet described below is available in **Explore the synthetic
-demonstration**. Its example activities and answers are browser-local training
-content and never appear as production evidence.
+The same route structure is also used by **Explore the synthetic demonstration**.
+Its example activities and answers remain browser-local training content and
+never appear as production evidence.
 
 ### Operating model
 
@@ -390,6 +397,16 @@ Use **Process library** to view suggested processes. Use **Add activity** when a
 client-specific task is missing.
 
 Do not mark an activity **Confirmed** unless the organisation has checked it.
+
+### Capture evidence for several activities at once
+
+When one conversation, workshop or document confirms several activities together,
+select **Bulk capture evidence** above the process route. Check each activity it
+covers, describe what you learned once, choose the outcome, evidence type and
+source reference, then select **Apply to N selected**. Latitude records one
+traceable validation entry per checked activity with the same evidence, so the
+source of every confirmation stays visible without repeating the same note by
+hand for each row.
 
 ### Material questions
 
@@ -499,6 +516,30 @@ use cases for the active assessment. Use **Assessment** to adjust the shortlist.
 Production opportunities are intentionally shown as discovery hypotheses until
 the team has validated the problem, evidence and owner.
 
+For each selected use case, either select **Promote** to create a bare
+opportunity you fill in yourself, or select **Starter pack** to draft a
+pre-filled opportunity from the discovery item's own description, pattern and
+suggested validation question, with a deterministic Microsoft solution
+hypothesis. Review and edit every field in the starter pack panel before
+confirming; nothing is saved until you do. The opportunity inspector's
+Microsoft solution fit section also records architecture, prerequisites,
+controls, licensing and implementation considerations, a pilot plan and the
+leadership rationale so the recommendation is implementation-ready, not just a
+product name.
+
+### Draft several opportunity packs at once
+
+When a shortlist has several use cases ready to move forward together, check
+the box next to each unpromoted use case in the shortlist hand-off list, then
+select **Generate opportunity packs for N selected**. Latitude drafts the same
+deterministic Microsoft solution hypothesis and value assumptions used by the
+single starter pack for every checked item, and lists them for review with
+their solution area, approach and confidence. Untick any draft you do not want,
+then select **Create N opportunities** to apply the reviewed set in one step.
+Nothing is created until you confirm; items that already have an opportunity,
+or that fail validation, are reported back and skipped rather than blocking
+the rest of the batch.
+
 In demonstration mode, open **Opportunities** to explore the synthetic portfolio.
 
 The opportunity portfolio helps compare possible initiatives by:
@@ -564,6 +605,11 @@ Before accepting a value:
 Use confidence-adjusted value when evidence quality differs between
 opportunities.
 
+For decision-grade cases, enter low, base and high annual value and investment
+ranges, then record the formula and source. Latitude calculates the derived
+benefit, net value, payback and confidence-adjusted range deterministically;
+these remain assumptions until an owner validates them.
+
 Do not invent a value when no reliable financial evidence exists.
 
 ## 15. Review the roadmap
@@ -581,6 +627,11 @@ initiative can record:
 - period, start date and target date;
 - expected value and success measures;
 - risks, dependencies and governance notes.
+
+When approved or prioritised opportunities have no roadmap item, **Compose
+pilots** creates draft initiatives with the opportunity value, proposed stage,
+success measure and assumptions copied across for review. It never creates a
+delivery commitment automatically.
 
 Keep an initiative in **Draft** or **Validate** while its evidence is
 incomplete. Move it to **Ready**, **In progress** or **Complete** only when the
@@ -639,6 +690,29 @@ The report records:
 - the report version;
 - whether it is a draft or final.
 
+If OpenRouter is unreachable or returns an unusable response, the draft still
+generates: Latitude assembles a report directly from persisted assessment
+records instead, and the model route reads `deterministic-fallback` with a
+visible notice on the report cover. That notice also lists which configured
+model or models were tried and why each attempt did not succeed, so you can
+tell a transient provider issue from a configuration problem before retrying.
+Nothing in that fallback report is invented — every statement traces to an
+opportunity, evidence record or roadmap initiative.
+
+Beyond the executive summary and recommendations, a generated report also
+includes the organisation baseline and maturity, a low/base/high value range
+per opportunity, Microsoft solution detail (architecture, prerequisites,
+controls, licensing, implementation, pilot plan and leadership rationale),
+roadmap sequencing and readiness, a material-risk register, explicit decision
+asks, recorded decisions, and a complete evidence and source appendix.
+
+Report generation has a bounded provider timeout. If the provider is slow,
+unreachable or returns invalid structured output, the deterministic fallback is
+used instead of leaving the report in an indefinite loading state. Generated
+preparation tasks and decision asks are saved as reviewable assessment records;
+assign owners and due dates, then update their status as the team prepares for
+approval.
+
 ### Review the report
 
 Before finalising, check:
@@ -651,6 +725,9 @@ Before finalising, check:
 - questions before approval;
 - any missing information;
 - whether financial claims are supported.
+- each preparation task has a named owner, due date and current status;
+- each decision ask has an accountable person and a recorded outcome or
+  deferral.
 
 If the evidence is incomplete, the report should say so rather than create
 unsupported conclusions.
@@ -850,3 +927,32 @@ Before approving an opportunity or report:
 - name an accountable owner;
 - record unresolved questions;
 - make sure a person approves the final decision.
+
+### Decision pack and readiness
+
+The Decision Room and Executive report show derived readiness gates. They are recalculated from persisted discovery selections, complete opportunity records, directly source-linked confirmed evidence, quantified low/base/high value ranges (including formula, source and assumptions), complete Microsoft pathways, and dated roadmap ownership. Do not type over them; improve the underlying record instead.
+
+Use **Draft opportunity packs** for review-only suggestions, or promote several shortlisted use cases with the bulk action when shared defaults are safe. Bulk promotion creates unvalidated records only. Governance records explicit **Approve**, **Validate**, **Defer**, and **Reject** decisions; approval is blocked until every readiness gate passes. The decision pack copies recorded low/base/high outcome and investment ranges, and leaves unknown owners, dates, values, and controls explicit for human follow-up. Register sources and select them on validation records for direct linkage.
+
+Reports are snapshots. The register marks a snapshot stale when the assessment or organisation profile changes, and a stale draft cannot be finalised; generate the latest snapshot before leadership review.
+
+### The completion cockpit
+
+Below the readiness gates, the Decision Room shows a **Completion cockpit**: how
+many gates have passed, a list of suggested next actions in priority order, how
+many preparation tasks and decision asks are still open (and how many are
+overdue), and an overall effort-remaining label. Every line is derived from the
+same persisted gates, tasks and asks shown elsewhere on the page; nothing is a
+separate estimate. Use it as the one place to check what is left before a
+governance decision, instead of re-reading every panel in turn.
+
+### Compose the roadmap and decision asks together
+
+Once opportunities are approved or prioritised, select **Compose roadmap &
+decision asks** in the cockpit. Latitude drafts a pilot initiative (in draft
+status, with a suggested stage, period and success measure placeholder) for
+every approved opportunity that does not yet have one, and drafts one decision
+ask per readiness gate that is still open, skipping any gate that already has
+an open ask so composing again is safe to repeat. Nothing is created without
+review: check the roadmap and value pages afterwards to confirm owners, dates
+and measures on each composed initiative.

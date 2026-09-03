@@ -1,4 +1,4 @@
-import { useEffect, useMemo, useState } from 'react'
+import { Component, useEffect, useMemo, useState, type ErrorInfo, type ReactNode } from 'react'
 import {
   ArrowRight,
   ArrowUpRight,
@@ -32,7 +32,37 @@ import {
 import { useAuth } from './auth/authContext'
 import { ApiError, apiRequest } from './lib/api'
 import { SharedReports } from './platform/SharedReports'
+
+interface ReportErrorBoundaryState {
+  error: Error | null
+}
+
+class ReportErrorBoundary extends Component<{ children: ReactNode }, ReportErrorBoundaryState> {
+  state: ReportErrorBoundaryState = { error: null }
+
+  static getDerivedStateFromError(error: Error): ReportErrorBoundaryState {
+    return { error }
+  }
+
+  componentDidCatch(error: Error, info: ErrorInfo) {
+    console.error('Executive report failed to render', error, info)
+  }
+
+  render() {
+    if (this.state.error) {
+      return (
+        <section className="shared-report-placeholder" role="alert">
+          <CircleAlert size={24} />
+          <h2>Executive report could not be displayed</h2>
+          <p>{this.state.error.message}</p>
+        </section>
+      )
+    }
+    return this.props.children
+  }
+}
 import { SharedWorkbench } from './platform/SharedWorkbench'
+import { DecisionRoom } from './platform/DecisionRoom'
 import type { SharedAssessment } from './platform/types'
 import { GuidedDiscovery } from './platform/GuidedDiscovery'
 import {
@@ -72,6 +102,7 @@ const navItems: Array<{
   { id: 'assessment', label: 'Assessment', icon: Map },
   { id: 'process', label: 'Process', icon: Layers3 },
   { id: 'portfolio', label: 'Opportunities', icon: Target },
+  { id: 'decision', label: 'Decision Room', icon: Sparkles },
   { id: 'value', label: 'Value', icon: BarChart3 },
   { id: 'roadmap', label: 'Roadmap', icon: Route },
   { id: 'report', label: 'Executive report', icon: FileText },
@@ -244,6 +275,7 @@ function App() {
                 onNavigate={navigate}
                 canEdit={['owner', 'admin', 'consultant'].includes(primaryOrganisation.role)}
                 canContribute={primaryOrganisation.role !== 'viewer'}
+                onNotify={notify}
               />
             ) : mode === 'authenticated' ? (
               <ProductionStageNotice
@@ -268,6 +300,7 @@ function App() {
                 assessment={activeAssessment}
                 onNavigate={navigate}
                 canEdit={['owner', 'admin', 'consultant'].includes(primaryOrganisation.role)}
+                onNotify={notify}
               />
             ) : (
               <ProductionStageNotice
@@ -278,6 +311,23 @@ function App() {
               />
             )
           )}
+          {view === 'decision' &&
+            (mode === 'authenticated' && primaryOrganisation && activeAssessment ? (
+              <DecisionRoom
+                organisationId={primaryOrganisation.id}
+                assessment={activeAssessment}
+                onNavigate={navigate}
+              />
+            ) : mode === 'authenticated' ? (
+              <ProductionStageNotice
+                title="No assessment selected"
+                description="Create or select an assessment before opening the leadership decision room."
+                actionLabel="Open client portfolio"
+                onAction={() => navigate('dashboard')}
+              />
+            ) : (
+              <Portfolio onNavigate={navigate} />
+            ))}
           {view === 'value' &&
             (mode === 'authenticated' && primaryOrganisation && activeAssessment ? (
               <ProductionValueStage
@@ -318,16 +368,18 @@ function App() {
             (mode === 'authenticated' &&
             primaryOrganisation &&
             activeAssessment ? (
-              <SharedReports
-                key={activeAssessment.id}
-                organisationId={primaryOrganisation.id}
-                organisationName={primaryOrganisation.name}
-                assessment={activeAssessment}
-                canGenerate={['owner', 'admin', 'consultant'].includes(
-                  primaryOrganisation.role,
-                )}
-                onNotify={notify}
-              />
+              <ReportErrorBoundary>
+                <SharedReports
+                  key={activeAssessment.id}
+                  organisationId={primaryOrganisation.id}
+                  organisationName={primaryOrganisation.name}
+                  assessment={activeAssessment}
+                  canGenerate={['owner', 'admin', 'consultant'].includes(
+                    primaryOrganisation.role,
+                  )}
+                  onNotify={notify}
+                />
+              </ReportErrorBoundary>
             ) : mode === 'authenticated' ? (
               <ProductionStageNotice
                 title="No assessment selected"
@@ -1568,6 +1620,7 @@ function Assessment({
               <div className="answer-field">
                 <input
                   id="exception-rate"
+                  aria-label="Exception rate"
                   value={response}
                   onChange={(event) => setResponse(event.target.value)}
                   placeholder="e.g. approximately 18%"

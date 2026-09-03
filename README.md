@@ -38,8 +38,9 @@ mode and never writes to PostgreSQL.
 - Attributable assessment comments, resolution workflow, and activity history
 - Editable, hierarchical organisation knowledge with version conflict protection
 - Workspace member roles, invitation register, and last-owner protections
-- Organisation-controlled OpenRouter advisor with model fallback
+- Organisation-controlled OpenRouter advisor with model fallback and per-attempt failure reporting
 - Evidence-grounded, versioned reports with finalisation and print export
+- Decision Room completion cockpit with readiness gates, next actions, and effort remaining
 - Append-only business and security audit events
 - Versioned SQL migrations and PostgreSQL health checks
 

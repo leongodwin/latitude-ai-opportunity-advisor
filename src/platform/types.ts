@@ -12,6 +12,8 @@ export interface SharedAssessment {
   depth: 'rapid' | 'standard' | 'deep'
   status: string
   progress: number
+  progressBreakdown?: Record<string, number>
+  readiness?: 'not_started' | 'building' | 'decision_ready'
   version: number
   updatedAt: string
 }
@@ -81,13 +83,30 @@ export interface ProductionOpportunity {
   microsoftCapability: string
   solutionRationale: string
   solutionConfidence: 'unvalidated' | 'low' | 'medium' | 'high'
+  solutionArchitecture?: string
+  solutionPrerequisites?: string[]
+  solutionControls?: string[]
+  licensingConsiderations?: string
+  implementationConsiderations?: string
+  pilotPlan?: string
+  leadershipRationale?: string
   currency: string
   annualValue: number | null
   investmentRequired: number | null
+  annualValueLow?: number | null
+  annualValueBase?: number | null
+  annualValueHigh?: number | null
+  investmentRequiredLow?: number | null
+  investmentRequiredBase?: number | null
+  investmentRequiredHigh?: number | null
   annualHoursSaved: number | null
   paybackMonths: number | null
   valueConfidence: 'unvalidated' | 'low' | 'medium' | 'high'
   valueAssumptions: string[]
+  valueDriverInputs?: Record<string, unknown>
+  valueFormula?: string
+  valueSource?: string
+  valueSourceMetadata?: Record<string, unknown>
   valueValidated: boolean
   valueScore: number | null
   feasibilityScore: number | null
@@ -129,6 +148,7 @@ export interface ValidationRecord {
     | 'assumption'
     | 'other'
   sourceReference: string
+  sourceArtifactId?: string | null
   confidence: 'unverified' | 'low' | 'medium' | 'high'
   provenance:
     | 'organisation'
@@ -191,6 +211,77 @@ export interface OrganisationProfile {
   profileUpdatedBy: string | null
 }
 
+export interface OpportunityStarterPackDraft {
+  title: string
+  description: string
+  desiredOutcome: string
+  opportunityType: 'AI' | 'Automation' | 'AI + Automation'
+  microsoftSolutionArea: string
+  microsoftProducts: string[]
+  microsoftCapability: string
+  solutionRationale: string
+  solutionConfidence: 'unvalidated'
+  valueAssumptions: string[]
+  valueSource: string
+  nextStep: string
+  provenance: { source: 'starter_pack'; basis: string }
+}
+
+export interface BulkOpportunityStarterPackDraft {
+  discoveryItemId: string
+  name: string
+  draft: OpportunityStarterPackDraft
+}
+
+export interface AssessmentCockpitBlocker {
+  id: string
+  category: 'gate' | 'preparation' | 'decision_ask'
+  label: string
+  detail: string
+}
+
+export interface AssessmentCockpit {
+  progress: number
+  readinessState: 'not_started' | 'building' | 'decision_ready'
+  gatesPassed: number
+  gatesTotal: number
+  blockers: AssessmentCockpitBlocker[]
+  nextActions: string[]
+  preparation: {
+    openTasks: number
+    overdueTasks: number
+    openAsks: number
+    overdueAsks: number
+    nextDueDate: string | null
+  }
+  effortRemaining: {
+    openItems: number
+    level: 'none' | 'light' | 'moderate' | 'substantial'
+    label: string
+  }
+}
+
+export interface RoadmapInitiativeDraft {
+  opportunityId: string
+  title: string
+  description: string
+  stage: 'quick_win' | 'near_term' | 'strategic' | 'monitor'
+  period: string
+  status: 'draft'
+  expectedValue: number | null
+  currency: string
+  ownerUserId: string | null
+  successMeasures: string[]
+  risks: string[]
+  notes: string
+}
+
+export interface DecisionAskDraft {
+  ask: string
+  source: 'gate_composer'
+}
+
+
 export interface ProductionWorkflow {
   opportunities: ProductionOpportunity[]
   validations: ValidationRecord[]
@@ -207,7 +298,239 @@ export interface AdvisorResult {
     confidence: 'high' | 'medium' | 'low'
   }>
   risks: string[]
+  materialRisks?: ReportMaterialRisk[]
   nextQuestions: string[]
+  decisionPack?: {
+    recommendation: 'approve' | 'validate' | 'defer'
+    rationale: string
+    quantifiedOutcome: {
+      currency: string
+      annualValueLow: number | null
+      annualValueBase: number | null
+      annualValueHigh: number | null
+      investmentLow: number | null
+      investmentBase: number | null
+      investmentHigh: number | null
+      paybackMonthsLow: number | null
+      paybackMonthsBase: number | null
+      paybackMonthsHigh: number | null
+    }
+    preparationTasks: Array<{ task: string; owner: string; status: string; dueDate: string }>
+    solutionPathway: string
+    risksControls: Array<{ risk: string; control: string }>
+    nextActions: string[]
+    decisionAsks: string[]
+    confidence: 'high' | 'medium' | 'low'
+    provenance: string[]
+  }
+}
+
+export interface ReportBaseline {
+  id?: string | null
+  name?: string
+  industry?: string
+  employeeCount?: number | null
+  profileVersion?: number | null
+  updatedAt?: string | null
+  profileSummary: string
+  operatingModel: string
+  primaryLocation: string
+  annualRevenueBand: string
+  technologyLandscape: string
+  strategicPriorities: string[]
+  businessConstraints: string[]
+  microsoftContext: Record<string, unknown>
+  aiMaturity: number | null
+  dataMaturity: number | null
+  automationMaturity: number | null
+  governanceMaturity: number | null
+  maturityNotes: string
+}
+
+export interface ReportValueRange {
+  title: string
+  currency: string
+  annualValue: number | null
+  annualValueLow?: number | null
+  annualValueBase?: number | null
+  annualValueHigh?: number | null
+  investmentRequired: number | null
+  investmentRequiredLow?: number | null
+  investmentRequiredBase?: number | null
+  investmentRequiredHigh?: number | null
+  paybackMonths: number | null
+  valueConfidence: string
+  valueValidated: boolean
+  ownerUserId?: string | null
+  validationCoverage?: { total: number; confirmed: number; percent: number }
+  assumptions: string[]
+  valueFormula?: string
+  valueSource?: string
+  valueDriverInputs?: Record<string, unknown>
+  explicitRanges: Array<{
+    fieldPath: string
+    claimedValue: number
+    unit: string
+    lowerBound: number | null
+    upperBound: number | null
+    validationStatus: string
+  }>
+}
+
+export interface ReportSolutionDetail {
+  title: string
+  priorityBand: string
+  microsoftSolutionArea: string
+  microsoftProducts: string[]
+  microsoftCapability: string
+  solutionRationale: string
+  solutionConfidence: string
+  solutionArchitecture: string
+  solutionPrerequisites: string[]
+  solutionControls: string[]
+  licensingConsiderations: string
+  implementationConsiderations: string
+  pilotPlan: string
+  leadershipRationale: string
+  implementationSteps: string[]
+}
+
+export interface ReportMaterialRisk {
+  id: string
+  title: string
+  description: string
+  impact: string
+  likelihood: 'low' | 'medium' | 'high'
+  severity: 'low' | 'medium' | 'high'
+  mitigation: string
+  ownerUserId: string | null
+  evidenceReferences: string[]
+  status: 'open' | 'blocked' | 'closed'
+}
+
+export interface ReportEvidenceEntry {
+  subjectType: string
+  opportunityId: string | null
+  question: string
+  response: string
+  outcome: string
+  status: string
+  evidenceType: string
+  sourceReference: string
+  sourceArtifactId?: string | null
+  confidence: string
+  provenance: string
+  observedOn: string | null
+}
+
+export interface ReportSourceArtifact {
+  id: string
+  kind: string
+  title: string
+  uri: string
+  version: number | null
+  capturedAt: string | null
+}
+export interface ReportCollaborationNote {
+  body: string
+  status: string
+}
+
+export interface ReportDecision {
+  opportunityId: string | null
+  question: string
+  response: string
+  outcome: string
+  status: string
+  confidence: string
+}
+
+export interface ReportRoadmapSummaryItem {
+  id: string
+  title: string
+  stage: string
+  sequence: number
+  status: string
+  ownerAssigned: boolean
+  targetDate: string | null
+  expectedValue: number | null
+  currency: string
+  dependencyCount: number
+  successMeasures: string[]
+  risks: string[]
+  dependencyIds: string[]
+}
+
+export interface ReportContext {
+  baseline: ReportBaseline
+  decisionRoomMetrics: {
+    opportunitiesTotal: number
+    opportunitiesByStatus: Record<string, number>
+    validatedOpportunities: number
+    approvedOpportunities: number
+    totalAnnualValue: number
+    totalAnnualValueLow?: number
+    totalAnnualValueBase?: number
+    totalAnnualValueHigh?: number
+    totalInvestmentRequired: number
+    totalInvestmentRequiredLow?: number
+    totalInvestmentRequiredBase?: number
+    totalInvestmentRequiredHigh?: number
+    evidenceTotal: number
+    evidenceConfirmed: number
+    evidenceOpen: number
+    roadmapTotal: number
+    roadmapReady: number
+  }
+  valueRanges: ReportValueRange[]
+  solutionDetail: ReportSolutionDetail[]
+  materialRisks: ReportMaterialRisk[]
+  evidenceGaps: Array<{
+    subjectType: string
+    opportunityId: string | null
+    question: string
+    response: string
+    outcome: string
+  }>
+  evidenceAppendix: ReportEvidenceEntry[]
+  sourceArtifacts: ReportSourceArtifact[]
+  collaborationNotes: ReportCollaborationNote[]
+  decisions: ReportDecision[]
+  roadmapReadiness: {
+    total: number
+    ready: number
+    inProgress: number
+    blocked: number
+    complete: number
+    readinessPercent: number
+    gaps: Array<{ id: string; title: string; status: string; missing: string[] }>
+  }
+  roadmapSummary: ReportRoadmapSummaryItem[]
+  decisionReadiness?: {
+    ready: boolean
+    blockers: string[]
+    gates: Array<{ id: string; label: string; passed: boolean; detail: string }>
+  }
+  staleDependencyWarnings: Array<{
+    dependentType: string
+    dependentId: string
+    dependsOnType: string
+    dependsOnId: string
+    staleSince: string | null
+    warning: string
+  }>
+}
+
+export interface ReportModelAttempt {
+  model: string
+  ok: boolean
+  error?: string
+}
+
+export interface SharedReportSections extends AdvisorResult {
+  reportContext?: ReportContext
+  generatedWithFallback?: boolean
+  modelAttempts?: ReportModelAttempt[]
 }
 
 export interface SharedReport {
@@ -216,8 +539,13 @@ export interface SharedReport {
   assessmentName?: string
   title: string
   status: 'draft' | 'final'
-  sections: AdvisorResult
+  sections: SharedReportSections
   sourceVersion: number
+  profileVersion?: number
+  sourceUpdatedAt?: string
+  currentProfileVersion?: number
+  currentSourceUpdatedAt?: string
+  isFresh?: boolean
   model: string | null
   version: number
   generatedBy?: string

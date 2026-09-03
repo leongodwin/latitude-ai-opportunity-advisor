@@ -3,6 +3,7 @@ export type ViewId =
   | 'assessment'
   | 'process'
   | 'portfolio'
+  | 'decision'
   | 'value'
   | 'roadmap'
   | 'report'

@@ -12,12 +12,62 @@ import {
 import { ApiError, apiRequest } from '../lib/api'
 import type { SharedAssessment, SharedReport } from './types'
 
+function formatMaturity(value: number | null) {
+  return value === null ? 'Not assessed' : value.toFixed(1)
+}
+
+function formatOutcome(
+  low: number | null | undefined,
+  base: number | null | undefined,
+  high: number | null | undefined,
+  currency: string,
+  suffix = '',
+) {
+  const values = [low, base, high].filter((value): value is number => value !== null && value !== undefined)
+  if (!values.length) return 'Not quantified'
+  const format = (value: number) => `${currency ? `${currency} ` : ''}${Math.round(value).toLocaleString('en-GB')}`
+  if (values.length === 1) return `${format(values[0])}${suffix}`
+  return `${format(low ?? values[0])}–${format(high ?? base ?? values[values.length - 1])}${suffix}`
+}
+
+async function boundedRequest<T>(path: string, options: RequestInit, timeoutMs = 40_000): Promise<T> {
+  let timer: number | undefined
+  try {
+    return await Promise.race([
+      apiRequest<T>(path, options),
+      new Promise<T>((_, reject) => {
+        timer = window.setTimeout(() => reject(new Error('Report generation timed out. The draft can be retried; no report was saved by the browser.')), timeoutMs)
+      }),
+    ])
+  } finally {
+    if (timer !== undefined) window.clearTimeout(timer)
+  }
+}
+
 interface SharedReportsProps {
   organisationId: string
   organisationName: string
   assessment: SharedAssessment
   canGenerate: boolean
   onNotify: (message: string) => void
+}
+interface PreparationTask {
+  id: string
+  task: string
+  ownerUserId: string | null
+  ownerLabel: string
+  status: 'open' | 'in_progress' | 'blocked' | 'complete' | 'cancelled'
+  dueDate: string | null
+  version: number
+}
+interface DecisionAsk {
+  id: string
+  ask: string
+  ownerUserId: string | null
+  ownerLabel: string
+  status: 'open' | 'decided' | 'deferred' | 'cancelled'
+  dueDate: string | null
+  version: number
 }
 
 export function SharedReports({
@@ -37,13 +87,18 @@ export function SharedReports({
   const [loading, setLoading] = useState(true)
   const [generating, setGenerating] = useState(false)
   const [error, setError] = useState<string | null>(null)
+  const [preparationTasks, setPreparationTasks] = useState<PreparationTask[]>([])
+  const [decisionAsks, setDecisionAsks] = useState<DecisionAsk[]>([])
 
   const loadReports = useCallback(async () => {
     setLoading(true)
     try {
-      const result = await apiRequest<{ reports: SharedReport[] }>(
-        `/api/organisations/${organisationId}/reports`,
-      )
+      const [result, preparation] = await Promise.all([
+        apiRequest<{ reports: SharedReport[] }>(`/api/organisations/${organisationId}/reports`),
+        apiRequest<{ tasks: PreparationTask[]; decisionAsks: DecisionAsk[] }>(
+          `/api/organisations/${organisationId}/assessments/${assessment.id}/preparation`,
+        ),
+      ])
       const assessmentReports = result.reports.filter(
         (report) => report.assessmentId === assessment.id,
       )
@@ -53,6 +108,8 @@ export function SharedReports({
           ? current
           : assessmentReports[0]?.id ?? null,
       )
+      setPreparationTasks(preparation.tasks)
+      setDecisionAsks(preparation.decisionAsks)
       setError(null)
     } catch (loadError) {
       setError(
@@ -74,13 +131,64 @@ export function SharedReports({
     () => reports.find((report) => report.id === selectedId) ?? null,
     [reports, selectedId],
   )
+  const decisionPack = selected?.sections.decisionPack
+    ? {
+        ...selected.sections.decisionPack,
+        provenance: selected.sections.decisionPack.provenance ?? [],
+        nextActions: selected.sections.decisionPack.nextActions ?? [],
+        decisionAsks: selected.sections.decisionPack.decisionAsks ?? [],
+        preparationTasks: selected.sections.decisionPack.preparationTasks ?? [],
+        risksControls: selected.sections.decisionPack.risksControls ?? [],
+        quantifiedOutcome: {
+          ...selected.sections.decisionPack.quantifiedOutcome,
+        },
+      }
+    : null
+  const recommendations = (selected?.sections.recommendations ?? []).map((item) => ({
+    ...item,
+    evidence: item.evidence ?? [],
+  }))
+  const risks = selected?.sections.risks ?? []
+  const nextQuestions = selected?.sections.nextQuestions ?? []
+  const materialRisks = selected?.sections.materialRisks ?? []
+  const reportContext = selected?.sections.reportContext
+    ? {
+        ...selected.sections.reportContext,
+        baseline: {
+          ...selected.sections.reportContext.baseline,
+          strategicPriorities:
+            selected.sections.reportContext.baseline.strategicPriorities ?? [],
+          businessConstraints:
+            selected.sections.reportContext.baseline.businessConstraints ?? [],
+          microsoftContext:
+            selected.sections.reportContext.baseline.microsoftContext ?? {},
+        },
+        solutionDetail: (selected.sections.reportContext.solutionDetail ?? []).map((detail) => ({
+          ...detail,
+          microsoftProducts: detail.microsoftProducts ?? [],
+          solutionPrerequisites: detail.solutionPrerequisites ?? [],
+          solutionControls: detail.solutionControls ?? [],
+        })),
+        valueRanges: selected.sections.reportContext.valueRanges ?? [],
+        roadmapSummary: (selected.sections.reportContext.roadmapSummary ?? []).map((item) => ({
+          ...item,
+          successMeasures: item.successMeasures ?? [],
+        })),
+        decisions: selected.sections.reportContext.decisions ?? [],
+        evidenceAppendix: selected.sections.reportContext.evidenceAppendix ?? [],
+        decisionReadiness: selected.sections.reportContext.decisionReadiness,
+      }
+    : null
+  const sourceArtifacts = reportContext?.sourceArtifacts ?? []
+  const collaborationNotes = reportContext?.collaborationNotes ?? []
+  const microsoftContext = reportContext?.baseline.microsoftContext ?? {}
 
   const generateReport = async (event: React.FormEvent) => {
     event.preventDefault()
     setGenerating(true)
     setError(null)
     try {
-      const result = await apiRequest<{ report: SharedReport }>(
+      const result = await boundedRequest<{ report: SharedReport }>(
         `/api/organisations/${organisationId}/reports`,
         {
           method: 'POST',
@@ -131,6 +239,37 @@ export function SharedReports({
           ? finaliseError.message
           : 'The report could not be finalised',
       )
+    }
+
+  }
+
+  const updatePreparationTask = async (
+    task: PreparationTask,
+    changes: Partial<Pick<PreparationTask, 'status' | 'ownerLabel' | 'dueDate'>>,
+  ) => {
+    try {
+      const result = await apiRequest<{ task: PreparationTask }>(
+        `/api/organisations/${organisationId}/assessments/${assessment.id}/preparation-tasks/${task.id}`,
+        { method: 'PATCH', body: JSON.stringify({ ...changes, expectedVersion: task.version }) },
+      )
+      setPreparationTasks((current) => current.map((item) => item.id === task.id ? result.task : item))
+    } catch (updateError) {
+      setError(updateError instanceof Error ? updateError.message : 'Preparation task could not be updated')
+    }
+  }
+
+  const updateDecisionAsk = async (
+    ask: DecisionAsk,
+    changes: Partial<Pick<DecisionAsk, 'status' | 'ownerLabel' | 'dueDate'>>,
+  ) => {
+    try {
+      const result = await apiRequest<{ decisionAsk: DecisionAsk }>(
+        `/api/organisations/${organisationId}/assessments/${assessment.id}/decision-asks/${ask.id}`,
+        { method: 'PATCH', body: JSON.stringify({ ...changes, expectedVersion: ask.version }) },
+      )
+      setDecisionAsks((current) => current.map((item) => item.id === ask.id ? result.decisionAsk : item))
+    } catch (updateError) {
+      setError(updateError instanceof Error ? updateError.message : 'Decision ask could not be updated')
     }
   }
 
@@ -233,6 +372,7 @@ export function SharedReports({
                   <strong>{report.title}</strong>
                   <small>
                     {report.status} · assessment v{report.sourceVersion}
+                    {report.isFresh === false ? ' · stale' : ' · current'}
                   </small>
                 </span>
                 <em>v{report.version}</em>
@@ -267,10 +407,33 @@ export function SharedReports({
                 <div>
                   <span>Status<strong>{selected.status}</strong></span>
                   <span>Evidence source<strong>Assessment v{selected.sourceVersion}</strong></span>
+                  <span>Profile<strong>v{selected.profileVersion ?? reportContext?.baseline.profileVersion ?? '—'}</strong></span>
                   <span>Model route<strong>{selected.model ?? 'Not recorded'}</strong></span>
                 </div>
               </div>
             </header>
+
+            {selected.isFresh === false && (
+              <div className="report-fallback-notice" role="status">
+                <CircleAlert size={15} />
+                <span>This snapshot is stale: the assessment or organisation profile has changed since it was generated. Generate a new snapshot before finalising.</span>
+              </div>
+            )}
+
+            {(selected.sections.generatedWithFallback || selected.model === 'deterministic-fallback') && (
+              <div className="report-fallback-notice" role="status">
+                <CircleAlert size={15} />
+                <span>
+                  AI synthesis was unavailable when this report was generated. Every statement
+                  was assembled directly from persisted assessment records instead.
+                  {!!selected.sections.modelAttempts?.length && (
+                    <>
+                      {' '}Tried: {selected.sections.modelAttempts.map((attempt) => `${attempt.model}${attempt.error ? ` (${attempt.error})` : ''}`).join('; ')}.
+                    </>
+                  )}
+                </span>
+              </div>
+            )}
 
             <section className="report-section executive-summary">
               <div className="report-section-heading">
@@ -281,15 +444,15 @@ export function SharedReports({
               <p className="report-lead">{selected.sections.executiveSummary}</p>
               <div className="report-finding-band">
                 <div>
-                  <strong>{selected.sections.recommendations.length}</strong>
+                  <strong>{recommendations.length}</strong>
                   <span>recommendations</span>
                 </div>
                 <div>
-                  <strong>{selected.sections.risks.length}</strong>
+                  <strong>{risks.length}</strong>
                   <span>material risks</span>
                 </div>
                 <div>
-                  <strong>{selected.sections.nextQuestions.length}</strong>
+                  <strong>{nextQuestions.length}</strong>
                   <span>next questions</span>
                 </div>
                 <div>
@@ -299,6 +462,34 @@ export function SharedReports({
               </div>
             </section>
 
+            {decisionPack && (
+              <section className="report-section report-decision-pack">
+                <div className="report-section-heading">
+                  <span>DECISION PACK</span>
+                  <small>{decisionPack.confidence} confidence · {decisionPack.provenance[0]}</small>
+                </div>
+                <h2>Recommendation: {decisionPack.recommendation}</h2>
+                <p className="report-lead">{decisionPack.rationale}</p>
+                <div className="report-finding-band">
+                  <div><strong>{formatOutcome(decisionPack.quantifiedOutcome.annualValueLow, decisionPack.quantifiedOutcome.annualValueBase, decisionPack.quantifiedOutcome.annualValueHigh, decisionPack.quantifiedOutcome.currency)}</strong><span>annual outcome range</span></div>
+                  <div><strong>{formatOutcome(decisionPack.quantifiedOutcome.investmentLow, decisionPack.quantifiedOutcome.investmentBase, decisionPack.quantifiedOutcome.investmentHigh, decisionPack.quantifiedOutcome.currency)}</strong><span>investment range</span></div>
+                  <div><strong>{formatOutcome(decisionPack.quantifiedOutcome.paybackMonthsLow, decisionPack.quantifiedOutcome.paybackMonthsBase, decisionPack.quantifiedOutcome.paybackMonthsHigh, '', ' mo')}</strong><span>payback range</span></div>
+                  <div><strong>{decisionPack.preparationTasks.length}</strong><span>preparation tasks</span></div>
+                  <div><strong>{decisionPack.decisionAsks.length}</strong><span>decision asks</span></div>
+                </div>
+                <div className="report-pack-grid">
+                  <div><h3>Explicit decision asks</h3><ol>{(decisionAsks.length ? decisionAsks.map((item) => item.ask) : decisionPack.decisionAsks).map((ask, index) => {
+                    const record = decisionAsks[index]
+                    return <li key={ask}>{ask}{record && <><input defaultValue={record.ownerLabel} placeholder="Owner" onBlur={(event) => void updateDecisionAsk(record, { ownerLabel: event.currentTarget.value })} aria-label={`Decision ask owner: ${ask}`} /><select value={record.status} onChange={(event) => void updateDecisionAsk(record, { status: event.target.value as DecisionAsk['status'] })} aria-label={`Decision ask status: ${ask}`}><option value="open">Open</option><option value="decided">Decided</option><option value="deferred">Deferred</option><option value="cancelled">Cancelled</option></select><input type="date" defaultValue={record.dueDate ?? ''} onBlur={(event) => void updateDecisionAsk(record, { dueDate: event.currentTarget.value || null })} aria-label={`Decision ask due date: ${ask}`} /></>}</li>
+                  })}</ol></div>
+                  <div><h3>Preparation checklist</h3><ul>{(preparationTasks.length ? preparationTasks : decisionPack.preparationTasks).length ? (preparationTasks.length ? preparationTasks.map((item) => <li key={item.id}><strong>{item.task}</strong> <small><input defaultValue={item.ownerLabel} placeholder="Owner" onBlur={(event) => void updatePreparationTask(item, { ownerLabel: event.currentTarget.value })} aria-label={`Preparation task owner: ${item.task}`} /> · <select value={item.status} onChange={(event) => void updatePreparationTask(item, { status: event.target.value as PreparationTask['status'] })} aria-label={`Preparation task status: ${item.task}`}><option value="open">Open</option><option value="in_progress">In progress</option><option value="blocked">Blocked</option><option value="complete">Complete</option><option value="cancelled">Cancelled</option></select> · <input type="date" defaultValue={item.dueDate ?? ''} onBlur={(event) => void updatePreparationTask(item, { dueDate: event.currentTarget.value || null })} aria-label={`Preparation task due date: ${item.task}`} /></small></li>) : decisionPack.preparationTasks.map((item) => <li key={`${item.task}-${item.owner}`}><strong>{item.task}</strong> <small>{item.owner || 'Owner to assign'} · {item.status} · {item.dueDate || 'Due date to assign'}</small></li>)) : <li>No preparation tasks are recorded.</li>}</ul></div>
+                  <div><h3>Solution pathway</h3><p>{decisionPack.solutionPathway || 'No solution pathway is recorded.'}</p></div>
+                  <div><h3>Risks and controls</h3><ul>{decisionPack.risksControls.length ? decisionPack.risksControls.map((item) => <li key={item.risk}><strong>{item.risk}</strong><small>Control: {item.control || 'To confirm'}</small></li>) : <li>No risks and controls are recorded.</li>}</ul></div>
+                  <div><h3>Next actions</h3><ul>{decisionPack.nextActions.map((action) => <li key={action}>{action}</li>)}</ul></div>
+                </div>
+              </section>
+            )}
+
             <section className="report-section report-opportunities">
               <div className="report-section-heading">
                 <span>RECOMMENDATIONS</span>
@@ -306,7 +497,7 @@ export function SharedReports({
               </div>
               <h2>Priorities remain bounded by the evidence</h2>
               <div className="report-opportunity-list">
-                {selected.sections.recommendations.map((item, index) => (
+                {recommendations.map((item, index) => (
                   <div key={`${item.title}-${index}`}>
                     <span className="report-rank">{index + 1}</span>
                     <span>
@@ -326,23 +517,213 @@ export function SharedReports({
             <section className="report-section report-decisions">
               <div>
                 <h3>Material risks</h3>
-                {selected.sections.risks.length ? (
+                {materialRisks.length ? (
                   <ol>
-                    {selected.sections.risks.map((risk) => <li key={risk}>{risk}</li>)}
+                    {materialRisks.map((risk) => (
+                      <li key={risk.id}><strong>{risk.title}</strong> <small>{risk.severity} severity · {risk.likelihood} likelihood</small><p>{risk.description} <strong>Impact:</strong> {risk.impact} <strong>Mitigation:</strong> {risk.mitigation}</p></li>
+                    ))}
+                  </ol>
+                ) : risks.length ? (
+                  <ol>
+                    {risks.map((risk) => <li key={risk}>{risk}</li>)}
                   </ol>
                 ) : <p>No risks were asserted by the available evidence.</p>}
               </div>
               <div>
                 <h3>Questions before approval</h3>
-                {selected.sections.nextQuestions.length ? (
+                {nextQuestions.length ? (
                   <ol>
-                    {selected.sections.nextQuestions.map((question) => (
+                    {nextQuestions.map((question) => (
                       <li key={question}>{question}</li>
                     ))}
                   </ol>
                 ) : <p>No further questions were generated.</p>}
               </div>
             </section>
+
+            {reportContext && (
+              <>
+                <section className="report-section report-baseline">
+                  <div className="report-section-heading">
+                    <span>BASELINE</span>
+                    <small>ORGANISATION CONTEXT</small>
+                  </div>
+                  <h2>What we knew about the organisation at generation time</h2>
+                  <p className="report-lead">
+                    {reportContext.baseline.profileSummary || 'No organisation profile summary has been recorded yet.'}
+                  </p>
+                  <div className="report-finding-band">
+                    <div><strong>{formatMaturity(reportContext.baseline.aiMaturity)}</strong><span>AI maturity</span></div>
+                    <div><strong>{formatMaturity(reportContext.baseline.dataMaturity)}</strong><span>Data maturity</span></div>
+                    <div><strong>{formatMaturity(reportContext.baseline.automationMaturity)}</strong><span>Automation maturity</span></div>
+                    <div><strong>{formatMaturity(reportContext.baseline.governanceMaturity)}</strong><span>Governance maturity</span></div>
+                  </div>
+                  {reportContext.baseline.strategicPriorities.length > 0 && (
+                    <p className="report-appendix-meta">
+                      Strategic priorities: {reportContext.baseline.strategicPriorities.join(', ')}
+                    </p>
+                  )}
+                  {reportContext.baseline.businessConstraints.length > 0 && (
+                    <p className="report-appendix-meta">
+                      Constraints: {reportContext.baseline.businessConstraints.join(', ')}
+                    </p>
+                  )}
+                  {(reportContext.baseline.operatingModel || reportContext.baseline.technologyLandscape) && (
+                    <p className="report-appendix-meta">
+                      {reportContext.baseline.operatingModel && `Operating model: ${reportContext.baseline.operatingModel}. `}
+                      {reportContext.baseline.technologyLandscape && `Technology landscape: ${reportContext.baseline.technologyLandscape}.`}
+                    </p>
+                  )}
+                  {Object.keys(microsoftContext).length > 0 && (
+                    <p className="report-appendix-meta">
+                      Microsoft context: {Object.entries(microsoftContext).map(([key, value]) => `${key}: ${String(value)}`).join(' · ')}
+                    </p>
+                  )}
+                </section>
+
+                <section className="report-section report-solution-detail">
+                  <div className="report-section-heading">
+                    <span>MICROSOFT SOLUTION DETAIL</span>
+                    <small>ARCHITECTURE / CONTROLS / PILOT</small>
+                  </div>
+                  <h2>How each recommendation would actually be implemented</h2>
+                  {reportContext.solutionDetail.length ? (
+                    <div className="report-solution-list">
+                      {reportContext.solutionDetail.map((detail) => (
+                        <article key={detail.title} className="report-solution-card">
+                          <header>
+                            <strong>{detail.title}</strong>
+                            <small>{detail.microsoftSolutionArea || 'Solution area not mapped'}</small>
+                          </header>
+                          {detail.microsoftProducts.length > 0 && (
+                            <p className="report-appendix-meta">Products: {detail.microsoftProducts.join(', ')}</p>
+                          )}
+                          {detail.solutionArchitecture && <p>{detail.solutionArchitecture}</p>}
+                          <div className="report-solution-grid">
+                            {detail.solutionPrerequisites.length > 0 && (
+                              <div><h4>Prerequisites</h4><ul>{detail.solutionPrerequisites.map((item) => <li key={item}>{item}</li>)}</ul></div>
+                            )}
+                            {detail.solutionControls.length > 0 && (
+                              <div><h4>Controls</h4><ul>{detail.solutionControls.map((item) => <li key={item}>{item}</li>)}</ul></div>
+                            )}
+                          </div>
+                          {detail.licensingConsiderations && <p><strong>Licensing:</strong> {detail.licensingConsiderations}</p>}
+                          {detail.implementationConsiderations && <p><strong>Implementation:</strong> {detail.implementationConsiderations}</p>}
+                          {detail.pilotPlan && <p><strong>Pilot plan:</strong> {detail.pilotPlan}</p>}
+                          {detail.leadershipRationale && <p><strong>Why leadership should care:</strong> {detail.leadershipRationale}</p>}
+                        </article>
+                      ))}
+                    </div>
+                  ) : <p>No opportunity yet has a Microsoft solution mapped.</p>}
+                </section>
+
+                <section className="report-section report-value-ranges">
+                  <div className="report-section-heading">
+                    <span>VALUE RANGE</span>
+                    <small>LOW / BASE / HIGH</small>
+                  </div>
+                  <h2>Value is a range of evidence, not a single promise</h2>
+                  {reportContext.valueRanges.length ? (
+                    <div className="report-ledger">
+                      {reportContext.valueRanges.map((range) => (
+                        <div key={range.title} className="report-ledger-row">
+                          <span><strong>{range.title}</strong><small>{range.valueConfidence} confidence · {range.valueValidated ? 'validated' : 'not yet validated'}</small></span>
+                          <span>{formatOutcome(range.annualValueLow, range.annualValueBase ?? range.annualValue, range.annualValueHigh, range.currency, '/yr')}</span>
+                          <span>{range.validationCoverage ? `${range.validationCoverage.confirmed}/${range.validationCoverage.total} validations confirmed` : range.paybackMonths !== null ? `${range.paybackMonths} mo payback` : 'Payback unknown'}<small>{range.valueSource || 'Source not recorded'}{range.valueFormula ? ` · ${range.valueFormula}` : ''}</small></span>
+                        </div>
+                      ))}
+                    </div>
+                  ) : <p>No opportunity yet has a quantified value.</p>}
+                </section>
+
+                {reportContext.decisionReadiness && (
+                  <section className="report-section report-readiness">
+                    <div className="report-section-heading">
+                      <span>READINESS GATES</span>
+                      <small>{reportContext.decisionReadiness.ready ? 'APPROVAL READY' : `${reportContext.decisionReadiness.blockers.length} OPEN`}</small>
+                    </div>
+                    <h2>What must be true before approval</h2>
+                    <div className="report-ledger">
+                      {reportContext.decisionReadiness.gates.map((gate) => (
+                        <div key={gate.id} className="report-ledger-row">
+                          <span><strong>{gate.passed ? '✓' : '!'}</strong><small>{gate.label}</small></span>
+                          <span>{gate.detail}</span>
+                        </div>
+                      ))}
+                    </div>
+                  </section>
+                )}
+
+                <section className="report-section report-roadmap">
+                  <div className="report-section-heading">
+                    <span>ROADMAP</span>
+                    <small>{reportContext.roadmapReadiness.readinessPercent}% READY</small>
+                  </div>
+                  <h2>Sequencing and readiness</h2>
+                  {reportContext.roadmapSummary.length ? (
+                    <div className="report-ledger">
+                      {reportContext.roadmapSummary.map((item) => (
+                        <div key={item.id} className="report-ledger-row">
+                          <span><strong>{item.title}</strong><small>#{item.sequence} · {item.stage.replaceAll('_', ' ') || 'Stage not set'}</small></span>
+                          <span>{item.status.replaceAll('_', ' ')}{item.targetDate ? ` · ${item.targetDate}` : ' · No target date'}</span>
+                          <span>{item.ownerAssigned ? 'Owner assigned' : 'No owner assigned'} · {item.successMeasures.length ? `${item.successMeasures.length} measures` : 'No measures'}</span>
+                        </div>
+                      ))}
+                    </div>
+                  ) : <p>No roadmap initiatives have been recorded yet.</p>}
+                </section>
+
+                <section className="report-section report-decisions-log">
+                  <div className="report-section-heading">
+                    <span>DECISIONS</span>
+                    <small>LEADERSHIP RECORD</small>
+                  </div>
+                  <h2>Decisions already made on the record</h2>
+                  {reportContext.decisions.length ? (
+                    <ol>
+                      {reportContext.decisions.map((decision, index) => (
+                        <li key={`${decision.question}-${index}`}>
+                          <strong>{decision.question}:</strong> {decision.response} ({decision.outcome})
+                        </li>
+                      ))}
+                    </ol>
+                  ) : <p>No formal decisions have been recorded for this assessment yet.</p>}
+                </section>
+
+                <section className="report-section report-evidence-appendix">
+                  <div className="report-section-heading">
+                    <span>EVIDENCE APPENDIX</span>
+                    <small>{reportContext.evidenceAppendix.length} RECORDS</small>
+                  </div>
+                  <h2>Full evidence trail behind this report</h2>
+                  {reportContext.evidenceAppendix.length ? (
+                    <div className="report-ledger report-evidence-ledger">
+                      {reportContext.evidenceAppendix.map((item, index) => (
+                        <div key={`${item.question}-${index}`} className="report-ledger-row">
+                          <span><strong>{item.subjectType}</strong><small>{item.evidenceType} · {item.confidence} confidence · {item.sourceArtifactId ? 'registered source' : 'source reference only'}</small></span>
+                          <span>{item.question || item.response}</span>
+                          <span>{item.outcome}</span>
+                        </div>
+                      ))}
+                    </div>
+                  ) : <p>No evidence has been recorded for this assessment yet.</p>}
+                  {sourceArtifacts.length > 0 && (
+                    <div className="report-source-register">
+                      <h3>Source register</h3>
+                      <ul>{sourceArtifacts.map((artifact) => (
+                        <li key={artifact.id}><strong>{artifact.title}</strong> <small>{artifact.kind.replaceAll('_', ' ')} · v{artifact.version ?? '—'}{artifact.uri ? ` · ${artifact.uri}` : ''}</small></li>
+                      ))}</ul>
+                    </div>
+                  )}
+                  {collaborationNotes.length > 0 && (
+                    <div className="report-source-register">
+                      <h3>Collaboration notes</h3>
+                      <ul>{collaborationNotes.map((note, index) => <li key={`${note.body}-${index}`}><strong>{note.status}</strong> · {note.body}</li>)}</ul>
+                    </div>
+                  )}
+                </section>
+              </>
+            )}
           </article>
         ) : (
           <section className="shared-report-placeholder">
@@ -365,7 +746,7 @@ export function SharedReports({
               ? 'Final report'
               : 'Draft awaiting human approval'}
           </span>
-          {selected.status === 'draft' && canGenerate && (
+          {selected.status === 'draft' && canGenerate && selected.isFresh !== false && (
             <button className="secondary-button" onClick={() => void finaliseReport()}>
               Mark final
             </button>

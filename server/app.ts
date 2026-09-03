@@ -16,6 +16,7 @@ import { integrationRouter } from './routes/integrations'
 import { knowledgeRouter } from './routes/knowledge'
 import { organisationRouter } from './routes/organisations'
 import { reportRouter } from './routes/reports'
+import { trustRouter } from './routes/trust'
 
 export function createApp() {
   const app = express()
@@ -73,6 +74,7 @@ export function createApp() {
   app.use('/api', advisorRouter)
   app.use('/api', reportRouter)
   app.use('/api', integrationRouter)
+  app.use('/api', trustRouter)
 
   app.use('/api/*path', (_request, response) => {
     response.status(404).json({

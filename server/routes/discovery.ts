@@ -4,6 +4,7 @@ import { z } from 'zod'
 import { pool, withTransaction } from '../db'
 import { AppError } from '../lib/errors'
 import { asyncHandler } from '../lib/http'
+import { buildOpportunityStarterPack } from '../lib/opportunity-starter-pack'
 import { authenticate } from '../middleware/auth'
 import { requireOrganisationRole } from '../services/authorisation'
 import {
@@ -152,6 +153,110 @@ router.get(
       [organisationId, assessmentId],
     )
     response.json({ items: result.rows })
+  }),
+)
+
+router.get(
+  '/organisations/:organisationId/assessments/:assessmentId/discovery/:discoveryItemId/opportunity-starter-pack',
+  asyncHandler(async (request, response) => {
+    const organisationId = uuidSchema.parse(request.params.organisationId)
+    const assessmentId = uuidSchema.parse(request.params.assessmentId)
+    const discoveryItemId = uuidSchema.parse(request.params.discoveryItemId)
+    const auth = (request as AuthenticatedRequest).auth
+    await assertAssessmentAccess(
+      organisationId,
+      assessmentId,
+      auth.user.id,
+      writableRoles,
+    )
+    const discovery = await pool.query<{
+      name: string
+      description: string
+      pattern: string
+      opportunity_type: 'AI' | 'Automation' | 'AI + Automation' | null
+      suggested_question: string
+    }>(
+      `SELECT name, description, pattern, opportunity_type, suggested_question
+       FROM assessment_discovery_items
+       WHERE id = $1 AND organisation_id = $2 AND assessment_id = $3
+         AND kind = 'use_case' AND status = 'selected'`,
+      [discoveryItemId, organisationId, assessmentId],
+    )
+    if (!discovery.rowCount) {
+      throw new AppError(
+        400,
+        'invalid_discovery_item',
+        'A selected discovery use case is required',
+      )
+    }
+    const source = discovery.rows[0]
+    const draft = buildOpportunityStarterPack({
+      name: source.name,
+      description: source.description,
+      pattern: source.pattern,
+      opportunityType: source.opportunity_type,
+      suggestedQuestion: source.suggested_question,
+    })
+    response.json({ draft })
+  }),
+)
+
+const bulkStarterPackSchema = z.object({
+  discoveryItemIds: z.array(uuidSchema).min(1).max(50),
+})
+
+router.post(
+  '/organisations/:organisationId/assessments/:assessmentId/discovery/opportunity-starter-packs/bulk',
+  asyncHandler(async (request, response) => {
+    const organisationId = uuidSchema.parse(request.params.organisationId)
+    const assessmentId = uuidSchema.parse(request.params.assessmentId)
+    const input = bulkStarterPackSchema.parse(request.body)
+    const auth = (request as AuthenticatedRequest).auth
+    await assertAssessmentAccess(
+      organisationId,
+      assessmentId,
+      auth.user.id,
+      writableRoles,
+    )
+    const discoveryItems = await pool.query<{
+      id: string
+      name: string
+      description: string
+      pattern: string
+      opportunity_type: 'AI' | 'Automation' | 'AI + Automation' | null
+      suggested_question: string
+    }>(
+      `SELECT id, name, description, pattern, opportunity_type, suggested_question
+       FROM assessment_discovery_items
+       WHERE organisation_id = $1 AND assessment_id = $2
+         AND kind = 'use_case' AND status = 'selected'
+         AND id = ANY($3::uuid[])`,
+      [organisationId, assessmentId, input.discoveryItemIds],
+    )
+    const found = new Map(discoveryItems.rows.map((row) => [row.id, row]))
+    const drafts = input.discoveryItemIds
+      .filter((id) => found.has(id))
+      .map((discoveryItemId) => {
+        const source = found.get(discoveryItemId)!
+        return {
+          discoveryItemId,
+          name: source.name,
+          draft: buildOpportunityStarterPack({
+            name: source.name,
+            description: source.description,
+            pattern: source.pattern,
+            opportunityType: source.opportunity_type,
+            suggestedQuestion: source.suggested_question,
+          }),
+        }
+      })
+    const skipped = input.discoveryItemIds
+      .filter((id) => !found.has(id))
+      .map((discoveryItemId) => ({
+        discoveryItemId,
+        reason: 'This discovery item is not a currently selected use case',
+      }))
+    response.json({ drafts, skipped })
   }),
 )
 

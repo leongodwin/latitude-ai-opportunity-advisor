@@ -23,6 +23,8 @@ const configSchema = z
     OPENROUTER_API_KEY: z.string().min(20).optional(),
     OPENROUTER_MODEL: z.string().min(2).optional(),
     OPENROUTER_FALLBACK_MODELS: z.string().optional(),
+    OPENROUTER_TIMEOUT_MS: z.coerce.number().int().min(1000).max(45000).default(12000),
+    OPENROUTER_TOTAL_TIMEOUT_MS: z.coerce.number().int().min(1000).max(60000).default(30000),
   })
   .superRefine((value, context) => {
     if (value.NODE_ENV === 'production' && !value.APP_ORIGIN.startsWith('https://')) {
@@ -69,6 +71,8 @@ export const config = {
           .split(',')
           .map((model) => model.trim())
           .filter(Boolean),
+        timeoutMs: parsed.data.OPENROUTER_TIMEOUT_MS,
+        totalTimeoutMs: parsed.data.OPENROUTER_TOTAL_TIMEOUT_MS,
       }
     : null,
 }

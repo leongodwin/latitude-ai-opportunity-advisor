@@ -4,6 +4,7 @@ import { pool, withTransaction } from '../db'
 import { AppError } from '../lib/errors'
 import { asyncHandler } from '../lib/http'
 import { authenticate } from '../middleware/auth'
+import { planStarterPackActivities } from '../lib/process-starter-pack'
 import { requireOrganisationRole } from '../services/authorisation'
 import type { AuthenticatedRequest } from '../types'
 
@@ -26,6 +27,89 @@ const updateItemSchema = itemSchema.partial().extend({
   (value) => Object.keys(value).some((key) => key !== 'expectedVersion'),
   { message: 'At least one knowledge field must be updated' },
 )
+
+const starterPackActivitySchema = z.object({
+  name: z.string().trim().min(2).max(160),
+  description: z.string().trim().max(2000).default(''),
+})
+const createItemSchema = itemSchema.extend({
+  assessmentId: uuidSchema.optional(),
+})
+const processStarterPackSchema = z.object({
+  parentId: uuidSchema,
+  assessmentId: uuidSchema.optional(),
+  name: z.string().trim().min(2).max(160),
+  description: z.string().trim().max(2000).default(''),
+  metadata: z.record(z.string(), z.unknown()).default({}),
+  activities: z.array(starterPackActivitySchema).max(20).default([]),
+})
+
+async function validateAssessment(
+  organisationId: string,
+  assessmentId: string | undefined,
+) {
+  if (!assessmentId) return
+  const assessment = await pool.query(
+    `SELECT 1 FROM assessments WHERE id = $1 AND organisation_id = $2`,
+    [assessmentId, organisationId],
+  )
+  if (!assessment.rowCount) {
+    throw new AppError(400, 'invalid_assessment', 'Assessment not found')
+  }
+}
+
+async function linkKnowledgeItem(
+  client: { query: <R extends import('pg').QueryResultRow = import('pg').QueryResultRow>(text: string, values?: readonly unknown[]) => Promise<import('pg').QueryResult<R>> },
+  organisationId: string,
+  assessmentId: string | undefined,
+  knowledgeItemId: string,
+  userId: string,
+) {
+  if (!assessmentId) return
+  await client.query(
+    `INSERT INTO assessment_knowledge_items
+      (organisation_id, assessment_id, knowledge_item_id, created_by)
+     VALUES ($1, $2, $3, $4)
+     ON CONFLICT (assessment_id, knowledge_item_id) DO NOTHING`,
+    [organisationId, assessmentId, knowledgeItemId, userId],
+  )
+}
+
+async function createStarterValidation(
+  client: { query: <R extends import('pg').QueryResultRow = import('pg').QueryResultRow>(text: string, values?: readonly unknown[]) => Promise<import('pg').QueryResult<R>> },
+  organisationId: string,
+  assessmentId: string | undefined,
+  knowledgeItemId: string,
+  subjectType: 'process' | 'activity',
+  itemName: string,
+  question: string,
+  userId: string,
+) {
+  if (!assessmentId) return
+  await client.query(
+    `INSERT INTO assessment_validation_records
+      (organisation_id, assessment_id, knowledge_item_id, subject_type,
+       question, response, outcome, evidence_type, source_reference,
+       confidence, provenance, status, created_by, updated_by)
+     SELECT $1, $2, $3, $4, $5, $6, 'review', 'assumption', $7,
+            'unverified', 'assumption', 'open', $8, $8
+     WHERE NOT EXISTS (
+       SELECT 1 FROM assessment_validation_records
+       WHERE assessment_id = $2 AND knowledge_item_id = $3
+         AND status <> 'superseded'
+     )`,
+    [
+      organisationId,
+      assessmentId,
+      knowledgeItemId,
+      subjectType,
+      question,
+      `Starter pack draft for ${itemName}; confirm with the process owner.`,
+      `Process starter pack: ${itemName}`,
+      userId,
+    ],
+  )
+}
 
 async function validateHierarchy(
   organisationId: string,
@@ -73,10 +157,14 @@ router.get(
   '/organisations/:organisationId/knowledge',
   asyncHandler(async (request, response) => {
     const organisationId = uuidSchema.parse(request.params.organisationId)
+    const assessmentId = request.query.assessmentId
+      ? uuidSchema.parse(request.query.assessmentId)
+      : undefined
     const auth = (request as AuthenticatedRequest).auth
     await requireOrganisationRole(organisationId, auth.user.id, [
       'owner', 'admin', 'consultant', 'participant', 'viewer',
     ])
+    await validateAssessment(organisationId, assessmentId)
     const result = await pool.query(
       `SELECT
          id, parent_id AS "parentId", kind, name, description, metadata,
@@ -84,8 +172,18 @@ router.get(
          updated_at AS "updatedAt"
        FROM knowledge_items
        WHERE organisation_id = $1 AND status = 'active'
+         AND (
+           $2::uuid IS NULL
+           OR knowledge_items.kind = 'function'
+           OR EXISTS (
+             SELECT 1 FROM assessment_knowledge_items scoped
+             WHERE scoped.organisation_id = $1
+               AND scoped.assessment_id = $2
+               AND scoped.knowledge_item_id = knowledge_items.id
+           )
+         )
        ORDER BY sort_order, name`,
-      [organisationId],
+      [organisationId, assessmentId ?? null],
     )
     response.json({ items: result.rows })
   }),
@@ -95,9 +193,10 @@ router.post(
   '/organisations/:organisationId/knowledge',
   asyncHandler(async (request, response) => {
     const organisationId = uuidSchema.parse(request.params.organisationId)
-    const input = itemSchema.parse(request.body)
+    const input = createItemSchema.parse(request.body)
     const auth = (request as AuthenticatedRequest).auth
     await requireOrganisationRole(organisationId, auth.user.id, [...writableRoles])
+    await validateAssessment(organisationId, input.assessmentId)
     await validateHierarchy(organisationId, input.parentId, input.kind)
 
     const result = await withTransaction(async (client) => {
@@ -121,6 +220,25 @@ router.post(
           auth.user.id,
         ],
       )
+      await linkKnowledgeItem(
+        client,
+        organisationId,
+        input.assessmentId,
+        created.rows[0].id,
+        auth.user.id,
+      )
+      if (input.kind === 'process' || input.kind === 'activity') {
+        await createStarterValidation(
+          client,
+          organisationId,
+          input.assessmentId,
+          created.rows[0].id,
+          input.kind,
+          input.name,
+          `Confirm the current state, owner and evidence for ${input.name}.`,
+          auth.user.id,
+        )
+      }
       await client.query(
         `INSERT INTO audit_events
           (organisation_id, actor_user_id, action, entity_type, entity_id, metadata)
@@ -129,12 +247,205 @@ router.post(
           organisationId,
           auth.user.id,
           created.rows[0].id,
-          JSON.stringify({ kind: input.kind, name: input.name }),
+          JSON.stringify({
+            kind: input.kind,
+            name: input.name,
+            assessmentId: input.assessmentId ?? null,
+          }),
         ],
       )
       return created.rows[0]
     })
     response.status(201).json({ item: result })
+  }),
+)
+
+const knowledgeItemSelect = `
+  id, parent_id AS "parentId", kind, name, description, metadata,
+  sort_order AS "sortOrder", version, created_at AS "createdAt",
+  updated_at AS "updatedAt"`
+
+router.post(
+  '/organisations/:organisationId/knowledge/process-starter-packs',
+  asyncHandler(async (request, response) => {
+    const organisationId = uuidSchema.parse(request.params.organisationId)
+    const input = processStarterPackSchema.parse(request.body)
+    const auth = (request as AuthenticatedRequest).auth
+    await requireOrganisationRole(organisationId, auth.user.id, [...writableRoles])
+    await validateAssessment(organisationId, input.assessmentId)
+    await validateHierarchy(organisationId, input.parentId, 'process')
+
+    const result = await withTransaction(async (client) => {
+      await client.query(
+        `SELECT pg_advisory_xact_lock(hashtextextended($1, 0))`,
+        [`${organisationId}:${input.parentId}:${input.name.toLowerCase()}`],
+      )
+      const existingProcess = await client.query<{
+        id: string
+        parentId: string
+        kind: string
+        name: string
+        description: string
+        metadata: Record<string, unknown>
+        sortOrder: number
+        version: number
+        createdAt: string
+        updatedAt: string
+      }>(
+        `SELECT ${knowledgeItemSelect}
+         FROM knowledge_items
+         WHERE organisation_id = $1 AND parent_id = $2 AND kind = 'process'
+           AND status = 'active' AND lower(name) = lower($3)
+         FOR UPDATE`,
+        [organisationId, input.parentId, input.name],
+      )
+
+      let process = existingProcess.rows[0]
+      const wasExisting = Boolean(process)
+      if (!process) {
+        const created = await client.query(
+          `INSERT INTO knowledge_items
+            (organisation_id, parent_id, kind, name, description, metadata,
+             created_by, updated_by)
+           VALUES ($1, $2, 'process', $3, $4, $5::jsonb, $6, $6)
+           RETURNING ${knowledgeItemSelect}`,
+          [
+            organisationId,
+            input.parentId,
+            input.name,
+            input.description,
+            JSON.stringify(input.metadata),
+            auth.user.id,
+          ],
+        )
+        process = created.rows[0]
+        await linkKnowledgeItem(
+          client,
+          organisationId,
+          input.assessmentId,
+          process.id,
+          auth.user.id,
+        )
+        await createStarterValidation(
+          client,
+          organisationId,
+          input.assessmentId,
+          process.id,
+          'process',
+          process.name,
+          `Confirm the current state, owner and evidence for ${process.name}.`,
+          auth.user.id,
+        )
+      } else {
+        await linkKnowledgeItem(
+          client,
+          organisationId,
+          input.assessmentId,
+          process.id,
+          auth.user.id,
+        )
+        await createStarterValidation(
+          client,
+          organisationId,
+          input.assessmentId,
+          process.id,
+          'process',
+          process.name,
+          `Confirm the current state, owner and evidence for ${process.name}.`,
+          auth.user.id,
+        )
+      }
+
+      const existingActivities = await client.query<{ id: string; name: string }>(
+        `SELECT id, name FROM knowledge_items
+         WHERE organisation_id = $1 AND parent_id = $2 AND kind = 'activity'
+           AND status = 'active'`,
+        [organisationId, process.id],
+      )
+      const plan = planStarterPackActivities(input.activities, existingActivities.rows)
+
+      const createdActivities: Array<Record<string, unknown>> = []
+      for (const activity of plan.toCreate) {
+        const createdActivity = await client.query(
+          `INSERT INTO knowledge_items
+            (organisation_id, parent_id, kind, name, description, created_by, updated_by)
+           VALUES ($1, $2, 'activity', $3, $4, $5, $5)
+           RETURNING ${knowledgeItemSelect}`,
+          [
+            organisationId,
+            process.id,
+            activity.name,
+            activity.description ?? '',
+            auth.user.id,
+          ],
+        )
+        createdActivities.push(createdActivity.rows[0])
+        await linkKnowledgeItem(
+          client,
+          organisationId,
+          input.assessmentId,
+          createdActivity.rows[0].id,
+          auth.user.id,
+        )
+        await createStarterValidation(
+          client,
+          organisationId,
+          input.assessmentId,
+          createdActivity.rows[0].id,
+          'activity',
+          activity.name,
+          `Confirm how "${activity.name}" is performed and what evidence supports it.`,
+          auth.user.id,
+        )
+      }
+      if (input.assessmentId && existingActivities.rows.length) {
+        for (const activity of existingActivities.rows) {
+          await linkKnowledgeItem(
+            client,
+            organisationId,
+            input.assessmentId,
+            activity.id,
+            auth.user.id,
+          )
+          await createStarterValidation(
+            client,
+            organisationId,
+            input.assessmentId,
+            activity.id,
+            'activity',
+            activity.name,
+            `Confirm how "${activity.name}" is performed and what evidence supports it.`,
+            auth.user.id,
+          )
+        }
+      }
+
+      await client.query(
+        `INSERT INTO audit_events
+          (organisation_id, actor_user_id, action, entity_type, entity_id, metadata)
+         VALUES ($1, $2, 'knowledge.starter_pack_applied', 'knowledge_item', $3, $4::jsonb)`,
+        [
+          organisationId,
+          auth.user.id,
+          process.id,
+          JSON.stringify({
+            processName: input.name,
+            wasExisting,
+            activitiesCreated: createdActivities.length,
+            activitiesAlreadyPresent: plan.alreadyPresent,
+            assessmentId: input.assessmentId ?? null,
+          }),
+        ],
+      )
+
+      return {
+        process,
+        activitiesCreated: createdActivities,
+        activitiesAlreadyPresent: plan.alreadyPresent,
+        wasExisting,
+      }
+    })
+    response.status(result.wasExisting && !result.activitiesCreated.length ? 200 : 201).json(result)
   }),
 )
 

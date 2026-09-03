@@ -50,7 +50,9 @@ router.post(
 
     const [organisation, knowledge, comments, opportunities, validations, roadmap] = await Promise.all([
       pool.query(
-        `SELECT profile_summary AS "profileSummary",
+        `SELECT id, name, industry, employee_count AS "employeeCount",
+                profile_version AS "profileVersion", updated_at AS "updatedAt",
+                profile_summary AS "profileSummary",
                 operating_model AS "operatingModel",
                 primary_location AS "primaryLocation",
                 annual_revenue_band AS "annualRevenueBand",
@@ -91,12 +93,29 @@ router.post(
                 microsoft_capability AS "microsoftCapability",
                 solution_rationale AS "solutionRationale",
                 solution_confidence AS "solutionConfidence",
+                solution_architecture AS "solutionArchitecture",
+                solution_prerequisites AS "solutionPrerequisites",
+                solution_controls AS "solutionControls",
+                licensing_considerations AS "licensingConsiderations",
+                implementation_considerations AS "implementationConsiderations",
+                pilot_plan AS "pilotPlan",
+                leadership_rationale AS "leadershipRationale",
                 currency, annual_value AS "annualValue",
+                annual_value_low AS "annualValueLow",
+                annual_value_base AS "annualValueBase",
+                annual_value_high AS "annualValueHigh",
                 investment_required AS "investmentRequired",
+                investment_required_low AS "investmentRequiredLow",
+                investment_required_base AS "investmentRequiredBase",
+                investment_required_high AS "investmentRequiredHigh",
                 annual_hours_saved AS "annualHoursSaved",
                 payback_months AS "paybackMonths",
                 value_confidence AS "valueConfidence",
                 value_assumptions AS "valueAssumptions",
+                value_driver_inputs AS "valueDriverInputs",
+                value_formula AS "valueFormula",
+                value_source AS "valueSource",
+                value_source_metadata AS "valueSourceMetadata",
                 value_validated AS "valueValidated",
                 value_score AS "valueScore",
                 feasibility_score AS "feasibilityScore",
@@ -117,7 +136,8 @@ router.post(
       pool.query(
         `SELECT subject_type AS "subjectType", question, response, outcome,
                 evidence_type AS "evidenceType",
-                source_reference AS "sourceReference", confidence, provenance,
+                source_reference AS "sourceReference",
+                source_artifact_id AS "sourceArtifactId", confidence, provenance,
                 observed_on AS "observedOn", status
          FROM assessment_validation_records
          WHERE organisation_id = $1 AND assessment_id = $2

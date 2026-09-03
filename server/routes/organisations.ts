@@ -62,7 +62,8 @@ const profileSelect = `
   data_maturity::float8 AS "dataMaturity",
   automation_maturity::float8 AS "automationMaturity",
   governance_maturity::float8 AS "governanceMaturity",
-  maturity_notes AS "maturityNotes", profile_version AS "version",
+  maturity_notes AS "maturityNotes", profile_version AS "profileVersion",
+  profile_version AS "version",
   profile_updated_by AS "updatedBy", created_at AS "createdAt",
   updated_at AS "updatedAt"`
 

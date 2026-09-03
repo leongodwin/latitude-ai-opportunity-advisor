@@ -72,6 +72,11 @@ export function GuidedDiscovery({
   const [saving, setSaving] = useState(false)
   const [generating, setGenerating] = useState(false)
   const [error, setError] = useState<string | null>(null)
+  const [scribeOpen, setScribeOpen] = useState(true)
+  const [scribeTitle, setScribeTitle] = useState('')
+  const [scribeRole, setScribeRole] = useState('')
+  const [scribeNotes, setScribeNotes] = useState('')
+  const [scribeType, setScribeType] = useState<DiscoveryType>('AI + Automation')
 
   const customFunctions = useMemo(
     () =>
@@ -99,9 +104,12 @@ export function GuidedDiscovery({
     () => [...discoveryFunctions, ...customFunctions],
     [customFunctions],
   )
-  const selectedFunction =
-    availableFunctions.find((item) => item.id === selectedFunctionId) ??
-    availableFunctions[0]
+  const selectedFunction = useMemo(
+    () =>
+      availableFunctions.find((item) => item.id === selectedFunctionId) ??
+      availableFunctions[0],
+    [availableFunctions, selectedFunctionId],
+  )
   const customRoles = useMemo(() => {
     if (!selectedFunction) return []
     const builtInRoleIds = new Set(selectedFunction.roles.map((role) => role.id))
@@ -138,18 +146,18 @@ export function GuidedDiscovery({
   const availableRoles = useMemo(() => {
     if (!selectedFunction) return []
     const roles = [...selectedFunction.roles, ...customRoles]
-    if (
+    const shouldAppendGenerated =
       generatedRole &&
       generatedRole.functionId === selectedFunction.id &&
       !roles.some((role) => role.id === generatedRole.id)
-    ) {
-      roles.push(generatedRole)
-    }
-    return roles
+    return shouldAppendGenerated ? [...roles, generatedRole] : roles
   }, [customRoles, generatedRole, selectedFunction])
-  const selectedRole =
-    availableRoles.find((item) => item.id === selectedRoleId) ??
-    availableRoles[0]
+  const selectedRole = useMemo(
+    () =>
+      availableRoles.find((item) => item.id === selectedRoleId) ??
+      availableRoles[0],
+    [availableRoles, selectedRoleId],
+  )
   const selectedRoleWithCustomUseCases = useMemo(() => {
     if (!selectedRole) return undefined
     const starterUseCaseIds = new Set(selectedRole.useCases.map((useCase) => useCase.id))
@@ -261,6 +269,28 @@ export function GuidedDiscovery({
     } finally {
       setSaving(false)
     }
+  }
+
+  const handleScribeSubmit = async (event: React.FormEvent) => {
+    event.preventDefault()
+    if (!canEdit || !selectedFunction || !scribeTitle.trim()) return
+    const cleanTitle = scribeTitle.trim()
+    const roleId = scribeRole || selectedRole?.id || selectedFunction.roles[0]?.id || 'general-role'
+    const templateId = `scribe-${roleId}-${slugify(cleanTitle)}`
+    await saveItem(templateId, {
+      kind: 'use_case',
+      functionId: selectedFunction.id,
+      roleId,
+      name: cleanTitle,
+      description: scribeNotes.trim() || `Identified during discovery workshop for ${selectedFunction.name}.`,
+      pattern: 'Live discovery interview capture',
+      suggestedQuestion: `Confirm volume, operational impact, and current tooling for ${cleanTitle}.`,
+      opportunityType: scribeType,
+      status: 'selected',
+      notes: scribeNotes.trim(),
+    })
+    setScribeTitle('')
+    setScribeNotes('')
   }
 
   const saveRole = (role: DiscoveryRole) => {
@@ -481,6 +511,78 @@ export function GuidedDiscovery({
         </div>
         <span className="discovery-library-stamp">STARTER LIBRARY · NOT YOUR DATA</span>
       </header>
+
+      <section className="discovery-scribe-bar" aria-label="Live workshop scribe">
+        <div className="discovery-scribe-header">
+          <div>
+            <Sparkles size={15} />
+            <strong>Live Workshop Scribe</strong>
+            <small>Capture use cases and add directly to shortlist live during discovery</small>
+          </div>
+          <button
+            type="button"
+            className="secondary-button"
+            onClick={() => setScribeOpen((current) => !current)}
+          >
+            {scribeOpen ? 'Collapse scribe' : 'Open live scribe'}
+          </button>
+        </div>
+        {scribeOpen && (
+          <form className="discovery-scribe-form" onSubmit={handleScribeSubmit}>
+            <div className="discovery-scribe-inputs">
+              <select
+                value={scribeRole}
+                onChange={(event) => setScribeRole(event.target.value)}
+                aria-label="Target role"
+              >
+                <option value="">Role: {selectedRole?.name ?? 'General / Team'}</option>
+                {selectedFunction?.roles.map((role) => (
+                  <option key={role.id} value={role.id}>
+                    {role.name}
+                  </option>
+                ))}
+              </select>
+              <input
+                type="text"
+                placeholder="Use case / pain point (e.g. Supplier payment query triage)"
+                value={scribeTitle}
+                onChange={(event) => setScribeTitle(event.target.value)}
+                required
+                aria-label="Use case name"
+              />
+              <select
+                value={scribeType}
+                onChange={(event) =>
+                  setScribeType(
+                    isDiscoveryType(event.target.value)
+                      ? event.target.value
+                      : 'AI + Automation',
+                  )
+                }
+                aria-label="Opportunity type"
+              >
+                <option value="AI + Automation">AI + Automation</option>
+                <option value="AI">AI</option>
+                <option value="Automation">Automation</option>
+              </select>
+              <input
+                type="text"
+                placeholder="Operational metric (e.g. 500 inquiries/wk; £35/hr)"
+                value={scribeNotes}
+                onChange={(event) => setScribeNotes(event.target.value)}
+                aria-label="Operational notes"
+              />
+              <button
+                type="submit"
+                className="primary-button"
+                disabled={saving || !scribeTitle.trim()}
+              >
+                Capture & Shortlist <ArrowRight size={14} />
+              </button>
+            </div>
+          </form>
+        )}
+      </section>
 
       <div className="discovery-guidance">
         <Lightbulb size={17} aria-hidden="true" />

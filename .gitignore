@@ -7,3 +7,5 @@ graph api.txt
 .impeccable/hook.cache.json
 *.tsbuildinfo
 .DS_Store
+.tmp/
+

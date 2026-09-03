@@ -46,6 +46,10 @@ export const defaultProcessStarterPack: ProcessStarterPack = {
       name: 'Route for approval',
       description: 'Send discrepancies and sign-off requests to the right approver.',
     },
+    {
+      name: 'Authorize and disburse payment',
+      description: 'Execute approved payment batches and issue remittance advice.',
+    },
   ],
 }
 

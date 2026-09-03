@@ -137,7 +137,7 @@ The main navigation is on the left.
 | **Assessment** | Start guided discovery, review the shortlist, record evidence and ask the advisor questions. |
 | **Process** | Review the organisation-owned process context from the shared knowledge base. |
 | **Opportunities** | Review the selected use-case shortlist for the active assessment. |
-| **Decision Room** | Turn the working record into a leadership-ready view of decisions, evidence gaps, value confidence and roadmap readiness. Drafted opportunity packs appear in a review queue and do not change records until accepted. |
+| **Decision Room** | Turn the working record into a leadership-ready view of decisions, evidence gaps, value confidence and roadmap readiness. Drafted opportunity packs, launch blueprints, workshop-note evidence links, portfolio field compilers, and roadmap / pilot / governance previews all appear in a review queue and do not change records until accepted and applied. |
 | **Value** | Check whether shortlisted opportunities have enough classification and evidence for value modelling. |
 | **Roadmap** | Discuss a working sequence for shortlisted opportunities; confirm ownership and dependencies in the evidence log. |
 | **Executive report** | Generate, review, finalise and export a report. |
@@ -355,14 +355,32 @@ shows the saved shortlist, evidence log and advisor output.
 In an authenticated workspace, select **Process** in the left navigation to review
 the organisation-owned process route. New assessments seed a reviewable Finance /
 Accounts payable starter route with activities and open evidence questions.
-Open **Process library** to choose a function and review additional starter
-templates, each with typical activities, common systems, controls and evidence
-prompts. Select **Apply starter pack** to create the process and its activities
-in one action; applying the same pack twice never creates duplicates. Select
-**Add activity** to capture client-specific work inside a process. Every
-production route change is versioned, audited and linked to an assessment
-evidence record. Use **Workspace admin -> Knowledge** when you need to
-restructure or archive the wider hierarchy.
+Open **Process library** to choose a function and review starter templates across
+8 core business functions plus dedicated Procurement & Supply Chain routes.
+Each template includes typical activities, common systems, controls and evidence
+prompts.
+
+### Process depth and granularity selector
+
+Inside the **Process library**, use the **Depth** control in the header to choose
+the appropriate operational resolution for your session:
+
+- **High-Level (3 activities)**: Concise overview focusing on initial intake,
+  core execution, and outcome sign-off. Best for fast leadership discovery sessions.
+- **Standard (4–5 activities)**: Balanced operational flow with exception review
+  and standard approval gates. (The default view).
+- **Detailed (6–8 activities)**: Deep-dive, audit-grade decomposition covering
+  multichannel capture, automated validation, 3-way matching, exception triage,
+  delegation-of-authority routing, and ERP posting. Ideal for automation scoping
+  and technical blueprinting.
+
+The starter pack cards dynamically update their activity counts and show a numbered
+activity preview reflecting your chosen depth. Select **Apply starter pack** to
+create the process and its activities at that granularity in one action; applying
+the same pack twice never creates duplicates. Select **Add activity** to capture
+client-specific work inside a process. Every production route change is versioned,
+audited and linked to an assessment evidence record. Use **Workspace admin -> Knowledge**
+when you need to restructure or archive the wider hierarchy.
 
 The same route structure is also used by **Explore the synthetic demonstration**.
 Its example activities and answers remain browser-local training content and
@@ -633,6 +651,16 @@ pilots** creates draft initiatives with the opportunity value, proposed stage,
 success measure and assumptions copied across for review. It never creates a
 delivery commitment automatically.
 
+From the **Decision Room**, **Preview roadmap, pilot & governance** creates a
+review-only bundle of:
+
+- roadmap initiatives;
+- pilot plans; and
+- governance register items.
+
+Nothing is persisted until a consultant accepts and applies the specific
+proposal items they want to promote.
+
 Keep an initiative in **Draft** or **Validate** while its evidence is
 incomplete. Move it to **Ready**, **In progress** or **Complete** only when the
 named owner agrees the delivery conditions.
@@ -680,7 +708,9 @@ can read reports.
 3. Enter the **Leadership focus**. Explain the decisions or topics that matter
    most.
 4. Select **Generate draft**.
-5. Wait while OpenRouter analyses the shared evidence.
+5. Latitude creates a persisted **report job** and starts generation in the
+   background.
+6. Watch the **Report jobs** panel for progress, retry and cancellation.
 
 The report records:
 
@@ -700,18 +730,55 @@ Nothing in that fallback report is invented — every statement traces to an
 opportunity, evidence record or roadmap initiative.
 
 Beyond the executive summary and recommendations, a generated report also
-includes the organisation baseline and maturity, a low/base/high value range
-per opportunity, Microsoft solution detail (architecture, prerequisites,
-controls, licensing, implementation, pilot plan and leadership rationale),
-roadmap sequencing and readiness, a material-risk register, explicit decision
-asks, recorded decisions, and a complete evidence and source appendix.
+includes:
+
+- **Organisation baseline and maturity**: Technology landscape, business constraints,
+  and digital / AI maturity scoring.
+- **Enterprise Opportunity Portfolio (2x2 Matrix)**: Visual strategic positioning of
+  initiatives mapped across business impact and delivery feasibility.
+- **Low / Base / High Value Modelling**: Transparent cash-flow and net financial returns
+  per opportunity.
+- **3-Year Strategic Cash Flow Horizon**: Year-by-year cash outlays, OpEx run rates,
+  net benefits, and multi-year break-even timing.
+- **CTO Technical Delivery & Architecture Blueprints**:
+  - Zero-trust network topologies with Private Endpoints and Entra ID RBAC.
+  - Microsoft solution mapping across Copilot, Power Platform, Fabric, and Azure OpenAI.
+  - End-to-end 30-day pilot execution runbooks (Sprint-by-Sprint: Foundations,
+    Configuration, Security & Verification, User Testing).
+  - Implementation prerequisites, security safeguards, and human-in-the-loop controls.
+- **Operational Pilot KPI Scorecard**: As-Is baselines benchmarked against 30-day pilot
+  milestones and production-scale targets, with designated verification instruments.
+- **Enterprise Microsoft Licensing & Prerequisites Checklist**: Exact SKU allocations,
+  capacity add-ons, tenant scopes, and procurement lead times.
+- **Workforce Transition & Responsible AI Governance**: Job-impact assessments, reskilling
+  plans, EU AI Act classifications, and model risk reviews.
+- **Executive Steering Committee Sign-Off Register**: Formal approval gates and recorded
+  stipulations for Commercial Sponsor, CTO, CFO, and Lead Risk / DPO.
+- **Sequencing, Readiness, and Risk Register**: Material risks, dependencies, open
+  decision asks, and an immutable evidence appendix.
 
 Report generation has a bounded provider timeout. If the provider is slow,
 unreachable or returns invalid structured output, the deterministic fallback is
 used instead of leaving the report in an indefinite loading state. Generated
-preparation tasks and decision asks are saved as reviewable assessment records;
-assign owners and due dates, then update their status as the team prepares for
-approval.
+preparation tasks and decision asks first appear as review-only accelerator
+proposals in the **Decision Room**; accept and apply them before they become
+tracked assessment work.
+
+### Use consultant acceleration safely
+
+Open **Decision Room** to use the consultant acceleration panel.
+
+1. **Draft rapid / standard / deep launch blueprint** to seed reviewed process
+   packs, roles and use cases that match the assessment depth.
+2. **Paste workshop notes or baseline text** to create review-only linked
+   evidence proposals. Conflicts with confirmed evidence are shown explicitly.
+3. **Compile portfolio fields** to translate linked evidence and numeric claims
+   into field-level opportunity updates with provenance and confidence.
+4. **Preview roadmap, pilot & governance** to generate reviewed delivery
+   records only from suitably mature opportunities.
+
+Every accelerator action is logged, idempotent, and measured for time spent and
+accepted vs rejected proposal counts.
 
 ### Review the report
 

@@ -119,6 +119,77 @@ const assessmentSteps = [
   'Roadmap',
 ]
 
+const flightPathStages: Array<{ id: ViewId; label: string; step: number; nextAction: string }> = [
+  { id: 'assessment', label: 'Discovery', step: 1, nextAction: 'Proceed to Process Evidence' },
+  { id: 'process', label: 'Process & Evidence', step: 2, nextAction: 'Proceed to Opportunities' },
+  { id: 'portfolio', label: 'Opportunities', step: 3, nextAction: 'Proceed to Decision Room' },
+  { id: 'decision', label: 'Decision Room', step: 4, nextAction: 'Proceed to Executive Report' },
+  { id: 'report', label: 'Executive Report', step: 5, nextAction: 'Finalise & Export' },
+]
+
+function AssessmentFlightPath({
+  currentView,
+  assessmentName,
+  onNavigate,
+}: {
+  currentView: ViewId
+  assessmentName: string
+  onNavigate: (view: ViewId) => void
+}) {
+  const currentIndex = flightPathStages.findIndex((s) => s.id === currentView)
+  if (currentIndex === -1) return null
+
+  const currentStage = flightPathStages[currentIndex]
+  const nextStage = flightPathStages[currentIndex + 1]
+  const prevStage = flightPathStages[currentIndex - 1]
+
+  return (
+    <nav className="assessment-flight-path" aria-label="Assessment flight path">
+      <div className="flight-path-assessment-tag">
+        <Compass size={14} />
+        <span>Flight path · <strong>{assessmentName}</strong></span>
+      </div>
+      <div className="flight-path-steps">
+        {flightPathStages.map((stage, idx) => {
+          const isActive = idx === currentIndex
+          const isCompleted = idx < currentIndex
+          return (
+            <button
+              key={stage.id}
+              type="button"
+              className={`flight-path-step ${isActive ? 'active' : ''} ${isCompleted ? 'completed' : ''}`}
+              onClick={() => onNavigate(stage.id)}
+            >
+              <span className="step-num">{isCompleted ? <Check size={12} /> : stage.step}</span>
+              <span className="step-text">{stage.label}</span>
+            </button>
+          )
+        })}
+      </div>
+      <div className="flight-path-actions">
+        {prevStage && (
+          <button
+            type="button"
+            className="secondary-button"
+            onClick={() => onNavigate(prevStage.id)}
+          >
+            ← {prevStage.label}
+          </button>
+        )}
+        {nextStage && (
+          <button
+            type="button"
+            className="primary-button"
+            onClick={() => onNavigate(nextStage.id)}
+          >
+            {currentStage.nextAction} <ArrowRight size={14} />
+          </button>
+        )}
+      </div>
+    </nav>
+  )
+}
+
 function App() {
   const { mode, session } = useAuth()
   const [view, setView] = usePersistentState<ViewId>(
@@ -243,6 +314,13 @@ function App() {
             onNotify={notify}
             onNavigate={navigate}
           />
+          {activeAssessment && ['assessment', 'process', 'portfolio', 'decision', 'report'].includes(view) && (
+            <AssessmentFlightPath
+              currentView={view}
+              assessmentName={activeAssessment.name}
+              onNavigate={navigate}
+            />
+          )}
           {view === 'dashboard' && (
             <Dashboard
               onNavigate={navigate}

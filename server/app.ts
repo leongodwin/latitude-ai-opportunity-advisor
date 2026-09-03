@@ -9,6 +9,7 @@ import { pool } from './db'
 import { errorHandler, asyncHandler, requireTrustedOrigin } from './lib/http'
 import { assessmentRouter } from './routes/assessments'
 import { advisorRouter } from './routes/advisor'
+import { acceleratorRouter } from './routes/accelerators'
 import { authRouter } from './routes/auth'
 import { collaborationRouter } from './routes/collaboration'
 import { discoveryRouter } from './routes/discovery'
@@ -67,6 +68,7 @@ export function createApp() {
   )
   app.use('/api/auth', authRouter)
   app.use('/api', organisationRouter)
+  app.use('/api', acceleratorRouter)
   app.use('/api', assessmentRouter)
   app.use('/api', knowledgeRouter)
   app.use('/api', collaborationRouter)

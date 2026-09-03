@@ -2,9 +2,11 @@ import { useCallback, useEffect, useMemo, useState } from 'react'
 import {
   ArrowRight,
   BarChart3,
+  Calculator,
   Check,
   CircleAlert,
   ClipboardList,
+  FileText,
   Layers3,
   Plus,
   Route,
@@ -50,6 +52,8 @@ interface RoadmapMember {
   email: string
 }
 
+export type ProcessGranularity = 'high' | 'standard' | 'detailed'
+
 interface ProcessTemplateActivity {
   name: string
   description: string
@@ -59,9 +63,54 @@ interface ProcessTemplate {
   name: string
   description: string
   activities: ProcessTemplateActivity[]
+  highLevelActivities?: ProcessTemplateActivity[]
+  detailedActivities?: ProcessTemplateActivity[]
   systems: string[]
   controls: string[]
   evidencePrompts: string[]
+}
+
+export function getActivitiesForGranularity(
+  template: ProcessTemplate,
+  granularity: ProcessGranularity,
+): ProcessTemplateActivity[] {
+  if (granularity === 'high') {
+    if (template.highLevelActivities && template.highLevelActivities.length > 0) {
+      return template.highLevelActivities
+    }
+    if (template.activities.length <= 3) return template.activities
+    return [
+      template.activities[0],
+      template.activities[Math.floor(template.activities.length / 2)],
+      template.activities[template.activities.length - 1],
+    ]
+  }
+
+  if (granularity === 'detailed') {
+    if (template.detailedActivities && template.detailedActivities.length > 0) {
+      return template.detailedActivities
+    }
+    const base = template.activities
+    if (base.length >= 6) return base
+    const expanded: ProcessTemplateActivity[] = []
+    base.forEach((act, idx) => {
+      expanded.push(act)
+      if (idx === 0) {
+        expanded.push({
+          name: `Validate ${act.name.toLowerCase()} completeness`,
+          description: `Perform automated data verification and intake check for ${template.name.toLowerCase()}.`,
+        })
+      } else if (idx === base.length - 2) {
+        expanded.push({
+          name: `Review exceptions and compliance approvals`,
+          description: `Triage operational discrepancies and capture sign-off for ${template.name.toLowerCase()}.`,
+        })
+      }
+    })
+    return expanded
+  }
+
+  return template.activities
 }
 
 const processTemplates: Record<string, ProcessTemplate[]> = {
@@ -69,21 +118,73 @@ const processTemplates: Record<string, ProcessTemplate[]> = {
     {
       name: 'Accounts payable',
       description: 'Receive, validate and approve supplier invoices.',
+      highLevelActivities: [
+        { name: 'Ingest and capture invoices', description: 'Intake supplier invoices and match basic purchase orders.' },
+        { name: 'Review discrepancies and route approval', description: 'Triage exceptions and obtain management sign-off.' },
+        { name: 'Disburse payment and reconcile accounts', description: 'Execute bank payment batches and clear ledger liabilities.' },
+      ],
       activities: [
         { name: 'Receive and log invoices', description: 'Capture incoming supplier invoices from mailbox or portal.' },
         { name: 'Match to purchase order', description: 'Check invoice details against the purchase order and receipt.' },
         { name: 'Route for approval', description: 'Send discrepancies and sign-off requests to the right approver.' },
+        { name: 'Authorize and disburse payment', description: 'Execute approved payment batches and issue remittance advice.' },
+      ],
+      detailedActivities: [
+        { name: 'Multichannel invoice capture', description: 'Ingest electronic EDI, email PDFs, and supplier portal invoices.' },
+        { name: 'Data extraction and header validation', description: 'Extract tax IDs, totals, line items, and invoice dates with AI confidence scoring.' },
+        { name: '3-way matching against PO and receipt', description: 'Reconcile invoice lines against ERP purchase orders and warehouse goods receipts.' },
+        { name: 'Exception management and dispute triage', description: 'Flag price/quantity variances, issue vendor inquiries, and track credit notes.' },
+        { name: 'Delegation of authority approval routing', description: 'Route invoices exceeding thresholds through managerial sign-off workflows.' },
+        { name: 'ERP posting and bank payment scheduling', description: 'Post liabilities into general ledger and schedule BACS/SEPA payment disbursements.' },
       ],
       systems: ['ERP / finance system', 'Shared invoice mailbox'],
       controls: ['Segregation of duties between requester and approver', 'Approval threshold enforced before payment'],
       evidencePrompts: ['What is the monthly invoice volume and exception rate?', 'Who currently approves payments above the delegated limit?'],
     },
     {
+      name: 'Vendor and supplier onboarding',
+      description: 'Verify supplier compliance, bank details, and tax credentials before trading.',
+      highLevelActivities: [
+        { name: 'Collect supplier information', description: 'Receive vendor registration, credentials, and bank account forms.' },
+        { name: 'Verify compliance and fraud risk', description: 'Screen sanctions lists, company creditworthiness, and verify bank details.' },
+        { name: 'Activate supplier in ERP', description: 'Create supplier master record and enable trading terms.' },
+      ],
+      activities: [
+        { name: 'Collect vendor credentials', description: 'Obtain company registration, VAT/tax certificates and bank details.' },
+        { name: 'Verify compliance and fraud risk', description: 'Perform anti-money laundering, sanctions and bank account verification.' },
+        { name: 'Create vendor master record', description: 'Provision vendor account in the ERP with approved payment terms.' },
+      ],
+      detailedActivities: [
+        { name: 'Supplier self-service registration', description: 'Supplier submits registration documents, tax certificates, and insurance policies.' },
+        { name: 'Sanctions, AML, and credit screening', description: 'Screen corporate entities and ultimate beneficial owners against risk watchlists.' },
+        { name: 'Cybersecurity and ESG compliance audit', description: 'Evaluate data protection, information security standards, and ESG credentials.' },
+        { name: 'Dual-control bank verification callback', description: 'Perform mandatory independent callback verification to prevent payment diversion fraud.' },
+        { name: 'Commercial agreement and NDA execution', description: 'Execute master services agreement, SLAs, and non-disclosure commitments.' },
+        { name: 'ERP master record provisioning and activation', description: 'Create vendor master profile with assigned ledger accounts and payment cycles.' },
+      ],
+      systems: ['ERP / finance system', 'Compliance verification portal'],
+      controls: ['Dual-signoff on supplier bank account changes', 'Sanctions screening prior to activation'],
+      evidencePrompts: ['How many new vendors are onboarded each month?', 'How are supplier bank account modifications verified today?'],
+    },
+    {
       name: 'Expense processing',
       description: 'Capture, review and reimburse employee expenses.',
+      highLevelActivities: [
+        { name: 'Submit employee expense claims', description: 'Log expenses with receipts and budget codes.' },
+        { name: 'Managerial policy review', description: 'Verify business purpose and approve allowable spend.' },
+        { name: 'Reimburse through payroll', description: 'Disburse approved expenses and update financial ledgers.' },
+      ],
       activities: [
         { name: 'Submit expense claim', description: 'Employee records spend with receipts and a cost category.' },
         { name: 'Review and approve claim', description: 'Manager checks policy compliance before reimbursement.' },
+      ],
+      detailedActivities: [
+        { name: 'Receipt capture and optical extraction', description: 'Capture receipts on mobile devices and extract date, amount, VAT, and vendor.' },
+        { name: 'Policy compliance audit and tax validation', description: 'Automate per-diem limit checks, duplicate claim detection, and VAT recovery categorization.' },
+        { name: 'Line-manager business review', description: 'Verify legitimate commercial justification against project and client cost codes.' },
+        { name: 'Central finance exception audit', description: 'Audit out-of-policy claims, entertainment expenses, and high-value transactions.' },
+        { name: 'Payroll and ERP ledger posting', description: 'Export approved batches into payroll system and departmental cost centers.' },
+        { name: 'Direct deposit reimbursement and employee notification', description: 'Execute BACS/direct deposit reimbursement and notify claimant.' },
       ],
       systems: ['Expense management system', 'Payroll or finance system'],
       controls: ['Policy limit checks before approval', 'Receipt evidence retained for audit'],
@@ -92,9 +193,22 @@ const processTemplates: Record<string, ProcessTemplate[]> = {
     {
       name: 'Management reporting',
       description: 'Assemble performance information for leadership decisions.',
+      highLevelActivities: [
+        { name: 'Extract cross-system data', description: 'Consolidate finance, sales, and operational metrics.' },
+        { name: 'Analyze variances and risks', description: 'Calculate budget differences and collect performance commentary.' },
+        { name: 'Distribute leadership board pack', description: 'Publish final reports to senior executives and stakeholders.' },
+      ],
       activities: [
         { name: 'Consolidate source data', description: 'Pull actuals from finance, sales and operational systems.' },
         { name: 'Prepare leadership pack', description: 'Summarise variances, risks and required decisions.' },
+      ],
+      detailedActivities: [
+        { name: 'Multi-source financial and operational extraction', description: 'Automate data feeds from general ledger, CRM pipeline, and service systems.' },
+        { name: 'Intercompany elimination and month-end adjustments', description: 'Post accruals, prepayments, depreciation, and intercompany balancing.' },
+        { name: 'Variance analysis against budget and forecast', description: 'Calculate variance percentages across gross margin, OpEx, and EBITDA.' },
+        { name: 'Qualitative commentary and risk synthesis', description: 'Gather operational explanations, mitigation strategies, and forecast updates.' },
+        { name: 'Executive dashboard and report pack compilation', description: 'Generate interactive Power BI dashboards and executive slide summaries.' },
+        { name: 'Steering committee sign-off and distribution', description: 'Obtain CFO authorization and distribute via governed security workspaces.' },
       ],
       systems: ['ERP / finance system', 'Reporting or BI tool'],
       controls: ['Data reconciliation before publication', 'Named reviewer sign-off before distribution'],
@@ -149,11 +263,24 @@ const processTemplates: Record<string, ProcessTemplate[]> = {
       evidencePrompts: ['How far ahead is capacity currently planned?', 'What data feeds the current forecast?'],
     },
     {
+      name: 'Purchase order and requisition management',
+      description: 'Review department purchase requisitions, verify budget, and issue purchase orders.',
+      activities: [
+        { name: 'Review purchase requisition', description: 'Assess business need, technical specifications and cost center allocation.' },
+        { name: 'Check budget and approve', description: 'Validate funding against approved departmental budget limits.' },
+        { name: 'Dispatch purchase order', description: 'Generate binding purchase order to supplier and record commitment in ERP.' },
+      ],
+      systems: ['ERP / procurement platform', 'Budget management system'],
+      controls: ['Delegation of authority spend thresholds', 'Approved supplier catalog enforcement'],
+      evidencePrompts: ['What is the turnaround time from requisition submission to PO generation?', 'What percentage of spend is off-contract today?'],
+    },
+    {
       name: 'Quality assurance',
       description: 'Check delivered work against standards and resolve exceptions.',
       activities: [
         { name: 'Review delivered work', description: 'Check output against the defined quality standard.' },
         { name: 'Resolve exceptions', description: 'Investigate and correct non-conforming work.' },
+        { name: 'Track corrective actions and trends', description: 'Record recurring quality failure modes and update standard operating procedures.' },
       ],
       systems: ['Quality management system'],
       controls: ['Independent review of a sample of completed work'],
@@ -165,6 +292,7 @@ const processTemplates: Record<string, ProcessTemplate[]> = {
       activities: [
         { name: 'Log incident', description: 'Capture the incident, severity and impacted area.' },
         { name: 'Triage and resolve', description: 'Assign an owner and track resolution to closure.' },
+        { name: 'Conduct post-incident review', description: 'Identify root cause, preventative remediations and update operational runbooks.' },
       ],
       systems: ['Incident or service management system'],
       controls: ['Severity-based escalation path', 'Root cause review for major incidents'],
@@ -189,6 +317,7 @@ const processTemplates: Record<string, ProcessTemplate[]> = {
       activities: [
         { name: 'Investigate enquiry', description: 'Gather the information needed to answer the customer.' },
         { name: 'Respond and close case', description: 'Provide the answer and confirm resolution.' },
+        { name: 'Capture knowledge and escalation feedback', description: 'Update support knowledge base and escalate systemic issues to product teams.' },
       ],
       systems: ['Customer service / case management system', 'Knowledge base'],
       controls: ['Answers checked against approved knowledge content'],
@@ -212,10 +341,11 @@ const processTemplates: Record<string, ProcessTemplate[]> = {
       description: 'Move candidates through selection and prepare new starters.',
       activities: [
         { name: 'Screen candidates', description: 'Review applications against the role requirements.' },
-        { name: 'Prepare new starter', description: 'Coordinate access, equipment and induction tasks.' },
+        { name: 'Coordinate interviews and offer', description: 'Manage interview loops, collect feedback, and prepare contract offers.' },
+        { name: 'Deliver new starter induction', description: 'Coordinate IT hardware, system provisioning, and induction curriculum.' },
       ],
       systems: ['Applicant tracking system', 'HR information system'],
-      controls: ['Right-to-work and reference checks completed before start'],
+      controls: ['Right-to-work and reference checks completed before start', 'Standardized compensation banding review'],
       evidencePrompts: ['How many roles are recruited for each quarter?', 'What causes the most delay in the current onboarding process?'],
     },
     {
@@ -248,6 +378,7 @@ const processTemplates: Record<string, ProcessTemplate[]> = {
       activities: [
         { name: 'Log service request', description: 'Capture the request and required approvals.' },
         { name: 'Fulfil request', description: 'Complete the requested change and confirm with the requester.' },
+        { name: 'Verify user acceptance', description: 'Confirm resolution with user and capture satisfaction feedback.' },
       ],
       systems: ['IT service management system'],
       controls: ['Approval required for privileged or costly requests'],
@@ -258,6 +389,7 @@ const processTemplates: Record<string, ProcessTemplate[]> = {
       description: 'Approve, provision and review access to systems and data.',
       activities: [
         { name: 'Approve access request', description: 'Confirm business justification before granting access.' },
+        { name: 'Provision identity credentials', description: 'Assign least-privilege roles in identity directory and configure MFA.' },
         { name: 'Review access periodically', description: 'Check existing access remains appropriate.' },
       ],
       systems: ['Identity and access management platform'],
@@ -318,6 +450,7 @@ const processTemplates: Record<string, ProcessTemplate[]> = {
       activities: [
         { name: 'Review contract terms', description: 'Identify obligations, dates and non-standard clauses.' },
         { name: 'Route for approval', description: 'Send flagged terms to the right approver.' },
+        { name: 'Route for execution and archive', description: 'Secure executive digital signatures and index contractual obligations.' },
       ],
       systems: ['Contract lifecycle management system'],
       controls: ['Qualified legal review before non-standard terms are accepted'],
@@ -344,6 +477,44 @@ const processTemplates: Record<string, ProcessTemplate[]> = {
       systems: ['Regulatory tracking tool or register'],
       controls: ['Register of obligations kept current with an owner per item'],
       evidencePrompts: ['How are regulatory changes currently tracked?', 'What is the current backlog of required actions?'],
+    },
+  ],
+  procurement: [
+    {
+      name: 'Supplier onboarding and due diligence',
+      description: 'Validate supplier credentials, compliance certifications and bank details.',
+      activities: [
+        { name: 'Collect supplier documentation', description: 'Gather insurance, tax registration, ISO certifications and bank details.' },
+        { name: 'Perform compliance and risk screening', description: 'Run sanctions checks, financial health audits and cyber risk assessments.' },
+        { name: 'Activate supplier master record', description: 'Approve vendor profile in ERP with negotiated commercial payment terms.' },
+      ],
+      systems: ['ERP / finance system', 'Supplier management portal', 'Third-party screening service'],
+      controls: ['Mandatory independent callback for bank detail verification', 'Dual authorization before vendor activation'],
+      evidencePrompts: ['How many suppliers are onboarded annually?', 'What is the average lead time to complete supplier due diligence?'],
+    },
+    {
+      name: 'Purchase requisition and PO processing',
+      description: 'Capture internal purchase requests, verify budget allocations and issue orders.',
+      activities: [
+        { name: 'Review purchase request', description: 'Assess business need, technical specifications and contract compliance.' },
+        { name: 'Check budget and approve', description: 'Validate funding against departmental cost centers and spend limits.' },
+        { name: 'Dispatch purchase order', description: 'Generate binding PO to supplier and record commitment in ERP.' },
+      ],
+      systems: ['ERP / procurement system', 'Budget tracking tool'],
+      controls: ['Enforce approved vendor catalogs', 'Delegation of authority spend approval thresholds'],
+      evidencePrompts: ['What is the average cycle time from requisition to issued PO?', 'What percentage of invoices arrive without a matching PO?'],
+    },
+    {
+      name: 'Supplier performance and contract compliance',
+      description: 'Track vendor SLA delivery, rebate achievements and contract renewal dates.',
+      activities: [
+        { name: 'Monitor delivery against SLA', description: 'Track order fulfillment timeliness, defect rates and service responsiveness.' },
+        { name: 'Review rebate and pricing compliance', description: 'Ensure invoiced prices conform to agreed master service agreements.' },
+        { name: 'Conduct periodic supplier reviews', description: 'Score supplier performance and negotiate contract renewals.' },
+      ],
+      systems: ['ERP / procurement system', 'Contract repository', 'BI reporting tool'],
+      controls: ['Documented quarterly business reviews for tier-1 suppliers', 'Annual contract compliance audit'],
+      evidencePrompts: ['How are supplier SLAs currently tracked and scored?', 'How much value is recovered annually through invoice price verification?'],
     },
   ],
 }
@@ -555,7 +726,274 @@ function useMutation(refresh: () => void) {
   return { saving, error, run }
 }
 
-type OpportunityBatchAction = 'priority' | 'status' | 'owner' | 'nextStep'
+export interface ValueArchetypePreset {
+  id: string
+  name: string
+  annualValue: number
+  annualValueLow: number
+  annualValueBase: number
+  annualValueHigh: number
+  investmentRequired: number
+  investmentRequiredLow: number
+  investmentRequiredBase: number
+  investmentRequiredHigh: number
+  annualHoursSaved: number
+  valueFormula: string
+  valueSource: string
+  valueAssumptions: string[]
+}
+
+export const valueArchetypes: Record<string, ValueArchetypePreset> = {
+  document_processing: {
+    id: 'document_processing',
+    name: 'Document & Invoice Processing (12k docs · £75k base)',
+    annualValue: 75000,
+    annualValueLow: 50000,
+    annualValueBase: 75000,
+    annualValueHigh: 105000,
+    investmentRequired: 18000,
+    investmentRequiredLow: 12000,
+    investmentRequiredBase: 18000,
+    investmentRequiredHigh: 25000,
+    annualHoursSaved: 2200,
+    valueFormula: 'Volume (12,000 docs) × 11 mins saved/doc × £34/hr loaded rate',
+    valueSource: 'Operational volume logs and departmental time audit',
+    valueAssumptions: [
+      '12,000 documents processed annually across operations',
+      'Average processing and exception handling reduced by 11 mins per document',
+      'Blended loaded labour rate of £34/hr for administrative staff',
+      '85% straight-through automation with 15% manual exception review',
+    ],
+  },
+  service_triage: {
+    id: 'service_triage',
+    name: 'Customer & Service Request Triage (24k tickets · £48k base)',
+    annualValue: 48000,
+    annualValueLow: 32000,
+    annualValueBase: 48000,
+    annualValueHigh: 68000,
+    investmentRequired: 15000,
+    investmentRequiredLow: 10000,
+    investmentRequiredBase: 15000,
+    investmentRequiredHigh: 22000,
+    annualHoursSaved: 1450,
+    valueFormula: '24,000 tickets × 25% deflection/routing × 14 mins saved × £34/hr',
+    valueSource: 'Helpdesk ticketing metrics and team walkthrough',
+    valueAssumptions: [
+      '24,000 inbound tickets or inquiries received per year',
+      '25% auto-categorisation or self-service deflection via AI triage',
+      'Response turnaround time reduced from 4 hours to under 15 minutes',
+    ],
+  },
+  quality_review: {
+    id: 'quality_review',
+    name: 'Quality & Compliance Review Support (5k reviews · £58k base)',
+    annualValue: 58000,
+    annualValueLow: 40000,
+    annualValueBase: 58000,
+    annualValueHigh: 82000,
+    investmentRequired: 20000,
+    investmentRequiredLow: 14000,
+    investmentRequiredBase: 20000,
+    investmentRequiredHigh: 28000,
+    annualHoursSaved: 1700,
+    valueFormula: '5,000 reviews × 20 mins saved/review × £35/hr loaded rate',
+    valueSource: 'Quality audit sample and compliance incident history',
+    valueAssumptions: [
+      'Automated pre-validation flags 90% of checklist errors prior to formal audit',
+      'Reduces manual audit sample preparation by 60%',
+      'Eliminates compliance reporting penalties and rework overhead',
+    ],
+  },
+  work_queue: {
+    id: 'work_queue',
+    name: 'Work Queue Prioritisation & Scheduling (35 staff · £38k base)',
+    annualValue: 38000,
+    annualValueLow: 25000,
+    annualValueBase: 38000,
+    annualValueHigh: 52000,
+    investmentRequired: 12000,
+    investmentRequiredLow: 8000,
+    investmentRequiredBase: 12000,
+    investmentRequiredHigh: 18000,
+    annualHoursSaved: 1100,
+    valueFormula: '35 staff × 40 mins/wk scheduling optimization × 48 wks × £34/hr',
+    valueSource: 'Departmental timesheets and dispatch logs',
+    valueAssumptions: [
+      'Intelligent scheduling cuts idle queue wait time by 35%',
+      'SLA breaches reduced from 8% to below 1.5%',
+      'Consistent workload balancing across active team members',
+    ],
+  },
+  knowledge_retrieval: {
+    id: 'knowledge_retrieval',
+    name: 'Knowledge Retrieval & Case Summary (20 staff · £65k base)',
+    annualValue: 65000,
+    annualValueLow: 45000,
+    annualValueBase: 65000,
+    annualValueHigh: 90000,
+    investmentRequired: 16000,
+    investmentRequiredLow: 11000,
+    investmentRequiredBase: 16000,
+    investmentRequiredHigh: 24000,
+    annualHoursSaved: 1900,
+    valueFormula: '20 knowledge workers × 2 hrs/wk saved × 48 wks × £36/hr',
+    valueSource: 'Internal SME survey and intranet search audit',
+    valueAssumptions: [
+      'Consolidates policy, procedural guidelines and case history search',
+      'Reduces average case research time from 25 mins to 5 mins',
+      'Significantly accelerates onboarding ramp-up for new joiners',
+    ],
+  },
+}
+
+export interface TechnicalBlueprintData {
+  microsoftSolutionArea: string
+  microsoftProducts: string[]
+  microsoftCapability: string
+  solutionRationale: string
+  solutionArchitecture: string
+  solutionPrerequisites: string[]
+  solutionControls: string[]
+  licensingConsiderations: string
+  implementationConsiderations: string
+  pilotPlan: string
+  leadershipRationale: string
+  solutionConfidence: 'low' | 'medium' | 'high'
+}
+
+export function getTechnicalBlueprint(archetypeKey: string, opportunityTitle: string): TechnicalBlueprintData {
+  switch (archetypeKey) {
+    case 'document_processing':
+      return {
+        microsoftSolutionArea: 'Azure AI Foundry & Document Intelligence',
+        microsoftProducts: ['Azure Document Intelligence', 'Azure OpenAI GPT-4o', 'Azure AI Search', 'Azure Blob Storage', 'Microsoft Purview'],
+        microsoftCapability: 'Automated multimodal document parsing, key-value extraction, table structure reconstruction, and zero-data-leakage enterprise validation',
+        solutionRationale: `Purpose-built for ${opportunityTitle.toLowerCase()}; leverages prebuilt neural document models with zero prompt hallucination risk for tabular figures, orchestrated in a private Azure landing zone.`,
+        solutionArchitecture: 'Event-driven serverless architecture: Inbound documents land in an encrypted Azure Blob container triggering an Azure Function over Private Endpoints. Azure Document Intelligence extracts text, tables, and key-value pairs; Azure OpenAI GPT-4o standardizes fields against the ERP schema with deterministic JSON outputs. Zero public internet ingress.',
+        solutionPrerequisites: [
+          'Azure subscription with Microsoft.CognitiveServices and Microsoft.Search registered in UK South / Sweden Central for data residency',
+          'Virtual Network subnet delegation (/28) for Private Endpoints and private DNS zone privatelink.openai.azure.com',
+          'System-Assigned Managed Identity enabled across Azure Functions and Storage',
+          'Entra ID App Registration with Cognitive Services OpenAI User and Storage Blob Data Contributor RBAC roles',
+        ],
+        solutionControls: [
+          'Strict zero public network access: Private Endpoints on storage, search, and inference endpoints',
+          'Automated confidence gating: documents with extraction confidence < 88% routed to human-in-the-loop review queue',
+          'Microsoft Purview sensitivity labeling and customer data loss prevention (DLP) boundaries enforced on all output containers',
+          'Immutable audit logging of every inference payload with user hash and timestamp to Azure Log Analytics',
+        ],
+        licensingConsiderations: 'Azure consumption billing: Azure Document Intelligence (Layout/Invoice S0 @ ~£0.012/page) + Azure OpenAI GPT-4o Pay-As-You-Go tokens. No long-term license commitments required.',
+        implementationConsiderations: 'Unit Economics: Estimated ~£0.015 per document vs £3.85 manual processing baseline. P95 extraction latency < 2,400ms. Deployed via Terraform/Bicep with continuous automated eval harness.',
+        pilotPlan: '30-Day Bounded Engineering Pilot: Week 1: VNet, Private Endpoints, and Managed Identity landing zone provisioning. Week 2: Blob ingestion trigger and Document Intelligence schema mapping. Week 3: GPT-4o extraction validation against 50 historical documents with confidence scoring. Week 4: Exception review UI integration, Purview audit sign-off, and 20% live volume cutover.',
+        leadershipRationale: 'Delivers £75,000+ in annualised operational efficiency and reduces processing cycle time from 3 business days to under 4 minutes while establishing an enterprise-grade AI foundation.',
+        solutionConfidence: 'high',
+      }
+    case 'service_triage':
+      return {
+        microsoftSolutionArea: 'Microsoft Copilot Studio & Azure AI Search',
+        microsoftProducts: ['Microsoft Copilot Studio', 'Azure AI Search (Hybrid Semantic)', 'Power Automate Premium', 'Microsoft Dataverse', 'Entra ID'],
+        microsoftCapability: 'Generative customer and service request classification, hybrid semantic knowledge retrieval, and automated routing flows',
+        solutionRationale: `Combines native Microsoft 365 security and DLP governance with Copilot Studio orchestration, eliminating custom bot maintenance while enabling immediate ERP/CRM connectors for ${opportunityTitle.toLowerCase()}.`,
+        solutionArchitecture: 'Frontline intake requests are received via Copilot Studio channel endpoints, authenticated against Entra ID. Copilot Studio orchestrates queries against Azure AI Search (hybrid vector + semantic reranking over verified knowledge bases). High-confidence intents trigger Power Automate actions in Dataverse; low-confidence queries route directly to human support.',
+        solutionPrerequisites: [
+          'Microsoft Copilot Studio user/tenant licensing with Power Platform Environment administrator access',
+          'Azure AI Search Standard tier (S1) configured with integrated vectorization and semantic ranker',
+          'Dataverse environment capacity and verified connector credentials for ticketing / CRM backends',
+          'Entra ID Conditional Access policies configured for conversational endpoints',
+        ],
+        solutionControls: [
+          'Content moderation and prompt defense filters enabled on Copilot Studio orchestrator',
+          'Mandatory escalation to human agent whenever user expresses negative sentiment or confidence is < 82%',
+          'No training on customer data: Azure OpenAI commercial enterprise commitments apply',
+          'Granular Data Loss Prevention (DLP) policy isolating customer tenant connectors',
+        ],
+        licensingConsiderations: 'Microsoft Copilot Studio tenant pack (25k messages/month) plus Power Automate process licenses for backend automations.',
+        implementationConsiderations: 'Unit Economics: ~£0.008 per conversational triage vs £4.50 human agent intake. P95 response latency < 1,600ms. Integrated with existing service desk tooling.',
+        pilotPlan: '30-Day Bounded Engineering Pilot: Week 1: Tenant environment provisioning, DLP security policy enforcement, and Entra ID SSO. Week 2: Knowledge base ingestion and Azure AI Search index schema configuration. Week 3: Topic triggers, fallback escalation flows, and sentiment evaluation testing. Week 4: Departmental pilot rollout across 1 live inquiry queue, satisfaction & resolution benchmarking.',
+        leadershipRationale: 'Transforms customer response velocity from hours to seconds while reducing agent burnout and capturing comprehensive structured inquiry analytics.',
+        solutionConfidence: 'high',
+      }
+    case 'quality_review':
+      return {
+        microsoftSolutionArea: 'Azure AI Foundry & Semantic Kernel',
+        microsoftProducts: ['Azure OpenAI GPT-4o', 'Semantic Kernel SDK', 'Azure Functions', 'Azure Cosmos DB', 'Microsoft Purview'],
+        microsoftCapability: 'Autonomous compliance validation, multi-rule contract checking, and explainable audit trail synthesis',
+        solutionRationale: `Gives compliance and audit teams verifiable AI-assisted checks with deterministic rule validation and full audit chain-of-custody for ${opportunityTitle.toLowerCase()}.`,
+        solutionArchitecture: 'Audit assets are ingested into a secure Cosmos DB document store. Semantic Kernel orchestrates specialized validation agents executing declarative compliance checklists against Azure OpenAI GPT-4o with strict temperature (0.0). Results, citations, and confidence scores are written into an immutable audit ledger.',
+        solutionPrerequisites: [
+          'Azure subscription with Azure OpenAI GPT-4o provisioned in UK South / Western Europe',
+          'Cosmos DB serverless account with private endpoint and Managed Identity role assignments',
+          'Standardized digital audit checklist and sample ground-truth datasets for validation',
+          'Microsoft Purview audit policy enabled for compliance records',
+        ],
+        solutionControls: [
+          'Deterministic zero-temperature extraction with citation anchor requirements for every asserted compliance finding',
+          'Dual-signoff gate: AI findings remain provisional until certified by a qualified compliance officer',
+          'Role-based access control restricting audit ledger visibility to authorized compliance personas',
+          'Full cryptographic hash verification on original source documents',
+        ],
+        licensingConsiderations: 'Azure consumption pricing for Cosmos DB and Azure OpenAI token usage. Estimated monthly compute under £250 for 5k reviews.',
+        implementationConsiderations: 'Unit Economics: ~£0.04 per complete multi-point review vs £12.00 manual compliance pre-audit. P95 processing time < 4.8s per checklist.',
+        pilotPlan: '30-Day Bounded Engineering Pilot: Week 1: Cosmos DB & Azure OpenAI resource provisioning with private VNet endpoints. Week 2: Semantic Kernel agent checklist rules and prompt assertion harness. Week 3: Benchmark evaluation run against 100 historical compliance audits measuring precision and recall. Week 4: Compliance dashboard integration and pilot sign-off.',
+        leadershipRationale: 'Eliminates regulatory exposure and audit backlog without inflating expensive compliance headcount.',
+        solutionConfidence: 'medium',
+      }
+    case 'work_queue':
+      return {
+        microsoftSolutionArea: 'Power Platform & Azure Service Bus',
+        microsoftProducts: ['Power Automate', 'Azure Service Bus', 'Dataverse', 'Power BI Embedded', 'Azure Logic Apps'],
+        microsoftCapability: 'Real-time work order optimization, predictive SLA triage, and dynamic workforce dispatch',
+        solutionRationale: `Provides resilient message queuing and dynamic scheduling without requiring complex custom middleware for ${opportunityTitle.toLowerCase()}.`,
+        solutionArchitecture: 'Inbound work requests are published to an Azure Service Bus queue. Logic Apps / Power Automate processes messages using a predictive prioritization algorithm that weights SLA urgency, operational skill requirements, and worker availability stored in Dataverse. Optimized schedules update live dispatch boards.',
+        solutionPrerequisites: [
+          'Azure Service Bus Standard tier namespace with SAS / Managed Identity auth',
+          'Power Platform environment with Dataverse capacity and Power Automate process license',
+          'Work order schema definition and historical dispatch dataset for queue tuning',
+          'Entra ID security groups mapped to dispatch operational roles',
+        ],
+        solutionControls: [
+          'Dead-letter queuing with automated alerts for unprocessable or malformed work orders',
+          'Manual override capability allowing supervisors to freeze or reroute queues instantly',
+          'Audit logging on all dynamic reassignment decisions in Dataverse',
+          'SLA monitoring with proactive escalation alerts 30 minutes prior to breach',
+        ],
+        licensingConsiderations: 'Power Automate per-flow license + Azure Service Bus standard messaging (~£10/month).',
+        implementationConsiderations: 'Unit Economics: Negligible compute cost (<£0.001 per message). Reduces average queue wait time by 35% with zero dropped tickets.',
+        pilotPlan: '30-Day Bounded Engineering Pilot: Week 1: Azure Service Bus queue and Dataverse table architecture setup. Week 2: Priority algorithm and Power Automate dispatch flow development. Week 3: Load simulation and failover testing with 200 synthetic work items. Week 4: Pilot deployment with single operational team, SLA monitoring and supervisor feedback review.',
+        leadershipRationale: 'Directly improves operational SLA performance and customer satisfaction while giving dispatch supervisors real-time resource visibility.',
+        solutionConfidence: 'medium',
+      }
+    case 'knowledge_retrieval':
+    default:
+      return {
+        microsoftSolutionArea: 'Azure AI Search & Azure OpenAI (Enterprise RAG)',
+        microsoftProducts: ['Azure AI Search', 'Azure OpenAI GPT-4o', 'Azure Blob Storage', 'Microsoft Entra ID', 'Azure App Service'],
+        microsoftCapability: 'Enterprise retrieval-augmented generation (RAG) with hybrid vector search and semantic reranking over internal knowledge assets',
+        solutionRationale: `Delivers enterprise-grounded knowledge assistance with strict security trimming, ensuring users only see information they are authorized to access for ${opportunityTitle.toLowerCase()}.`,
+        solutionArchitecture: 'Internal repositories sync to encrypted Azure Blob Storage. Azure AI Search indexes content using integrated vectorization (text-embedding-3-large) and semantic rankers with security trimming filters based on Entra ID group claims. Queries execute over private endpoints, and responses include direct citation deep-links.',
+        solutionPrerequisites: [
+          'Azure subscription with Azure AI Search (S1 minimum) and Azure OpenAI GPT-4o in UK South / Sweden Central',
+          'Blob storage container with Entra ID system-assigned managed identity',
+          'Knowledge repository export access and document owner sign-off for corpus ingestion',
+          'Entra ID security group claims mapping for document-level authorization',
+        ],
+        solutionControls: [
+          'Security trimming: search queries filtered at the vector index level by user Entra ID group membership',
+          'Zero data retention & no model training on corporate knowledge assets',
+          'Automated hallucination and groundedness evaluation metrics enforced prior to production cutover',
+          'Private endpoint connectivity with zero public IP exposure',
+        ],
+        licensingConsiderations: 'Azure AI Search S1 instance + Azure OpenAI consumption tokens. Scalable as organization knowledge grows.',
+        implementationConsiderations: 'Unit Economics: ~£0.02 per complex research query vs 25 minutes of manual internal search. P95 latency < 2,100ms.',
+        pilotPlan: '30-Day Bounded Engineering Pilot: Week 1: Azure AI Search, Blob, and OpenAI provisioning with private endpoints. Week 2: Knowledge corpus ingestion, chunking strategy implementation, and embedding index build. Week 3: Prompt engineering, citation grounding verification, and evaluation testing across 50 test queries. Week 4: Team pilot launch with feedback widget, query analytics monitoring, and accuracy sign-off.',
+        leadershipRationale: 'Unlocks institutional knowledge, accelerates onboarding, and saves hours of employee time previously lost searching across scattered internal drives.',
+        solutionConfidence: 'high',
+      }
+  }
+}
+
+type OpportunityBatchAction = 'priority' | 'status' | 'owner' | 'nextStep' | 'enrich'
 
 interface OpportunityBatchRecommendation {
   title: string
@@ -660,6 +1098,7 @@ export function ProductionProcessStage(props: ProductionStageProps) {
   const [selectedProcessId, setSelectedProcessId] = useState<string | null>(null)
   const [selectedFunctionId, setSelectedFunctionId] = useState<string | null>(null)
   const [libraryOpen, setLibraryOpen] = useState(false)
+  const [granularity, setGranularity] = useState<ProcessGranularity>('standard')
   const [activityName, setActivityName] = useState('')
   const [activityDescription, setActivityDescription] = useState('')
   const [bulkEvidenceIds, setBulkEvidenceIds] = useState<string[]>([])
@@ -668,6 +1107,15 @@ export function ProductionProcessStage(props: ProductionStageProps) {
   const [bulkOutcome, setBulkOutcome] = useState<ValidationRecord['outcome']>('confirmed')
   const [bulkSourceReference, setBulkSourceReference] = useState('')
   const [bulkEvidenceType, setBulkEvidenceType] = useState<ValidationRecord['evidenceType']>('interview')
+  const [intakeOpen, setIntakeOpen] = useState(false)
+  const [intakeText, setIntakeText] = useState('')
+  const [intakeSource, setIntakeSource] = useState('Process Discovery Workshop')
+  const [stagedIntake, setStagedIntake] = useState<Array<{
+    activityId: string
+    activityName: string
+    note: string
+    selected: boolean
+  }>>([])
   const { saving, error: saveError, run } = useMutation(refresh)
   const processes = data?.knowledge.filter((item) => item.kind === 'process') ?? []
   const functions = data?.knowledge.filter((item) => item.kind === 'function') ?? []
@@ -739,6 +1187,55 @@ export function ProductionProcessStage(props: ProductionStageProps) {
     })
   }
 
+  const analyzeAndStageNotes = () => {
+    if (!intakeText.trim() || !activities.length) return
+    const lines = intakeText.split('\n').map((l) => l.trim()).filter(Boolean)
+    const staged = activities.map((activity) => {
+      const words = activity.name.toLowerCase().split(/\W+/).filter((w) => w.length > 3)
+      const matchingLines = lines.filter((line) => {
+        const lower = line.toLowerCase()
+        return words.some((w) => lower.includes(w))
+      })
+      const note = matchingLines.length > 0
+        ? matchingLines.join(' ')
+        : lines[0] || `Validated during process walkthrough: ${activity.name}.`
+      return {
+        activityId: activity.id,
+        activityName: activity.name,
+        note,
+        selected: true,
+      }
+    })
+    setStagedIntake(staged)
+  }
+
+  const applyStagedIntake = async () => {
+    const toApply = stagedIntake.filter((item) => item.selected)
+    if (!toApply.length || saving) return
+    await run(async () => {
+      const result = await apiRequest<{
+        validations: ValidationRecord[]
+        failed: Array<{ index: number; reason: string }>
+      }>(`${pathFor(props.organisationId, props.assessment.id)}/validations/bulk`, {
+        method: 'POST',
+        body: JSON.stringify({
+          shared: {
+            subjectType: 'activity',
+            response: intakeText.trim().slice(0, 300) || 'Confirmed through workshop note intake.',
+            outcome: 'confirmed',
+            evidenceType: 'workshop',
+            sourceReference: intakeSource.trim() || 'Workshop intake',
+          },
+          subjects: toApply.map((item) => ({ knowledgeItemId: item.activityId })),
+        }),
+      })
+      props.onNotify?.(`Applied evidence to ${result.validations.length} activit${result.validations.length === 1 ? 'y' : 'ies'} from note intake`)
+      setIntakeOpen(false)
+      setIntakeText('')
+      setStagedIntake([])
+    })
+  }
+
   return (
     <div className="page production-stage-page">
       <StageHeader
@@ -775,26 +1272,55 @@ export function ProductionProcessStage(props: ProductionStageProps) {
           <section className="production-process-library">
             <header>
               <div><Layers3 size={16} /><strong>Starter process library</strong></div>
-              <label className="production-library-function">
-                Function
-                <select
-                  value={selectedFunction?.id ?? ''}
-                  onChange={(event) => {
-                    setSelectedFunctionId(event.target.value)
-                    setSelectedProcessId(
-                      processes.find((item) => item.parentId === event.target.value)?.id ?? null,
-                    )
-                  }}
-                >
-                  {functions.map((item) => <option key={item.id} value={item.id}>{item.name}</option>)}
-                </select>
-              </label>
+              <div className="production-library-controls">
+                <div className="production-library-granularity" role="group" aria-label="Process depth">
+                  <span className="production-granularity-label">Depth:</span>
+                  <button
+                    type="button"
+                    className={`production-granularity-btn ${granularity === 'high' ? 'active' : ''}`}
+                    onClick={() => setGranularity('high')}
+                    title="High-Level (3 activities) — fast leadership discovery"
+                  >
+                    High-Level (3)
+                  </button>
+                  <button
+                    type="button"
+                    className={`production-granularity-btn ${granularity === 'standard' ? 'active' : ''}`}
+                    onClick={() => setGranularity('standard')}
+                    title="Standard (4–5 activities) — balanced operational flow"
+                  >
+                    Standard (4–5)
+                  </button>
+                  <button
+                    type="button"
+                    className={`production-granularity-btn ${granularity === 'detailed' ? 'active' : ''}`}
+                    onClick={() => setGranularity('detailed')}
+                    title="Detailed (6–8 activities) — deep-dive task decomposition"
+                  >
+                    Detailed (6–8)
+                  </button>
+                </div>
+                <label className="production-library-function">
+                  Function
+                  <select
+                    value={selectedFunction?.id ?? ''}
+                    onChange={(event) => {
+                      setSelectedFunctionId(event.target.value)
+                      setSelectedProcessId(
+                        processes.find((item) => item.parentId === event.target.value)?.id ?? null,
+                      )
+                    }}
+                  >
+                    {functions.map((item) => <option key={item.id} value={item.id}>{item.name}</option>)}
+                  </select>
+                </label>
+              </div>
             </header>
             <p>
               These are editable starting points, not facts about the organisation.
-              The card is the preview; applying a starter pack adds the process, its
-              typical activities, common systems, controls and evidence prompts in one
-              step, then you validate it with the people who do the work.
+              The card is the preview; choose your preferred depth (High-Level, Standard, or Detailed)
+              and apply the starter pack to add the process, its typical activities, systems,
+              controls and evidence prompts in one step.
             </p>
             <div className="production-library-grid">
               {suggestedTemplates.map((template) => {
@@ -803,16 +1329,33 @@ export function ProductionProcessStage(props: ProductionStageProps) {
                     item.parentId === selectedFunction?.id &&
                     item.name.toLowerCase() === template.name.toLowerCase(),
                 )
+                const activeActivities = getActivitiesForGranularity(template, granularity)
+                const depthLabel =
+                  granularity === 'high'
+                    ? 'High-Level'
+                    : granularity === 'detailed'
+                      ? 'Detailed'
+                      : 'Standard'
                 return (
                   <article key={template.name} className="production-template-card">
                     <div>
                       <strong>{template.name}</strong>
                       <small>{template.description}</small>
                       <p className="production-template-summary">
-                        {template.activities.length} starter activities
+                        <strong>{activeActivities.length} starter activities</strong> ({depthLabel})
                         {template.systems.length ? ` · ${template.systems.length} typical systems` : ''}
                         {template.controls.length ? ` · ${template.controls.length} controls` : ''}
                       </p>
+                      <div className="production-template-activities-preview">
+                        <ol className="production-template-activity-steps">
+                          {activeActivities.map((act) => (
+                            <li key={act.name}>
+                              <strong>{act.name}</strong>
+                              {act.description ? <span className="production-activity-desc"> — {act.description}</span> : null}
+                            </li>
+                          ))}
+                        </ol>
+                      </div>
                       {(template.systems.length > 0 || template.controls.length > 0) && (
                         <div className="production-template-chips">
                           {template.systems.map((system) => (
@@ -854,12 +1397,12 @@ export function ProductionProcessStage(props: ProductionStageProps) {
                                   evidencePrompts: template.evidencePrompts,
                                 },
                                 assessmentId: props.assessment.id,
-                                activities: template.activities,
+                                activities: activeActivities,
                               }),
                             })
                             setSelectedProcessId(result.process.id)
                             props.onNotify?.(
-                              `Added starter pack "${template.name}" with ${result.activitiesCreated.length} activities`,
+                              `Added starter pack "${template.name}" with ${result.activitiesCreated.length} ${depthLabel.toLowerCase()} activities`,
                             )
                           })}
                         >
@@ -934,15 +1477,93 @@ export function ProductionProcessStage(props: ProductionStageProps) {
                 </label>
               )}
               {selectedProcess && (props.canContribute ?? props.canEdit) && (
-                <button
-                  type="button"
-                  className="secondary-button"
-                  onClick={() => setBulkEvidenceOpen((value) => !value)}
-                >
-                  <ClipboardList size={14} /> {bulkEvidenceOpen ? 'Close bulk evidence' : `Bulk capture evidence${bulkEvidenceIds.length ? ` (${bulkEvidenceIds.length})` : ''}`}
-                </button>
+                <>
+                  <button
+                    type="button"
+                    className="secondary-button"
+                    onClick={() => setIntakeOpen((value) => !value)}
+                  >
+                    <FileText size={14} /> {intakeOpen ? 'Close note intake' : 'Ingest notes / workshop intake'}
+                  </button>
+                  <button
+                    type="button"
+                    className="secondary-button"
+                    onClick={() => setBulkEvidenceOpen((value) => !value)}
+                  >
+                    <ClipboardList size={14} /> {bulkEvidenceOpen ? 'Close bulk evidence' : `Bulk capture evidence${bulkEvidenceIds.length ? ` (${bulkEvidenceIds.length})` : ''}`}
+                  </button>
+                </>
               )}
             </div>
+            {intakeOpen && (
+              <div className="production-intake-form">
+                <p>Paste interview transcripts, workshop summaries, or operating notes. Observations will be mapped to matching process activities for instant verification.</p>
+                <label>
+                  Raw notes / transcript
+                  <textarea
+                    value={intakeText}
+                    onChange={(event) => setIntakeText(event.target.value)}
+                    rows={4}
+                    placeholder="e.g. Finance manager confirmed that invoice receiving takes 2 hours/day with 18% exception rate requiring manual query."
+                  />
+                </label>
+                <div className="production-form-grid">
+                  <label>
+                    Source reference
+                    <input
+                      value={intakeSource}
+                      onChange={(event) => setIntakeSource(event.target.value)}
+                      placeholder="e.g. Discovery Workshop - Finance"
+                    />
+                  </label>
+                  <div style={{ display: 'flex', alignItems: 'flex-end' }}>
+                    <button
+                      type="button"
+                      className="secondary-button"
+                      disabled={!intakeText.trim()}
+                      onClick={analyzeAndStageNotes}
+                    >
+                      <Sparkles size={14} /> Stage evidence for activities
+                    </button>
+                  </div>
+                </div>
+                {stagedIntake.length > 0 && (
+                  <div className="production-intake-staged">
+                    <strong>Staged evidence for {stagedIntake.length} activities:</strong>
+                    <ul className="production-intake-list">
+                      {stagedIntake.map((item, index) => (
+                        <li key={item.activityId}>
+                          <label>
+                            <input
+                              type="checkbox"
+                              checked={item.selected}
+                              onChange={(e) => {
+                                const checked = e.target.checked
+                                setStagedIntake((curr) =>
+                                  curr.map((it, i) => (i === index ? { ...it, selected: checked } : it)),
+                                )
+                              }}
+                            />
+                            <strong>{item.activityName}:</strong> {item.note}
+                          </label>
+                        </li>
+                      ))}
+                    </ul>
+                    <div className="production-editor-footer">
+                      <span>{stagedIntake.filter((i) => i.selected).length} activities to confirm</span>
+                      <button
+                        type="button"
+                        className="primary-button"
+                        disabled={saving || !stagedIntake.some((i) => i.selected)}
+                        onClick={() => void applyStagedIntake()}
+                      >
+                        {saving ? 'Applying...' : `Apply staged evidence to ${stagedIntake.filter((i) => i.selected).length} selected`}
+                      </button>
+                    </div>
+                  </div>
+                )}
+              </div>
+            )}
             {bulkEvidenceOpen && (
               <div className="production-bulk-evidence-form">
                 <p>Check the activities this evidence covers, then record it once. Each selection creates its own traceable validation record.</p>
@@ -1200,6 +1821,8 @@ export function ProductionOpportunitiesStage(props: ProductionStageProps) {
   const [batchStatus, setBatchStatus] = useState<ProductionOpportunity['status']>('prioritised')
   const [batchOwnerUserId, setBatchOwnerUserId] = useState('')
   const [batchNextStep, setBatchNextStep] = useState('Confirm owner, evidence and next validation step.')
+  const [batchArchetype, setBatchArchetype] = useState('document_processing')
+  const [batchSynthesizeSolution, setBatchSynthesizeSolution] = useState(true)
   const [starterPackItem, setStarterPackItem] = useState<DiscoveryItem | null>(null)
   const [starterPackDraft, setStarterPackDraft] = useState<OpportunityStarterPackDraft | null>(null)
   const [starterPackLoadingId, setStarterPackLoadingId] = useState<string | null>(null)
@@ -1291,6 +1914,7 @@ export function ProductionOpportunitiesStage(props: ProductionStageProps) {
       if (effectiveBatchActionMode === 'priority') return item.priorityBand !== batchPriority
       if (effectiveBatchActionMode === 'status') return item.status !== batchStatus
       if (effectiveBatchActionMode === 'owner') return item.ownerUserId !== (effectiveBatchOwnerUserId || null)
+      if (effectiveBatchActionMode === 'enrich') return true
       return item.nextStep.trim() !== batchNextStep.trim()
     })
 
@@ -1301,14 +1925,56 @@ export function ProductionOpportunitiesStage(props: ProductionStageProps) {
 
     await run(async () => {
       await Promise.all(targetItems.map((item) => {
-        const payload =
-          effectiveBatchActionMode === 'priority'
-            ? { priorityBand: batchPriority }
-            : effectiveBatchActionMode === 'status'
-              ? { status: batchStatus }
-              : effectiveBatchActionMode === 'owner'
-                ? { ownerUserId: effectiveBatchOwnerUserId || null }
-                : { nextStep: batchNextStep.trim() }
+        let payload: Record<string, unknown>
+        if (effectiveBatchActionMode === 'priority') {
+          payload = { priorityBand: batchPriority }
+        } else if (effectiveBatchActionMode === 'status') {
+          payload = { status: batchStatus }
+        } else if (effectiveBatchActionMode === 'owner') {
+          payload = { ownerUserId: effectiveBatchOwnerUserId || null }
+        } else if (effectiveBatchActionMode === 'enrich') {
+          const arch = valueArchetypes[batchArchetype] ?? valueArchetypes.document_processing
+          payload = {
+            annualValue: arch.annualValue,
+            annualValueLow: arch.annualValueLow,
+            annualValueBase: arch.annualValueBase,
+            annualValueHigh: arch.annualValueHigh,
+            investmentRequired: arch.investmentRequired,
+            investmentRequiredLow: arch.investmentRequiredLow,
+            investmentRequiredBase: arch.investmentRequiredBase,
+            investmentRequiredHigh: arch.investmentRequiredHigh,
+            annualHoursSaved: arch.annualHoursSaved,
+            valueFormula: arch.valueFormula,
+            valueSource: arch.valueSource,
+            valueAssumptions: arch.valueAssumptions,
+            valueScore: 4,
+            feasibilityScore: 4,
+            readinessScore: 4,
+            strategicAlignmentScore: 4,
+            riskScore: 2,
+            valueConfidence: 'medium',
+            status: item.status === 'candidate' ? 'review' : item.status,
+            priorityBand: 'now',
+            nextStep: item.nextStep || 'Validate the evidence, ranges and source before marking this opportunity as value validated.',
+          }
+          if (batchSynthesizeSolution) {
+            const blueprint = getTechnicalBlueprint(batchArchetype, item.title)
+            payload.microsoftSolutionArea = blueprint.microsoftSolutionArea
+            payload.microsoftProducts = blueprint.microsoftProducts
+            payload.microsoftCapability = blueprint.microsoftCapability
+            payload.solutionRationale = blueprint.solutionRationale
+            payload.solutionArchitecture = blueprint.solutionArchitecture
+            payload.solutionPrerequisites = blueprint.solutionPrerequisites
+            payload.solutionControls = blueprint.solutionControls
+            payload.licensingConsiderations = blueprint.licensingConsiderations
+            payload.implementationConsiderations = blueprint.implementationConsiderations
+            payload.pilotPlan = blueprint.pilotPlan
+            payload.leadershipRationale = blueprint.leadershipRationale
+            payload.solutionConfidence = blueprint.solutionConfidence
+          }
+        } else {
+          payload = { nextStep: batchNextStep.trim() }
+        }
         return apiRequest(
           `${pathFor(props.organisationId, props.assessment.id)}/opportunities/${item.id}`,
           {
@@ -1318,7 +1984,9 @@ export function ProductionOpportunitiesStage(props: ProductionStageProps) {
         )
       }))
       props.onNotify?.(
-        `Updated ${targetItems.length} opportunity record${targetItems.length === 1 ? '' : 's'}`,
+        effectiveBatchActionMode === 'enrich'
+          ? `Enriched ${targetItems.length} opportunity record${targetItems.length === 1 ? '' : 's'} with value and solution model`
+          : `Updated ${targetItems.length} opportunity record${targetItems.length === 1 ? '' : 's'}`,
       )
     })
   }
@@ -1475,12 +2143,34 @@ export function ProductionOpportunitiesStage(props: ProductionStageProps) {
             </div>
             <div className="production-accelerator-panel">
               <div className="production-batch-tabs" role="tablist" aria-label="Batch action type">
+                <button type="button" className={effectiveBatchActionMode === 'enrich' ? 'active' : ''} onClick={() => setBatchActionMode('enrich')}>Auto-enrich</button>
                 <button type="button" className={effectiveBatchActionMode === 'priority' ? 'active' : ''} onClick={() => setBatchActionMode('priority')}>Priority</button>
                 <button type="button" className={effectiveBatchActionMode === 'status' ? 'active' : ''} onClick={() => setBatchActionMode('status')}>Status</button>
                 <button type="button" className={effectiveBatchActionMode === 'owner' ? 'active' : ''} onClick={() => setBatchActionMode('owner')}>Owner</button>
                 <button type="button" className={effectiveBatchActionMode === 'nextStep' ? 'active' : ''} onClick={() => setBatchActionMode('nextStep')}>Next validation</button>
               </div>
               <div className="production-batch-fields">
+                {effectiveBatchActionMode === 'enrich' && (
+                  <div className="production-batch-enrich-fields" style={{ display: 'grid', gap: '8px' }}>
+                    <label>
+                      Calculation archetype
+                      <select value={batchArchetype} onChange={(e) => setBatchArchetype(e.target.value)} disabled={!canBatchUpdate}>
+                        {Object.values(valueArchetypes).map((arch) => (
+                          <option key={arch.id} value={arch.id}>{arch.name}</option>
+                        ))}
+                      </select>
+                    </label>
+                    <label style={{ display: 'flex', alignItems: 'center', gap: '8px', fontSize: '11px', cursor: 'pointer' }}>
+                      <input
+                        type="checkbox"
+                        checked={batchSynthesizeSolution}
+                        onChange={(e) => setBatchSynthesizeSolution(e.target.checked)}
+                        disabled={!canBatchUpdate}
+                      />
+                      <span>Auto-synthesize Microsoft solution architecture, governance & pilot plan</span>
+                    </label>
+                  </div>
+                )}
                 {effectiveBatchActionMode === 'priority' && (
                   <label>
                     Priority band
@@ -1548,7 +2238,7 @@ export function ProductionOpportunitiesStage(props: ProductionStageProps) {
                   disabled={!canBatchUpdate || !selectedBatch.length || saving}
                   onClick={() => void applyBatchAction()}
                 >
-                  {saving ? 'Applying...' : `Apply to ${selectedBatch.length} selected`}
+                  {saving ? 'Applying...' : effectiveBatchActionMode === 'enrich' ? `Enrich ${selectedBatch.length} selected` : `Apply to ${selectedBatch.length} selected`}
                 </button>
                 <button
                   className="text-button"
@@ -1560,6 +2250,14 @@ export function ProductionOpportunitiesStage(props: ProductionStageProps) {
                 </button>
               </div>
               <div className="production-batch-shortcuts">
+                <button
+                  type="button"
+                  className="text-button"
+                  onClick={() => selectGaps((item) => !item.valueValidated, 'enrich')}
+                  disabled={!selectedOpportunities.length || saving}
+                >
+                  Unmodelled
+                </button>
                 <button
                   type="button"
                   className="text-button"
@@ -1896,6 +2594,63 @@ function OpportunityEditor({
   const payback = draft.annualValue && draft.investmentRequired
     ? Math.round((draft.investmentRequired / draft.annualValue) * 12 * 10) / 10
     : null
+
+  const applyArchetype = (archetypeKey: string) => {
+    const archetype = valueArchetypes[archetypeKey]
+    if (!archetype) return
+    setDraft((curr) => ({
+      ...curr,
+      annualValue: archetype.annualValue,
+      annualValueLow: archetype.annualValueLow,
+      annualValueBase: archetype.annualValueBase,
+      annualValueHigh: archetype.annualValueHigh,
+      investmentRequired: archetype.investmentRequired,
+      investmentRequiredLow: archetype.investmentRequiredLow,
+      investmentRequiredBase: archetype.investmentRequiredBase,
+      investmentRequiredHigh: archetype.investmentRequiredHigh,
+      annualHoursSaved: archetype.annualHoursSaved,
+      valueFormula: archetype.valueFormula,
+      valueSource: archetype.valueSource,
+      valueAssumptions: archetype.valueAssumptions,
+      valueScore: 4,
+      feasibilityScore: 4,
+      readinessScore: 4,
+      strategicAlignmentScore: 4,
+      riskScore: 2,
+      valueConfidence: 'medium',
+      nextStep: curr.nextStep || 'Validate the evidence, ranges and source before marking this opportunity as value validated.',
+    }))
+  }
+
+  const synthesizeSolutionFit = () => {
+    const titleLower = draft.title.toLowerCase()
+    const matchedArchetype = Object.keys(valueArchetypes).find((k) =>
+      titleLower.includes(k.replace('_', ' ')) ||
+      (k === 'document_processing' && (titleLower.includes('invoice') || titleLower.includes('document') || titleLower.includes('receipt') || titleLower.includes('paper'))) ||
+      (k === 'service_triage' && (titleLower.includes('triage') || titleLower.includes('inquir') || titleLower.includes('ticket') || titleLower.includes('customer') || titleLower.includes('helpdesk'))) ||
+      (k === 'quality_review' && (titleLower.includes('audit') || titleLower.includes('compliance') || titleLower.includes('review') || titleLower.includes('contract'))) ||
+      (k === 'work_queue' && (titleLower.includes('queue') || titleLower.includes('schedul') || titleLower.includes('dispatch') || titleLower.includes('work order')))
+    ) || 'document_processing'
+    const blueprint = getTechnicalBlueprint(matchedArchetype, draft.title)
+    setDraft((curr) => ({
+      ...curr,
+      microsoftSolutionArea: blueprint.microsoftSolutionArea,
+      microsoftProducts: blueprint.microsoftProducts,
+      microsoftCapability: blueprint.microsoftCapability,
+      solutionRationale: blueprint.solutionRationale,
+      solutionArchitecture: blueprint.solutionArchitecture,
+      solutionPrerequisites: blueprint.solutionPrerequisites,
+      solutionControls: blueprint.solutionControls,
+      licensingConsiderations: blueprint.licensingConsiderations,
+      implementationConsiderations: blueprint.implementationConsiderations,
+      pilotPlan: blueprint.pilotPlan,
+      leadershipRationale: blueprint.leadershipRationale,
+      solutionConfidence: blueprint.solutionConfidence,
+      priorityBand: curr.priorityBand === 'unscored' ? 'now' : curr.priorityBand,
+      status: curr.status === 'candidate' ? 'validated' : curr.status,
+    }))
+  }
+
   return (
     <form className="production-opportunity-editor" onSubmit={(event) => {
       event.preventDefault()
@@ -1947,6 +2702,33 @@ function OpportunityEditor({
       })
     }}>
       <header><div><Target size={16} /><strong>{draft.title}</strong></div><small>Opportunity inspector · v{draft.version}</small></header>
+      <div className="production-accelerator-strip">
+        <div className="production-archetype-picker">
+          <label>
+            <span><Calculator size={13} /> <strong>Financial calculation preset</strong></span>
+            <select
+              defaultValue=""
+              onChange={(e) => {
+                if (e.target.value) applyArchetype(e.target.value)
+              }}
+              disabled={!canEdit}
+            >
+              <option value="">Choose conservative value archetype…</option>
+              {Object.values(valueArchetypes).map((arch) => (
+                <option key={arch.id} value={arch.id}>{arch.name}</option>
+              ))}
+            </select>
+          </label>
+        </div>
+        <button
+          type="button"
+          className="secondary-button"
+          onClick={synthesizeSolutionFit}
+          disabled={!canEdit}
+        >
+          <Sparkles size={13} /> Synthesize Microsoft fit & governance
+        </button>
+      </div>
       <label>Opportunity description<textarea value={draft.description} onChange={(event) => set('description', event.target.value)} rows={3} disabled={!canEdit} /></label>
       <label>Desired outcome<textarea value={draft.desiredOutcome} onChange={(event) => set('desiredOutcome', event.target.value)} rows={2} disabled={!canEdit} placeholder="What measurable change should this create?" /></label>
       <div className="production-form-grid">

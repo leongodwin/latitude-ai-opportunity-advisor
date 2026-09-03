@@ -11,6 +11,7 @@ import {
 } from 'lucide-react'
 import { apiRequest } from '../lib/api'
 import type { ViewId } from '../types'
+import { AcceleratorConsole } from './AcceleratorConsole'
 import type {
   AssessmentCockpit,
   DiscoveryItem,
@@ -92,6 +93,7 @@ export function DecisionRoom({ organisationId, assessment, onNavigate }: Decisio
   const [artifactUri, setArtifactUri] = useState('')
   const [governing, setGoverning] = useState(false)
   const [composing, setComposing] = useState(false)
+  const [remediating, setRemediating] = useState(false)
 
   useEffect(() => {
     let cancelled = false
@@ -167,6 +169,37 @@ export function DecisionRoom({ organisationId, assessment, onNavigate }: Decisio
       setError(composeError instanceof Error ? composeError.message : 'Roadmap and decision asks could not be composed.')
     } finally {
       setComposing(false)
+    }
+  }
+
+  const generateRemediationAsks = async () => {
+    if (remediating || !data) return
+    setRemediating(true)
+    try {
+      const openGates = (data.readiness.gates ?? []).filter((g) => !g.passed)
+      const asks = openGates.map((gate) => {
+        if (gate.id === 'evidence') return 'Conduct 30-min process owner walkthrough to confirm evidence for unverified activities'
+        if (gate.id === 'owners') return 'Appoint accountable department business owners for candidate opportunities'
+        if (gate.id === 'value') return 'Request finance controller review to validate low, base, and high outcome assumptions'
+        if (gate.id === 'solutions') return 'Confirm Microsoft architecture prerequisites and licensing with enterprise IT'
+        if (gate.id === 'roadmap') return 'Review and validate milestone dates and pilot scope with steering committee'
+        return `Governance follow-up required: ${gate.label} - ${gate.detail}`
+      })
+
+      if (asks.length > 0) {
+        await apiRequest(`${pathFor(organisationId, assessment.id)}/roadmap-composer/apply`, {
+          method: 'POST',
+          body: JSON.stringify({
+            opportunityIds: [],
+            decisionAsks: asks,
+          }),
+        })
+        setRefreshKey((v) => v + 1)
+      }
+    } catch (err) {
+      setError(err instanceof Error ? err.message : 'Could not generate remediation asks')
+    } finally {
+      setRemediating(false)
     }
   }
 
@@ -417,9 +450,17 @@ export function DecisionRoom({ organisationId, assessment, onNavigate }: Decisio
             <button className="secondary-button" disabled={composing || !opportunities.length} onClick={() => void composeRoadmapAndAsks()}>
               <Sparkles size={14} /> {composing ? 'Composing...' : 'Compose roadmap & decision asks'}
             </button>
+            <button
+              className="secondary-button"
+              disabled={remediating || !opportunities.length}
+              onClick={() => void generateRemediationAsks()}
+            >
+              <Target size={14} /> {remediating ? 'Generating asks...' : 'Auto-generate remediation asks for open gates'}
+            </button>
           </div>
         </section>
       )}
+      <AcceleratorConsole organisationId={organisationId} assessment={assessment} />
       <section className="production-data-sheet decision-room-governance">
         <header><div><ShieldCheck size={16} /><strong>Governance record</strong></div><small>{data?.readiness.ready ? 'All approval gates passed' : `${data?.readiness.blockers.length ?? 0} approval gate${(data?.readiness.blockers.length ?? 0) === 1 ? '' : 's'} open`}</small></header>
         <p className="production-sheet-note">Validate, defer or reject incomplete hypotheses. Approve is enabled only when every readiness gate passes.</p>

@@ -6154,7 +6154,8 @@ td small {
 
 .cover-map {
   position: absolute;
-  inset: 80px -30px auto 160px;
+  inset: 80px 0 auto 160px;
+  max-width: calc(100% - 160px);
   opacity: 0.65;
 }
 
@@ -8635,6 +8636,16 @@ td small {
 }
 
 @media print {
+  @page {
+    margin: 12mm 15mm;
+    size: A4 portrait;
+  }
+
+  * {
+    -webkit-print-color-adjust: exact !important;
+    print-color-adjust: exact !important;
+  }
+
   .sidebar,
   .topbar,
   .page-heading,
@@ -8642,38 +8653,70 @@ td small {
   .report-register,
   .report-generation-sheet,
   .report-command-bar,
+  .assessment-flight-path,
+  .report-draft-toolbar,
+  .report-fallback-notice,
   .toast {
     display: none !important;
   }
 
   .main-canvas {
-    margin: 0;
-    background: white;
+    margin: 0 !important;
+    padding: 0 !important;
+    background: white !important;
   }
 
   .page {
-    width: 100%;
-    max-width: none;
-    padding: 0;
+    width: 100% !important;
+    max-width: 100% !important;
+    padding: 0 !important;
   }
 
-  .report-layout {
-    display: block;
-  }
-
+  .report-layout,
   .shared-report-layout {
-    display: block;
+    display: block !important;
+    width: 100% !important;
+    padding: 0 !important;
   }
 
   .report-document {
-    border: 0;
-    box-shadow: none;
+    border: 0 !important;
+    box-shadow: none !important;
+    width: 100% !important;
+    max-width: 100% !important;
+    padding: 0 !important;
+    margin: 0 !important;
+    background: white !important;
   }
 
-  .report-cover,
+  .report-cover {
+    min-height: 80vh !important;
+    break-after: page !important;
+    page-break-after: always !important;
+    overflow: hidden !important;
+  }
+
   .report-section {
-    min-height: 100vh;
-    break-after: page;
+    min-height: auto !important;
+    break-after: auto !important;
+    page-break-after: auto !important;
+    padding: 24px 0 !important;
+    margin-bottom: 24px !important;
+  }
+
+  .report-solution-blueprint,
+  .report-portfolio-matrix,
+  .report-cashflow-horizon,
+  .workforce-role-card,
+  .rai-pillar-card,
+  .cashflow-table,
+  .blueprint-topology-flow,
+  .blueprint-sprint-grid,
+  .report-finding-band,
+  .report-pack-grid,
+  .report-ledger-row {
+    break-inside: avoid !important;
+    page-break-inside: avoid !important;
   }
 }
 .decision-room-profile,
@@ -9040,6 +9083,8 @@ td small {
   margin: 24px 0;
   padding: 24px 28px;
   box-shadow: 0 4px 12px rgba(15, 23, 42, 0.04);
+  box-sizing: border-box;
+  max-width: 100%;
 }
 
 .blueprint-header {
@@ -9185,8 +9230,8 @@ td small {
 
 .topology-node {
   flex: 1;
-  min-width: 140px;
-  padding: 8px 10px;
+  min-width: 105px;
+  padding: 6px 8px;
   background: #1e293b;
   border: 1px solid #334155;
   border-radius: 4px;
@@ -9256,6 +9301,8 @@ td small {
   display: flex;
   flex-direction: column;
   justify-content: space-between;
+  overflow-wrap: break-word;
+  word-break: break-word;
 }
 
 .sprint-card-header {
@@ -9284,6 +9331,8 @@ td small {
   color: var(--ink-soft, #475569);
   line-height: 1.45;
   margin: 0 0 10px;
+  overflow-wrap: break-word;
+  word-break: break-word;
 }
 
 .sprint-criteria {
@@ -9293,6 +9342,8 @@ td small {
   padding-top: 8px;
   border-top: 1px dashed var(--line, #cbd5e1);
   color: #166534;
+  overflow-wrap: break-word;
+  word-break: break-word;
 }
 
 .sprint-criteria small {
@@ -9440,6 +9491,8 @@ td small {
   border: 1px solid var(--line-strong, #cbd5e1);
   border-radius: 8px;
   box-shadow: 0 4px 12px rgba(15, 23, 42, 0.04);
+  box-sizing: border-box;
+  max-width: 100%;
 }
 
 .report-matrix-axis-y {
@@ -9567,6 +9620,8 @@ td small {
   border-radius: 8px;
   padding: 24px;
   box-shadow: 0 4px 12px rgba(15, 23, 42, 0.04);
+  box-sizing: border-box;
+  max-width: 100%;
 }
 
 .cashflow-summary-strip {

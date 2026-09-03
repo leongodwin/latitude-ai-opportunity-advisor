@@ -75,10 +75,23 @@ const processTemplates: Record<string, ProcessTemplate[]> = {
         { name: 'Receive and log invoices', description: 'Capture incoming supplier invoices from mailbox or portal.' },
         { name: 'Match to purchase order', description: 'Check invoice details against the purchase order and receipt.' },
         { name: 'Route for approval', description: 'Send discrepancies and sign-off requests to the right approver.' },
+        { name: 'Authorize and disburse payment', description: 'Execute approved payment batches and issue remittance advice.' },
       ],
       systems: ['ERP / finance system', 'Shared invoice mailbox'],
       controls: ['Segregation of duties between requester and approver', 'Approval threshold enforced before payment'],
       evidencePrompts: ['What is the monthly invoice volume and exception rate?', 'Who currently approves payments above the delegated limit?'],
+    },
+    {
+      name: 'Vendor and supplier onboarding',
+      description: 'Verify supplier compliance, bank details, and tax credentials before trading.',
+      activities: [
+        { name: 'Collect vendor credentials', description: 'Obtain company registration, VAT/tax certificates and bank details.' },
+        { name: 'Verify compliance and fraud risk', description: 'Perform anti-money laundering, sanctions and bank account verification.' },
+        { name: 'Create vendor master record', description: 'Provision vendor account in the ERP with approved payment terms.' },
+      ],
+      systems: ['ERP / finance system', 'Compliance verification portal'],
+      controls: ['Dual-signoff on supplier bank account changes', 'Sanctions screening prior to activation'],
+      evidencePrompts: ['How many new vendors are onboarded each month?', 'How are supplier bank account modifications verified today?'],
     },
     {
       name: 'Expense processing',
@@ -151,11 +164,24 @@ const processTemplates: Record<string, ProcessTemplate[]> = {
       evidencePrompts: ['How far ahead is capacity currently planned?', 'What data feeds the current forecast?'],
     },
     {
+      name: 'Purchase order and requisition management',
+      description: 'Review department purchase requisitions, verify budget, and issue purchase orders.',
+      activities: [
+        { name: 'Review purchase requisition', description: 'Assess business need, technical specifications and cost center allocation.' },
+        { name: 'Check budget and approve', description: 'Validate funding against approved departmental budget limits.' },
+        { name: 'Dispatch purchase order', description: 'Generate binding purchase order to supplier and record commitment in ERP.' },
+      ],
+      systems: ['ERP / procurement platform', 'Budget management system'],
+      controls: ['Delegation of authority spend thresholds', 'Approved supplier catalog enforcement'],
+      evidencePrompts: ['What is the turnaround time from requisition submission to PO generation?', 'What percentage of spend is off-contract today?'],
+    },
+    {
       name: 'Quality assurance',
       description: 'Check delivered work against standards and resolve exceptions.',
       activities: [
         { name: 'Review delivered work', description: 'Check output against the defined quality standard.' },
         { name: 'Resolve exceptions', description: 'Investigate and correct non-conforming work.' },
+        { name: 'Track corrective actions and trends', description: 'Record recurring quality failure modes and update standard operating procedures.' },
       ],
       systems: ['Quality management system'],
       controls: ['Independent review of a sample of completed work'],
@@ -167,6 +193,7 @@ const processTemplates: Record<string, ProcessTemplate[]> = {
       activities: [
         { name: 'Log incident', description: 'Capture the incident, severity and impacted area.' },
         { name: 'Triage and resolve', description: 'Assign an owner and track resolution to closure.' },
+        { name: 'Conduct post-incident review', description: 'Identify root cause, preventative remediations and update operational runbooks.' },
       ],
       systems: ['Incident or service management system'],
       controls: ['Severity-based escalation path', 'Root cause review for major incidents'],
@@ -191,6 +218,7 @@ const processTemplates: Record<string, ProcessTemplate[]> = {
       activities: [
         { name: 'Investigate enquiry', description: 'Gather the information needed to answer the customer.' },
         { name: 'Respond and close case', description: 'Provide the answer and confirm resolution.' },
+        { name: 'Capture knowledge and escalation feedback', description: 'Update support knowledge base and escalate systemic issues to product teams.' },
       ],
       systems: ['Customer service / case management system', 'Knowledge base'],
       controls: ['Answers checked against approved knowledge content'],
@@ -214,10 +242,11 @@ const processTemplates: Record<string, ProcessTemplate[]> = {
       description: 'Move candidates through selection and prepare new starters.',
       activities: [
         { name: 'Screen candidates', description: 'Review applications against the role requirements.' },
-        { name: 'Prepare new starter', description: 'Coordinate access, equipment and induction tasks.' },
+        { name: 'Coordinate interviews and offer', description: 'Manage interview loops, collect feedback, and prepare contract offers.' },
+        { name: 'Deliver new starter induction', description: 'Coordinate IT hardware, system provisioning, and induction curriculum.' },
       ],
       systems: ['Applicant tracking system', 'HR information system'],
-      controls: ['Right-to-work and reference checks completed before start'],
+      controls: ['Right-to-work and reference checks completed before start', 'Standardized compensation banding review'],
       evidencePrompts: ['How many roles are recruited for each quarter?', 'What causes the most delay in the current onboarding process?'],
     },
     {
@@ -250,6 +279,7 @@ const processTemplates: Record<string, ProcessTemplate[]> = {
       activities: [
         { name: 'Log service request', description: 'Capture the request and required approvals.' },
         { name: 'Fulfil request', description: 'Complete the requested change and confirm with the requester.' },
+        { name: 'Verify user acceptance', description: 'Confirm resolution with user and capture satisfaction feedback.' },
       ],
       systems: ['IT service management system'],
       controls: ['Approval required for privileged or costly requests'],
@@ -260,6 +290,7 @@ const processTemplates: Record<string, ProcessTemplate[]> = {
       description: 'Approve, provision and review access to systems and data.',
       activities: [
         { name: 'Approve access request', description: 'Confirm business justification before granting access.' },
+        { name: 'Provision identity credentials', description: 'Assign least-privilege roles in identity directory and configure MFA.' },
         { name: 'Review access periodically', description: 'Check existing access remains appropriate.' },
       ],
       systems: ['Identity and access management platform'],
@@ -320,6 +351,7 @@ const processTemplates: Record<string, ProcessTemplate[]> = {
       activities: [
         { name: 'Review contract terms', description: 'Identify obligations, dates and non-standard clauses.' },
         { name: 'Route for approval', description: 'Send flagged terms to the right approver.' },
+        { name: 'Route for execution and archive', description: 'Secure executive digital signatures and index contractual obligations.' },
       ],
       systems: ['Contract lifecycle management system'],
       controls: ['Qualified legal review before non-standard terms are accepted'],
@@ -346,6 +378,44 @@ const processTemplates: Record<string, ProcessTemplate[]> = {
       systems: ['Regulatory tracking tool or register'],
       controls: ['Register of obligations kept current with an owner per item'],
       evidencePrompts: ['How are regulatory changes currently tracked?', 'What is the current backlog of required actions?'],
+    },
+  ],
+  procurement: [
+    {
+      name: 'Supplier onboarding and due diligence',
+      description: 'Validate supplier credentials, compliance certifications and bank details.',
+      activities: [
+        { name: 'Collect supplier documentation', description: 'Gather insurance, tax registration, ISO certifications and bank details.' },
+        { name: 'Perform compliance and risk screening', description: 'Run sanctions checks, financial health audits and cyber risk assessments.' },
+        { name: 'Activate supplier master record', description: 'Approve vendor profile in ERP with negotiated commercial payment terms.' },
+      ],
+      systems: ['ERP / finance system', 'Supplier management portal', 'Third-party screening service'],
+      controls: ['Mandatory independent callback for bank detail verification', 'Dual authorization before vendor activation'],
+      evidencePrompts: ['How many suppliers are onboarded annually?', 'What is the average lead time to complete supplier due diligence?'],
+    },
+    {
+      name: 'Purchase requisition and PO processing',
+      description: 'Capture internal purchase requests, verify budget allocations and issue orders.',
+      activities: [
+        { name: 'Review purchase request', description: 'Assess business need, technical specifications and contract compliance.' },
+        { name: 'Check budget and approve', description: 'Validate funding against departmental cost centers and spend limits.' },
+        { name: 'Dispatch purchase order', description: 'Generate binding PO to supplier and record commitment in ERP.' },
+      ],
+      systems: ['ERP / procurement system', 'Budget tracking tool'],
+      controls: ['Enforce approved vendor catalogs', 'Delegation of authority spend approval thresholds'],
+      evidencePrompts: ['What is the average cycle time from requisition to issued PO?', 'What percentage of invoices arrive without a matching PO?'],
+    },
+    {
+      name: 'Supplier performance and contract compliance',
+      description: 'Track vendor SLA delivery, rebate achievements and contract renewal dates.',
+      activities: [
+        { name: 'Monitor delivery against SLA', description: 'Track order fulfillment timeliness, defect rates and service responsiveness.' },
+        { name: 'Review rebate and pricing compliance', description: 'Ensure invoiced prices conform to agreed master service agreements.' },
+        { name: 'Conduct periodic supplier reviews', description: 'Score supplier performance and negotiate contract renewals.' },
+      ],
+      systems: ['ERP / procurement system', 'Contract repository', 'BI reporting tool'],
+      controls: ['Documented quarterly business reviews for tier-1 suppliers', 'Annual contract compliance audit'],
+      evidencePrompts: ['How are supplier SLAs currently tracked and scored?', 'How much value is recovered annually through invoice price verification?'],
     },
   ],
 }

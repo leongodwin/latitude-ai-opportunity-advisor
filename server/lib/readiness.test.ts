@@ -36,6 +36,8 @@ test('requires direct source-linked evidence and complete delivery gates for app
       opportunityId: 'opp-1',
       status: 'validated',
       outcome: 'confirmed',
+      sourceArtifactId: 'artifact-1',
+      sourceArtifactActive: true,
       sourceReference: 'Finance extract',
     }],
     roadmap: [{
@@ -49,8 +51,54 @@ test('requires direct source-linked evidence and complete delivery gates for app
   assert.equal(evaluateDecisionReadiness(input).ready, true)
   assert.equal(evaluateDecisionReadiness({
     ...input,
-    validations: [{ ...input.validations[0], sourceReference: '' }],
+    validations: [{ ...input.validations[0], sourceArtifactId: null, sourceReference: 'Generic label' }],
   }).blockers.includes('evidence'), true)
+})
+
+test('does not count duplicate or legacy label-only evidence as approval-ready coverage', () => {
+  const result = evaluateDecisionReadiness({
+    opportunities: [completeOpportunity, { ...completeOpportunity, id: 'opp-2' }],
+    validations: [
+      {
+        opportunityId: 'opp-1',
+        status: 'validated',
+        outcome: 'confirmed',
+        sourceArtifactId: 'artifact-1',
+        sourceArtifactActive: true,
+      },
+      {
+        opportunityId: 'opp-1',
+        status: 'validated',
+        outcome: 'confirmed',
+        sourceArtifactId: 'artifact-2',
+        sourceArtifactActive: true,
+      },
+      {
+        opportunityId: 'opp-2',
+        status: 'validated',
+        outcome: 'confirmed',
+        sourceReference: 'Long legacy label without registered source',
+      },
+    ],
+    roadmap: [
+      {
+        opportunityId: 'opp-1',
+        ownerUserId: 'user-1',
+        targetDate: '2026-10-01',
+        successMeasures: ['Cycle time'],
+        status: 'ready',
+      },
+      {
+        opportunityId: 'opp-2',
+        ownerUserId: 'user-1',
+        targetDate: '2026-10-01',
+        successMeasures: ['Cycle time'],
+        status: 'ready',
+      },
+    ],
+  })
+  assert.equal(result.ready, false)
+  assert.ok(result.blockers.includes('evidence'))
 })
 
 test('does not approve incomplete value or solution data', () => {

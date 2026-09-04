@@ -7,13 +7,79 @@ import { authenticate } from '../middleware/auth'
 import { requireOrganisationRole } from '../services/authorisation'
 import { canUpdateCommentStatus } from '../services/comment-permissions'
 import { requireAssessment } from '../services/tenancy'
-import type { AuthenticatedRequest } from '../types'
+import type { AuthenticatedRequest, MembershipRole } from '../types'
 
 const router = Router()
 const uuidSchema = z.string().uuid()
 const commentSchema = z.object({
   body: z.string().trim().min(2).max(2000),
 })
+const dateSchema = z.string().regex(/^\d{4}-\d{2}-\d{2}$/)
+const participantAskSchema = z.object({
+  kind: z.enum(['task', 'decision_ask']),
+  opportunityId: uuidSchema.nullable().optional(),
+  text: z.string().trim().min(2).max(500),
+  ownerUserId: uuidSchema.nullable().optional(),
+  ownerLabel: z.string().trim().max(200).default(''),
+  dueDate: dateSchema.nullable().optional(),
+  sourceArtifactId: uuidSchema.nullable().optional(),
+})
+const participantAskOutcomeSchema = z.object({
+  expectedVersion: z.number().int().positive(),
+  status: z.enum(['open', 'in_progress', 'blocked', 'complete', 'cancelled', 'decided', 'deferred']),
+  outcome: z.string().trim().max(4000).default(''),
+  sourceArtifactId: uuidSchema.nullable().optional(),
+})
+const readRoles: MembershipRole[] = ['owner', 'admin', 'consultant', 'participant', 'viewer']
+const writeRoles: MembershipRole[] = ['owner', 'admin', 'consultant', 'participant']
+
+async function requireSourceArtifactReference(
+  organisationId: string,
+  assessmentId: string,
+  sourceArtifactId: string | null | undefined,
+) {
+  if (!sourceArtifactId) return
+  const result = await pool.query(
+    `SELECT 1 FROM source_artifacts
+     WHERE id = $1 AND organisation_id = $2 AND assessment_id = $3
+       AND status = 'active'`,
+    [sourceArtifactId, organisationId, assessmentId],
+  )
+  if (!result.rowCount) {
+    throw new AppError(400, 'invalid_source_artifact', 'Source artifact not found')
+  }
+}
+
+async function requireMemberReference(
+  organisationId: string,
+  userId: string | null | undefined,
+) {
+  if (!userId) return
+  const result = await pool.query(
+    `SELECT 1 FROM memberships WHERE organisation_id = $1 AND user_id = $2`,
+    [organisationId, userId],
+  )
+  if (!result.rowCount) {
+    throw new AppError(400, 'invalid_owner', 'The owner must belong to the organisation')
+  }
+}
+
+async function requireOpportunityReference(
+  organisationId: string,
+  assessmentId: string,
+  opportunityId: string | null | undefined,
+) {
+  if (!opportunityId) return
+  const result = await pool.query(
+    `SELECT 1 FROM assessment_opportunities
+     WHERE id = $1 AND organisation_id = $2 AND assessment_id = $3
+       AND status <> 'archived'`,
+    [opportunityId, organisationId, assessmentId],
+  )
+  if (!result.rowCount) {
+    throw new AppError(400, 'invalid_opportunity', 'Opportunity not found')
+  }
+}
 
 router.use(authenticate)
 
@@ -24,7 +90,7 @@ router.get(
     const assessmentId = uuidSchema.parse(request.params.assessmentId)
     const auth = (request as AuthenticatedRequest).auth
     await requireOrganisationRole(organisationId, auth.user.id, [
-      'owner', 'admin', 'consultant', 'participant', 'viewer',
+      ...readRoles,
     ])
     await requireAssessment(organisationId, assessmentId)
 
@@ -172,6 +238,178 @@ router.patch(
       return updated.rows[0]
     })
     response.json({ comment })
+  }),
+)
+
+router.get(
+  '/organisations/:organisationId/assessments/:assessmentId/collaboration/participant-asks',
+  asyncHandler(async (request, response) => {
+    const organisationId = uuidSchema.parse(request.params.organisationId)
+    const assessmentId = uuidSchema.parse(request.params.assessmentId)
+    const auth = (request as AuthenticatedRequest).auth
+    await requireOrganisationRole(organisationId, auth.user.id, readRoles)
+    await requireAssessment(organisationId, assessmentId)
+    const [tasks, decisionAsks] = await Promise.all([
+      pool.query(
+        `SELECT id, 'task' AS kind, task AS text, opportunity_id AS "opportunityId",
+           owner_user_id AS "ownerUserId", owner_label AS "ownerLabel", status,
+           due_date AS "dueDate", source, source_artifact_id AS "sourceArtifactId",
+           outcome_notes AS outcome, version, created_at AS "createdAt", updated_at AS "updatedAt"
+         FROM assessment_preparation_tasks
+         WHERE organisation_id = $1 AND assessment_id = $2
+         ORDER BY status, due_date NULLS LAST, created_at`,
+        [organisationId, assessmentId],
+      ),
+      pool.query(
+        `SELECT id, 'decision_ask' AS kind, ask AS text, NULL::uuid AS "opportunityId",
+           owner_user_id AS "ownerUserId", owner_label AS "ownerLabel", status,
+           due_date AS "dueDate", source, source_artifact_id AS "sourceArtifactId",
+           response AS outcome, version, created_at AS "createdAt", updated_at AS "updatedAt"
+         FROM assessment_decision_asks
+         WHERE organisation_id = $1 AND assessment_id = $2
+         ORDER BY status, due_date NULLS LAST, created_at`,
+        [organisationId, assessmentId],
+      ),
+    ])
+    response.json({ asks: [...tasks.rows, ...decisionAsks.rows] })
+  }),
+)
+
+router.post(
+  '/organisations/:organisationId/assessments/:assessmentId/collaboration/participant-asks',
+  asyncHandler(async (request, response) => {
+    const organisationId = uuidSchema.parse(request.params.organisationId)
+    const assessmentId = uuidSchema.parse(request.params.assessmentId)
+    const input = participantAskSchema.parse(request.body)
+    const auth = (request as AuthenticatedRequest).auth
+    await requireOrganisationRole(organisationId, auth.user.id, writeRoles)
+    await requireAssessment(organisationId, assessmentId)
+    await Promise.all([
+      requireMemberReference(organisationId, input.ownerUserId),
+      requireOpportunityReference(organisationId, assessmentId, input.opportunityId),
+      requireSourceArtifactReference(organisationId, assessmentId, input.sourceArtifactId),
+    ])
+    const ask = await withTransaction(async (client) => {
+      const result = input.kind === 'task'
+        ? await client.query(
+            `INSERT INTO assessment_preparation_tasks
+              (organisation_id, assessment_id, opportunity_id, task, owner_user_id,
+               owner_label, status, due_date, source, source_artifact_id, created_by, updated_by)
+             VALUES ($1,$2,$3,$4,$5,$6,'open',$7,'collaboration',$8,$9,$9)
+             RETURNING id, 'task' AS kind, task AS text, opportunity_id AS "opportunityId",
+               owner_user_id AS "ownerUserId", owner_label AS "ownerLabel", status,
+               due_date AS "dueDate", source, source_artifact_id AS "sourceArtifactId",
+               outcome_notes AS outcome, version, created_at AS "createdAt", updated_at AS "updatedAt"`,
+            [
+              organisationId,
+              assessmentId,
+              input.opportunityId ?? null,
+              input.text,
+              input.ownerUserId ?? null,
+              input.ownerLabel,
+              input.dueDate ?? null,
+              input.sourceArtifactId ?? null,
+              auth.user.id,
+            ],
+          )
+        : await client.query(
+            `INSERT INTO assessment_decision_asks
+              (organisation_id, assessment_id, ask, owner_user_id, owner_label,
+               status, due_date, source, source_artifact_id, created_by, updated_by)
+             VALUES ($1,$2,$3,$4,$5,'open',$6,'collaboration',$7,$8,$8)
+             RETURNING id, 'decision_ask' AS kind, ask AS text, NULL::uuid AS "opportunityId",
+               owner_user_id AS "ownerUserId", owner_label AS "ownerLabel", status,
+               due_date AS "dueDate", source, source_artifact_id AS "sourceArtifactId",
+               response AS outcome, version, created_at AS "createdAt", updated_at AS "updatedAt"`,
+            [
+              organisationId,
+              assessmentId,
+              input.text,
+              input.ownerUserId ?? null,
+              input.ownerLabel,
+              input.dueDate ?? null,
+              input.sourceArtifactId ?? null,
+              auth.user.id,
+            ],
+          )
+      await client.query(
+        `INSERT INTO audit_events
+          (organisation_id, actor_user_id, action, entity_type, entity_id, metadata)
+         VALUES ($1, $2, 'participant_ask.created', $3, $4, $5::jsonb)`,
+        [
+          organisationId,
+          auth.user.id,
+          input.kind,
+          result.rows[0].id,
+          JSON.stringify({ assessmentId, sourceArtifactId: input.sourceArtifactId ?? null }),
+        ],
+      )
+      return result.rows[0]
+    })
+    response.status(201).json({ ask })
+  }),
+)
+
+router.patch(
+  '/organisations/:organisationId/assessments/:assessmentId/collaboration/participant-asks/:kind/:askId/outcome',
+  asyncHandler(async (request, response) => {
+    const organisationId = uuidSchema.parse(request.params.organisationId)
+    const assessmentId = uuidSchema.parse(request.params.assessmentId)
+    const kind = z.enum(['task', 'decision_ask']).parse(request.params.kind)
+    const askId = uuidSchema.parse(request.params.askId)
+    const input = participantAskOutcomeSchema.parse(request.body)
+    const auth = (request as AuthenticatedRequest).auth
+    await requireOrganisationRole(organisationId, auth.user.id, writeRoles)
+    await requireAssessment(organisationId, assessmentId)
+    await requireSourceArtifactReference(organisationId, assessmentId, input.sourceArtifactId)
+    if (kind === 'task' && !['open', 'in_progress', 'blocked', 'complete', 'cancelled'].includes(input.status)) {
+      throw new AppError(400, 'invalid_task_status', 'Invalid task outcome status')
+    }
+    if (kind === 'decision_ask' && !['open', 'decided', 'deferred', 'cancelled'].includes(input.status)) {
+      throw new AppError(400, 'invalid_decision_ask_status', 'Invalid decision ask outcome status')
+    }
+    const ask = await withTransaction(async (client) => {
+      const result = kind === 'task'
+        ? await client.query(
+            `UPDATE assessment_preparation_tasks
+             SET status=$1, outcome_notes=$2, source_artifact_id=COALESCE($3, source_artifact_id),
+               version=version+1, updated_by=$4, updated_at=now()
+             WHERE id=$5 AND organisation_id=$6 AND assessment_id=$7 AND version=$8
+             RETURNING id, 'task' AS kind, task AS text, opportunity_id AS "opportunityId",
+               owner_user_id AS "ownerUserId", owner_label AS "ownerLabel", status,
+               due_date AS "dueDate", source, source_artifact_id AS "sourceArtifactId",
+               outcome_notes AS outcome, version, created_at AS "createdAt", updated_at AS "updatedAt"`,
+            [input.status, input.outcome, input.sourceArtifactId ?? null, auth.user.id, askId, organisationId, assessmentId, input.expectedVersion],
+          )
+        : await client.query(
+            `UPDATE assessment_decision_asks
+             SET status=$1, response=$2, source_artifact_id=COALESCE($3, source_artifact_id),
+               version=version+1, updated_by=$4, updated_at=now()
+             WHERE id=$5 AND organisation_id=$6 AND assessment_id=$7 AND version=$8
+             RETURNING id, 'decision_ask' AS kind, ask AS text, NULL::uuid AS "opportunityId",
+               owner_user_id AS "ownerUserId", owner_label AS "ownerLabel", status,
+               due_date AS "dueDate", source, source_artifact_id AS "sourceArtifactId",
+               response AS outcome, version, created_at AS "createdAt", updated_at AS "updatedAt"`,
+            [input.status, input.outcome, input.sourceArtifactId ?? null, auth.user.id, askId, organisationId, assessmentId, input.expectedVersion],
+          )
+      if (!result.rowCount) {
+        throw new AppError(409, 'version_conflict', 'Participant ask changed elsewhere')
+      }
+      await client.query(
+        `INSERT INTO audit_events
+          (organisation_id, actor_user_id, action, entity_type, entity_id, metadata)
+         VALUES ($1, $2, 'participant_ask.outcome_recorded', $3, $4, $5::jsonb)`,
+        [
+          organisationId,
+          auth.user.id,
+          kind,
+          askId,
+          JSON.stringify({ assessmentId, status: input.status, sourceArtifactId: input.sourceArtifactId ?? null }),
+        ],
+      )
+      return result.rows[0]
+    })
+    response.json({ ask })
   }),
 )
 

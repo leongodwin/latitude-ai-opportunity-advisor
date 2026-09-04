@@ -6,6 +6,7 @@ import { asyncHandler } from '../lib/http'
 import { authenticate } from '../middleware/auth'
 import { requireOrganisationRole } from '../services/authorisation'
 import { requireAssessment } from '../services/tenancy'
+import { assertProposalChangesAllowed } from '../services/workflow-policy'
 import type { AuthenticatedRequest, MembershipRole } from '../types'
 import { evaluateDecisionReadiness } from '../lib/readiness'
 
@@ -15,11 +16,13 @@ const readRoles: MembershipRole[] = ['owner', 'admin', 'consultant', 'participan
 const writeRoles: MembershipRole[] = ['owner', 'admin', 'consultant', 'participant']
 const governanceWriteRoles: MembershipRole[] = ['owner', 'admin', 'consultant']
 const artifactSchema = z.object({
-  kind: z.enum(['document', 'interview', 'system', 'data_extract', 'other']),
+  kind: z.enum(['document', 'interview', 'workshop', 'system', 'data_extract', 'other']),
   title: z.string().trim().min(1).max(240),
   uri: z.string().trim().max(2000).default(''),
   contentHash: z.string().trim().max(128).default(''),
   capturedAt: z.string().datetime().nullable().optional(),
+  contributor: z.string().trim().max(240).default(''),
+  excerpt: z.string().trim().max(4000).default(''),
   metadata: z.record(z.string(), z.unknown()).default({}),
   status: z.enum(['active', 'archived']).default('active'),
   expectedVersion: z.number().int().positive().optional(),
@@ -104,7 +107,7 @@ function params(request: { params: { organisationId?: unknown; assessmentId?: un
   return { org: uuid.parse(String(request.params.organisationId)), assessment: uuid.parse(String(request.params.assessmentId)) }
 }
 const artifactSelect = `id, kind, title, uri, content_hash AS "contentHash", captured_at AS "capturedAt",
- metadata, status, version, created_by AS "createdBy", updated_by AS "updatedBy", created_at AS "createdAt", updated_at AS "updatedAt"`
+ contributor, excerpt, metadata, status, version, created_by AS "createdBy", updated_by AS "updatedBy", created_at AS "createdAt", updated_at AS "updatedAt"`
 const proposalSelect = `id, target_type AS "targetType", target_id AS "targetId", operation, proposed_changes AS "proposedChanges",
  rationale, model, status, version, reviewed_by AS "reviewedBy", reviewed_at AS "reviewedAt",
  created_by AS "createdBy", created_at AS "createdAt", updated_at AS "updatedAt"`
@@ -172,6 +175,7 @@ async function applyProposal(
   if (!fields || !Object.keys(proposal.proposedChanges).length) {
     throw new AppError(400, 'invalid_proposal', 'Proposal contains no applicable changes')
   }
+  assertProposalChangesAllowed(proposal.targetType, proposal.proposedChanges)
   const targetId = proposal.targetType === 'organisation' ? org : proposal.targetId
   if (!targetId) throw new AppError(400, 'invalid_proposal', 'Proposal target is required')
   const tables: Record<string, string> = {
@@ -217,8 +221,8 @@ router.post('/organisations/:organisationId/assessments/:assessmentId/source-art
   const { org, assessment } = params(req); const input = artifactSchema.parse(req.body); const auth = (req as AuthenticatedRequest).auth
   await access(org, assessment, auth.user.id, writeRoles)
   const result = await withTransaction(async (client) => {
-    const row = await client.query(`INSERT INTO source_artifacts (organisation_id,assessment_id,kind,title,uri,content_hash,captured_at,metadata,status,created_by,updated_by)
-      VALUES ($1,$2,$3,$4,$5,$6,$7,$8::jsonb,$9,$10,$10) RETURNING ${artifactSelect}`, [org, assessment, input.kind, input.title, input.uri, input.contentHash, input.capturedAt ?? null, JSON.stringify(input.metadata), input.status, auth.user.id])
+    const row = await client.query(`INSERT INTO source_artifacts (organisation_id,assessment_id,kind,title,uri,content_hash,captured_at,contributor,excerpt,metadata,status,created_by,updated_by)
+      VALUES ($1,$2,$3,$4,$5,$6,$7,$8,$9,$10::jsonb,$11,$12,$12) RETURNING ${artifactSelect}`, [org, assessment, input.kind, input.title, input.uri, input.contentHash, input.capturedAt ?? null, input.contributor, input.excerpt, JSON.stringify(input.metadata), input.status, auth.user.id])
     await client.query(`INSERT INTO audit_events (organisation_id,actor_user_id,action,entity_type,entity_id) VALUES ($1,$2,'source_artifact.created','source_artifact',$3)`, [org, auth.user.id, row.rows[0].id])
     return row.rows[0]
   })
@@ -231,7 +235,7 @@ router.patch('/organisations/:organisationId/assessments/:assessmentId/source-ar
     const current = await client.query(`SELECT version FROM source_artifacts WHERE id=$1 AND organisation_id=$2 AND assessment_id=$3 FOR UPDATE`, [id, org, assessment])
     if (!current.rowCount) throw new AppError(404, 'source_artifact_not_found', 'Source artifact not found')
     if (current.rows[0].version !== input.expectedVersion) throw new AppError(409, 'version_conflict', 'Source artifact changed elsewhere')
-    const fields: Record<string, string> = { kind: 'kind', title: 'title', uri: 'uri', contentHash: 'content_hash', capturedAt: 'captured_at', metadata: 'metadata', status: 'status' }
+    const fields: Record<string, string> = { kind: 'kind', title: 'title', uri: 'uri', contentHash: 'content_hash', capturedAt: 'captured_at', contributor: 'contributor', excerpt: 'excerpt', metadata: 'metadata', status: 'status' }
     const values: unknown[] = []; const sets: string[] = []
     for (const [key, column] of Object.entries(fields)) if (input[key as keyof typeof input] !== undefined) { values.push(key === 'metadata' ? JSON.stringify(input[key as keyof typeof input]) : input[key as keyof typeof input]); sets.push(`${column}=$${values.length}${key === 'metadata' ? '::jsonb' : ''}`) }
     values.push(auth.user.id, id, input.expectedVersion); sets.push(`updated_by=$${values.length}`)

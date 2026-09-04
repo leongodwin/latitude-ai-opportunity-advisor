@@ -24,6 +24,25 @@ export type AcceleratorProposalApplicationStatus =
   | 'skipped'
 
 export type AcceleratorProposalOperation = 'create' | 'update' | 'archive'
+export type AcceleratorApplicationStrategy = 'single' | 'atomic' | 'ordered_atomic'
+export type AcceleratorApplicationOutcome =
+  | 'created'
+  | 'updated'
+  | 'applied'
+  | 'already_applied'
+  | 'already_matching'
+  | 'update_required'
+  | 'conflict'
+  | 'failed'
+  | 'skipped'
+
+export interface AcceleratorProposalGroupInput {
+  key: string
+  role?: string
+  strategy?: AcceleratorApplicationStrategy
+  companionKey?: string | null
+  dependsOnItemKeys?: string[]
+}
 
 export interface AcceleratorProposalFieldInput {
   fieldPath: string
@@ -48,6 +67,8 @@ export interface AcceleratorProposalInput {
   conflicts?: unknown[]
   metadata?: Record<string, unknown>
   fields?: AcceleratorProposalFieldInput[]
+  group?: AcceleratorProposalGroupInput
+  sourceSnapshotHash?: string | null
 }
 
 export interface AcceleratorRunRecord extends QueryResultRow {
@@ -101,6 +122,12 @@ export interface AcceleratorProposalRecord extends QueryResultRow {
   appliedAt: string | null
   errorMessage: string
   version: number
+  groupId: string | null
+  groupKey: string | null
+  groupRole: string
+  applicationStrategy: AcceleratorApplicationStrategy
+  companionKey: string | null
+  sourceSnapshotHash: string | null
   createdBy: string | null
   createdAt: string
   updatedAt: string
@@ -117,6 +144,11 @@ export interface AcceleratorProposalFieldRecord extends QueryResultRow {
   sourceValidationId: string | null
   sourceQuote: string
   provenance: Record<string, unknown>
+  currentValue?: unknown
+  reviewDecision: 'pending' | 'accepted' | 'rejected' | 'edited'
+  effectiveValue: unknown
+  reviewedBy: string | null
+  reviewedAt: string | null
   createdAt: string
 }
 
@@ -178,6 +210,12 @@ export const acceleratorProposalSelect = `
   applied_at AS "appliedAt",
   error_message AS "errorMessage",
   version,
+  group_id AS "groupId",
+  group_key AS "groupKey",
+  group_role AS "groupRole",
+  application_strategy AS "applicationStrategy",
+  companion_key AS "companionKey",
+  source_snapshot_hash AS "sourceSnapshotHash",
   created_by AS "createdBy",
   created_at AS "createdAt",
   updated_at AS "updatedAt"`
@@ -192,6 +230,10 @@ const proposalFieldSelect = `
   source_validation_id AS "sourceValidationId",
   source_quote AS "sourceQuote",
   provenance,
+  review_decision AS "reviewDecision",
+  effective_value AS "effectiveValue",
+  reviewed_by AS "reviewedBy",
+  reviewed_at AS "reviewedAt",
   created_at AS "createdAt"`
 
 function stableValue(value: unknown): unknown {
@@ -221,6 +263,47 @@ export function validateIdempotencyReuse(existingHash: string, nextHash: string)
       'idempotency_key_conflict',
       'This idempotency key has already been used for a different accelerator request.',
     )
+  }
+}
+
+export function normalizeProposalGroup(proposal: AcceleratorProposalInput): Required<AcceleratorProposalGroupInput> {
+  const metadata = proposal.metadata ?? {}
+  const metadataStrategy = metadata.applicationStrategy
+  const strategy = metadataStrategy === 'single' || metadataStrategy === 'atomic' || metadataStrategy === 'ordered_atomic'
+    ? metadataStrategy
+    : undefined
+  const key = proposal.group?.key
+    || (typeof metadata.groupKey === 'string' ? metadata.groupKey : '')
+    || proposal.itemKey
+  const role = proposal.group?.role
+    || (typeof metadata.groupRole === 'string' ? metadata.groupRole : '')
+    || 'primary'
+  return {
+    key,
+    role,
+    strategy: proposal.group?.strategy ?? strategy ?? (key === proposal.itemKey ? 'single' : 'ordered_atomic'),
+    companionKey: proposal.group?.companionKey
+      ?? (typeof metadata.companionKey === 'string' ? metadata.companionKey : null),
+    dependsOnItemKeys: proposal.group?.dependsOnItemKeys
+      ?? (Array.isArray(metadata.dependsOnItemKeys)
+        ? metadata.dependsOnItemKeys.filter((item): item is string => typeof item === 'string')
+        : []),
+  }
+}
+
+export function allowedProposalActions(
+  proposal: Pick<AcceleratorProposalRecord, 'reviewStatus' | 'applicationStatus' | 'operation' | 'targetVersion'>,
+) {
+  const canReview = proposal.applicationStatus !== 'applied' && proposal.applicationStatus !== 'skipped'
+  const canApply = proposal.reviewStatus === 'accepted'
+    && proposal.applicationStatus !== 'applied'
+    && proposal.applicationStatus !== 'skipped'
+  return {
+    review: canReview ? ['accepted', 'rejected'] : [],
+    apply: canApply,
+    undo: proposal.applicationStatus === 'applied' && proposal.operation === 'update',
+    requiresProposalExpectedVersion: true,
+    requiresTargetExpectedVersion: proposal.operation === 'update' && proposal.targetVersion !== null,
   }
 }
 
@@ -341,26 +424,63 @@ export async function insertAcceleratorProposals(
   },
 ) {
   const created: AcceleratorProposalRecord[] = []
+  const byItemKey = new Map<string, AcceleratorProposalRecord>()
   for (const proposal of args.proposals) {
     assertSafeAcceleratorChanges(proposal.targetType, proposal.proposedChanges)
+    const group = normalizeProposalGroup(proposal)
+    const groupRow = await db.query<{ id: string }>(
+      `INSERT INTO accelerator_proposal_groups
+       (run_id, organisation_id, assessment_id, group_key, title, strategy, metadata)
+       VALUES ($1, $2, $3, $4, $5, $6, $7::jsonb)
+       ON CONFLICT (run_id, group_key) DO UPDATE
+        SET title = EXCLUDED.title,
+            strategy = EXCLUDED.strategy,
+            metadata = accelerator_proposal_groups.metadata || EXCLUDED.metadata,
+            updated_at = now()
+       RETURNING id`,
+      [
+       args.runId,
+       args.organisationId,
+       args.assessmentId,
+       group.key,
+       typeof proposal.metadata?.groupTitle === 'string' ? proposal.metadata.groupTitle : proposal.title,
+       group.strategy,
+       stableJsonStringify({
+         source: 'accelerator',
+         ...(proposal.metadata?.groupMetadata && typeof proposal.metadata.groupMetadata === 'object'
+           ? proposal.metadata.groupMetadata as Record<string, unknown>
+           : {}),
+       }),
+      ],
+    )
     const inserted = await db.query<AcceleratorProposalRecord>(
       `INSERT INTO accelerator_proposals
-        (run_id, organisation_id, assessment_id, kind, item_key, title, summary,
-         target_type, target_id, target_version, operation, proposed_changes,
-         conflicts, metadata, created_by)
+       (run_id, organisation_id, assessment_id, kind, item_key, title, summary,
+        target_type, target_id, target_version, operation, proposed_changes,
+        conflicts, metadata, group_id, group_key, group_role, application_strategy,
+        companion_key, source_snapshot_hash, created_by)
        VALUES
-        ($1, $2, $3, $4, $5, $6, $7, $8, $9, $10, $11, $12::jsonb, $13::jsonb, $14::jsonb, $15)
+       ($1, $2, $3, $4, $5, $6, $7, $8, $9, $10, $11, $12::jsonb, $13::jsonb, $14::jsonb,
+        $15, $16, $17, $18, $19, $20, $21)
        ON CONFLICT (run_id, item_key) DO UPDATE
          SET summary = EXCLUDED.summary,
              proposed_changes = EXCLUDED.proposed_changes,
              conflicts = EXCLUDED.conflicts,
              metadata = EXCLUDED.metadata,
              target_version = EXCLUDED.target_version,
+             group_id = EXCLUDED.group_id,
+             group_key = EXCLUDED.group_key,
+             group_role = EXCLUDED.group_role,
+             application_strategy = EXCLUDED.application_strategy,
+             companion_key = EXCLUDED.companion_key,
+             source_snapshot_hash = EXCLUDED.source_snapshot_hash,
              version = accelerator_proposals.version + 1,
              updated_at = now()
+         WHERE accelerator_proposals.review_status = 'pending'
+           AND accelerator_proposals.application_status <> 'applied'
        RETURNING ${acceleratorProposalSelect}`,
       [
-        args.runId,
+       args.runId,
         args.organisationId,
         args.assessmentId,
         proposal.kind,
@@ -374,33 +494,69 @@ export async function insertAcceleratorProposals(
         stableJsonStringify(proposal.proposedChanges),
         JSON.stringify(proposal.conflicts ?? []),
         stableJsonStringify(proposal.metadata ?? {}),
+        groupRow.rows[0].id,
+        group.key,
+        group.role,
+        group.strategy,
+        group.companionKey,
+        proposal.sourceSnapshotHash ?? null,
         args.createdBy,
       ],
     )
-    const row = inserted.rows[0]
-    await db.query(
-      'DELETE FROM accelerator_proposal_fields WHERE proposal_id = $1',
-      [row.id],
-    )
-    for (const field of proposal.fields ?? []) {
+    let row = inserted.rows[0]
+    if (!row) {
+      const existing = await db.query<AcceleratorProposalRecord>(
+        `SELECT ${acceleratorProposalSelect}
+         FROM accelerator_proposals
+         WHERE run_id = $1 AND item_key = $2`,
+        [args.runId, proposal.itemKey],
+      )
+      row = existing.rows[0]
+    }
+    if (row.reviewStatus === 'pending' && row.applicationStatus !== 'applied') {
       await db.query(
-        `INSERT INTO accelerator_proposal_fields
-          (proposal_id, field_path, proposed_value, confidence, source_artifact_id,
-           source_validation_id, source_quote, provenance)
-         VALUES ($1, $2, $3::jsonb, $4, $5, $6, $7, $8::jsonb)`,
-        [
-          row.id,
-          field.fieldPath,
-          JSON.stringify(field.proposedValue ?? null),
-          field.confidence ?? 'unverified',
-          field.sourceArtifactId ?? null,
-          field.sourceValidationId ?? null,
-          field.sourceQuote ?? '',
-          stableJsonStringify(field.provenance ?? {}),
-        ],
+        'DELETE FROM accelerator_proposal_fields WHERE proposal_id = $1',
+        [row.id],
+      )
+      for (const field of proposal.fields ?? []) {
+        await db.query(
+          `INSERT INTO accelerator_proposal_fields
+            (proposal_id, field_path, proposed_value, confidence, source_artifact_id,
+             source_validation_id, source_quote, provenance, effective_value)
+           VALUES ($1, $2, $3::jsonb, $4, $5, $6, $7, $8::jsonb, $3::jsonb)`,
+          [
+            row.id,
+            field.fieldPath,
+            JSON.stringify(field.proposedValue ?? null),
+            field.confidence ?? 'unverified',
+            field.sourceArtifactId ?? null,
+            field.sourceValidationId ?? null,
+            field.sourceQuote ?? '',
+            stableJsonStringify(field.provenance ?? {}),
+          ],
+        )
+      }
+    }
+    byItemKey.set(proposal.itemKey, row)
+    created.push(row)
+  }
+  for (const proposal of args.proposals) {
+    const child = byItemKey.get(proposal.itemKey)
+    if (!child) continue
+    const group = normalizeProposalGroup(proposal)
+    for (const parentItemKey of group.dependsOnItemKeys) {
+      const parent = byItemKey.get(parentItemKey)
+      if (!parent) continue
+      await db.query(
+        `INSERT INTO accelerator_proposal_dependencies
+          (proposal_id, depends_on_proposal_id, dependency_type, metadata)
+         VALUES ($1, $2, 'companion', $3::jsonb)
+         ON CONFLICT (proposal_id, depends_on_proposal_id) DO UPDATE
+           SET dependency_type = EXCLUDED.dependency_type,
+               metadata = EXCLUDED.metadata`,
+        [child.id, parent.id, stableJsonStringify({ parentItemKey })],
       )
     }
-    created.push(row)
   }
   return created
 }
@@ -449,6 +605,94 @@ export async function listAcceleratorProposals(
     ...proposal,
     fields: byProposalId.get(proposal.id) ?? [],
   }))
+}
+
+export async function listAcceleratorProposalsPage(
+  args: {
+    organisationId: string
+    assessmentId: string
+    runId?: string
+    reviewStatus?: AcceleratorProposalReviewStatus
+    applicationStatus?: AcceleratorProposalApplicationStatus
+    targetType?: string
+    limit: number
+    offset: number
+  },
+  db: Queryable = pool,
+) {
+  const where = ['organisation_id = $1', 'assessment_id = $2']
+  const values: unknown[] = [args.organisationId, args.assessmentId]
+  const add = (sql: string, value: unknown) => {
+    values.push(value)
+    where.push(sql.replace('?', `$${values.length}`))
+  }
+  if (args.runId) add('run_id = ?', args.runId)
+  if (args.reviewStatus) add('review_status = ?', args.reviewStatus)
+  if (args.applicationStatus) add('application_status = ?', args.applicationStatus)
+  if (args.targetType) add('target_type = ?', args.targetType)
+
+  const [items, count] = await Promise.all([
+    db.query<AcceleratorProposalRecord>(
+      `SELECT ${acceleratorProposalSelect}
+       FROM accelerator_proposals
+       WHERE ${where.join(' AND ')}
+       ORDER BY created_at DESC, id
+       LIMIT $${values.length + 1} OFFSET $${values.length + 2}`,
+      [...values, args.limit, args.offset],
+    ),
+    db.query<{ count: string }>(
+      `SELECT count(*)::text AS count
+       FROM accelerator_proposals
+       WHERE ${where.join(' AND ')}`,
+      values,
+    ),
+  ])
+  const fields = items.rows.length
+    ? await db.query<AcceleratorProposalFieldRecord>(
+      `SELECT ${proposalFieldSelect}
+       FROM accelerator_proposal_fields
+       WHERE proposal_id = ANY($1::uuid[])
+       ORDER BY field_path`,
+      [items.rows.map((row) => row.id)],
+    )
+    : { rows: [] as AcceleratorProposalFieldRecord[] }
+  const dependencies = items.rows.length
+    ? await db.query(
+      `SELECT proposal_id AS "proposalId",
+              depends_on_proposal_id AS "dependsOnProposalId",
+              dependency_type AS "dependencyType",
+              metadata
+       FROM accelerator_proposal_dependencies
+       WHERE proposal_id = ANY($1::uuid[]) OR depends_on_proposal_id = ANY($1::uuid[])
+       ORDER BY dependency_type, created_at`,
+      [items.rows.map((row) => row.id)],
+    )
+    : { rows: [] as QueryResultRow[] }
+  const byProposalId = new Map<string, AcceleratorProposalFieldRecord[]>()
+  for (const field of fields.rows) {
+    const current = byProposalId.get(field.proposalId) ?? []
+    current.push(field)
+    byProposalId.set(field.proposalId, current)
+  }
+  const dependenciesByProposalId = new Map<string, QueryResultRow[]>()
+  for (const dependency of dependencies.rows) {
+    for (const key of ['proposalId', 'dependsOnProposalId']) {
+      const proposalId = dependency[key]
+      if (typeof proposalId !== 'string') continue
+      const current = dependenciesByProposalId.get(proposalId) ?? []
+      current.push(dependency)
+      dependenciesByProposalId.set(proposalId, current)
+    }
+  }
+  return {
+    items: items.rows.map((proposal) => ({
+      ...proposal,
+      fields: byProposalId.get(proposal.id) ?? [],
+      dependencies: dependenciesByProposalId.get(proposal.id) ?? [],
+      allowedActions: allowedProposalActions(proposal),
+    })),
+    total: Number(count.rows[0]?.count ?? 0),
+  }
 }
 
 export async function updateAcceleratorRunState(
@@ -563,4 +807,38 @@ export async function processBatchItems<TItem, TResult>(
     }
   }
   return { results, failed }
+}
+
+export async function processNamedBatchItems<
+  TItem extends { itemId: string },
+  TResult extends { itemId: string; outcome: AcceleratorApplicationOutcome },
+>(
+  items: TItem[],
+  handler: (item: TItem, index: number) => Promise<TResult>,
+) {
+  const results: Array<TResult | {
+    itemId: string
+    outcome: 'conflict' | 'failed'
+    code: string
+    message: string
+    retryable: boolean
+  }> = []
+  for (const [index, item] of items.entries()) {
+    try {
+      results.push(await handler(item, index))
+    } catch (error) {
+      const status = error instanceof AppError ? error.status : 500
+      results.push({
+        itemId: item.itemId,
+        outcome: status === 409 ? 'conflict' : 'failed',
+        code: error instanceof AppError ? error.code : 'application_failed',
+        message: error instanceof Error ? error.message : 'This item could not be processed.',
+        retryable: status === 409 || status >= 500,
+      })
+    }
+  }
+  return {
+    results,
+    failed: results.filter((result) => result.outcome === 'conflict' || result.outcome === 'failed'),
+  }
 }

@@ -46,10 +46,14 @@ export function buildRoadmapBundleProposals(args: {
     .filter((opportunity) => ['validated', 'modelled', 'prioritised', 'approved'].includes(opportunity.status))
     .flatMap((opportunity) => {
       const proposals: AcceleratorProposalInput[] = []
+      const groupKey = `delivery:${opportunity.id}`
+      const roadmapKey = `roadmap:${opportunity.id}`
+      const pilotKey = `pilot:${opportunity.id}`
+      const governanceKey = `governance:${opportunity.id}`
       if (!roadmapCovered.has(opportunity.id)) {
         proposals.push({
           kind: 'roadmap_initiative',
-          itemKey: `roadmap:${opportunity.id}`,
+          itemKey: roadmapKey,
           title: `Draft roadmap initiative for ${opportunity.title}`,
           summary: 'Preview the delivery initiative before it becomes a persisted roadmap record.',
           targetType: 'roadmap',
@@ -67,13 +71,29 @@ export function buildRoadmapBundleProposals(args: {
             successMeasures: ['Confirm baseline, target outcome, and accountable owner'],
             risks: opportunity.valueAssumptions.slice(0, 3),
             notes: `Generated from a ${opportunity.status} opportunity for ${args.depth} roadmap preview.`,
+            originKey: roadmapKey,
+          },
+          metadata: {
+            groupTitle: `Delivery bundle: ${opportunity.title}`,
+            relatedGroup: groupKey,
+            prerequisiteReasons: [
+              opportunity.ownerUserId ? 'Opportunity has an accountable owner.' : 'Owner is unassigned and must be confirmed before launch.',
+              opportunity.annualValueBase === null ? 'Value remains unknown; roadmap value is left unset.' : 'Uses the reviewed opportunity value base.',
+            ],
+            maturityReasons: [`${args.depth} assessment sequencing applied.`],
+          },
+          group: {
+            key: groupKey,
+            role: 'roadmap',
+            strategy: 'ordered_atomic',
+            companionKey: roadmapKey,
           },
         })
       }
       if (!pilotCovered.has(opportunity.id)) {
         proposals.push({
           kind: 'pilot_plan',
-          itemKey: `pilot:${opportunity.id}`,
+          itemKey: pilotKey,
           title: `Draft pilot plan for ${opportunity.title}`,
           summary: 'Preview the bounded pilot plan before it becomes a persisted pilot record.',
           targetType: 'pilot_plan',
@@ -86,17 +106,31 @@ export function buildRoadmapBundleProposals(args: {
             status: 'draft',
             successMeasures: ['Confirm measurable baseline and pilot exit criteria'],
             notes: 'Pilot scope remains review-only until leadership confirms dates, owner, and measures.',
+            roadmapCompanionKey: roadmapKey,
+            originKey: pilotKey,
             provenance: {
               source: 'roadmap_bundle',
               depth: args.depth,
             },
+          },
+          metadata: {
+            groupTitle: `Delivery bundle: ${opportunity.title}`,
+            relatedGroup: groupKey,
+            prerequisiteReasons: ['Pilot depends on the reviewed roadmap initiative companion.'],
+          },
+          group: {
+            key: groupKey,
+            role: 'pilot',
+            strategy: 'ordered_atomic',
+            companionKey: pilotKey,
+            dependsOnItemKeys: roadmapCovered.has(opportunity.id) ? [] : [roadmapKey],
           },
         })
       }
       if (!governanceCovered.has(opportunity.id)) {
         proposals.push({
           kind: 'governance_register',
-          itemKey: `governance:${opportunity.id}`,
+          itemKey: governanceKey,
           title: `Draft governance control for ${opportunity.title}`,
           summary: 'Preview a governance register item before it becomes a persisted control record.',
           targetType: 'governance_register',
@@ -109,10 +143,24 @@ export function buildRoadmapBundleProposals(args: {
             reviewCadence: cadenceForDepth(args.depth),
             status: 'draft',
             notes: `Generated from the ${opportunity.status} opportunity record for reviewed adoption planning.`,
+            pilotCompanionKey: pilotKey,
+            originKey: governanceKey,
             provenance: {
               source: 'roadmap_bundle',
               depth: args.depth,
             },
+          },
+          metadata: {
+            groupTitle: `Delivery bundle: ${opportunity.title}`,
+            relatedGroup: groupKey,
+            prerequisiteReasons: ['Governance control depends on the reviewed pilot companion when one is selected.'],
+          },
+          group: {
+            key: groupKey,
+            role: 'governance',
+            strategy: 'ordered_atomic',
+            companionKey: governanceKey,
+            dependsOnItemKeys: pilotCovered.has(opportunity.id) ? [] : [pilotKey],
           },
         })
       }

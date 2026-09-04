@@ -10,15 +10,21 @@ import { pool, withTransaction } from '../db'
 import { authenticate } from '../middleware/auth'
 import {
   acceleratorProposalSelect,
+  allowedProposalActions,
+  assertSafeAcceleratorChanges,
   createOrLoadAcceleratorRun,
+  hashAcceleratorInput,
   insertAcceleratorProposals,
   listAcceleratorProposals,
+  listAcceleratorProposalsPage,
   listAcceleratorRuns,
-  processBatchItems,
+  processNamedBatchItems,
   refreshAcceleratorRunTelemetry,
+  stableJsonStringify,
   type AcceleratorProposalFieldRecord,
   type AcceleratorProposalInput,
   type AcceleratorProposalRecord,
+  type AcceleratorApplicationOutcome,
   type AcceleratorRunRecord,
   updateAcceleratorRunState,
 } from '../services/accelerators'
@@ -26,6 +32,7 @@ import { requireOrganisationRole } from '../services/authorisation'
 import {
   buildDeterministicEvidenceSuggestions,
   buildEvidenceProposalItems,
+  type EvidenceSuggestion,
   type EvidenceProposalExistingRecord,
   type EvidenceProposalTarget,
 } from '../services/evidence-proposals'
@@ -54,6 +61,10 @@ const proposalFieldSelect = `id,
   source_validation_id AS "sourceValidationId",
   source_quote AS "sourceQuote",
   provenance,
+  review_decision AS "reviewDecision",
+  effective_value AS "effectiveValue",
+  reviewed_by AS "reviewedBy",
+  reviewed_at AS "reviewedAt",
   created_at AS "createdAt"`
 const opportunityProposalFields: Record<string, string> = {
   processKnowledgeId: 'process_knowledge_id',
@@ -122,6 +133,12 @@ const runSchema = z.object({
 })
 const launchBlueprintSchema = runSchema.extend({
   selectedTemplateIds: z.array(z.string().trim().min(1).max(120)).max(60).default([]),
+  goals: z.string().trim().max(2000).optional(),
+  exclusions: z.array(z.string().trim().min(1).max(500)).max(50).optional(),
+  clientProfile: z.string().trim().max(4000).optional(),
+  technologyConstraints: z.array(z.string().trim().min(1).max(500)).max(50).optional(),
+  depth: z.enum(['rapid', 'standard', 'deep']).optional(),
+  processGranularity: z.enum(['light', 'standard', 'detailed']).optional(),
 })
 const evidenceSchema = runSchema.extend({
   notes: z.string().trim().min(20).max(20_000),
@@ -138,10 +155,38 @@ const reviewActionSchema = z.object({
   action: z.enum(['accepted', 'rejected']),
 })
 const reviewSchema = z.object({
+  commandId: z.string().trim().min(8).max(240).optional(),
   items: z.array(reviewActionSchema).min(1).max(200),
 })
+const fieldReviewSchema = z.object({
+  commandId: z.string().trim().min(8).max(240).optional(),
+  expectedVersion: z.number().int().positive(),
+  decisions: z.array(z.object({
+    fieldPath: z.string().trim().min(1).max(240),
+    decision: z.enum(['accepted', 'rejected', 'edited']),
+    proposedValue: z.unknown().optional(),
+  })).min(1).max(200),
+})
 const applySchema = z.object({
-  proposalIds: z.array(uuid).min(1).max(200),
+  commandId: z.string().trim().min(8).max(240).optional(),
+  items: z.array(z.object({
+    proposalId: uuid,
+    expectedVersion: z.number().int().positive(),
+    targetExpectedVersion: z.number().int().positive().optional(),
+  })).min(1).max(200).optional(),
+  proposalIds: z.array(uuid).min(1).max(200).optional(),
+}).refine((input) => input.items?.length || input.proposalIds?.length, {
+  message: 'Provide items or proposalIds.',
+})
+const singleApplySchema = z.object({
+  commandId: z.string().trim().min(8).max(240).optional(),
+  expectedVersion: z.number().int().positive(),
+  targetExpectedVersion: z.number().int().positive().optional(),
+})
+const undoSchema = z.object({
+  commandId: z.string().trim().min(8).max(240).optional(),
+  expectedVersion: z.number().int().positive(),
+  targetExpectedVersion: z.number().int().positive(),
 })
 const remediationSchema = z.discriminatedUnion('action', [
   z.object({
@@ -166,15 +211,26 @@ const remediationSchema = z.discriminatedUnion('action', [
     action: z.literal('accept_and_apply_proposal'),
     proposalId: uuid,
     expectedVersion: z.number().int().positive(),
+    targetExpectedVersion: z.number().int().positive().optional(),
   }),
   z.object({
     action: z.literal('apply_proposal'),
     proposalId: uuid,
+    expectedVersion: z.number().int().positive(),
+    targetExpectedVersion: z.number().int().positive().optional(),
   }),
 ])
 
 interface Queryable {
   query<R extends QueryResultRow = QueryResultRow>(text: string, values?: readonly unknown[]): Promise<QueryResult<R>>
+}
+
+interface AppliedEntityResult {
+  entityType: string
+  entityId: string
+  outcome: AcceleratorApplicationOutcome
+  currentVersion?: number
+  metadata?: Record<string, unknown>
 }
 
 async function access(organisationId: string, assessmentId: string, userId: string, roles: MembershipRole[]) {
@@ -271,6 +327,33 @@ async function loadAssessmentProgress(
   })
 }
 
+async function attachCurrentFieldValues<T extends AcceleratorProposalRecord & { fields?: AcceleratorProposalFieldRecord[] }>(
+  db: Queryable,
+  proposals: T[],
+) {
+  const opportunityIds = [...new Set(proposals
+    .filter((proposal) => proposal.targetType === 'opportunity' && proposal.targetId)
+    .map((proposal) => proposal.targetId as string))]
+  if (!opportunityIds.length) return proposals
+  const select = Object.entries(opportunityProposalFields)
+    .map(([fieldPath, column]) => `${column} AS "${fieldPath}"`)
+    .join(', ')
+  const values = await db.query<Record<string, unknown> & QueryResultRow>(
+    `SELECT id, ${select}
+     FROM assessment_opportunities
+     WHERE id = ANY($1::uuid[])`,
+    [opportunityIds],
+  )
+  const byId = new Map(values.rows.map((row) => [row.id as string, row]))
+  return proposals.map((proposal) => ({
+    ...proposal,
+    fields: (proposal.fields ?? []).map((field) => ({
+      ...field,
+      currentValue: proposal.targetId ? byId.get(proposal.targetId)?.[field.fieldPath] ?? null : null,
+    })),
+  }))
+}
+
 async function loadProposal(
   db: Queryable,
   proposalId: string,
@@ -294,10 +377,23 @@ async function loadProposal(
      ORDER BY field_path`,
     [proposalId],
   )
-  return {
+  const dependencies = await db.query(
+    `SELECT proposal_id AS "proposalId",
+           depends_on_proposal_id AS "dependsOnProposalId",
+           dependency_type AS "dependencyType",
+           metadata
+    FROM accelerator_proposal_dependencies
+    WHERE proposal_id = $1 OR depends_on_proposal_id = $1
+    ORDER BY dependency_type, created_at`,
+    [proposalId],
+  )
+  const [enriched] = await attachCurrentFieldValues(db, [{
     ...proposal.rows[0],
     fields: fields.rows,
-  }
+    dependencies: dependencies.rows,
+    allowedActions: allowedProposalActions(proposal.rows[0]),
+  }])
+  return enriched
 }
 
 async function recordAudit(
@@ -315,6 +411,123 @@ async function recordAudit(
      VALUES ($1, $2, $3, $4, $5, $6::jsonb)`,
     [organisationId, userId, action, entityType, entityId, JSON.stringify(metadata)],
   )
+}
+
+async function createOrLoadApplicationBatch(
+  db: Queryable,
+  args: {
+    organisationId: string
+    assessmentId: string
+    userId: string
+    operation: 'review' | 'field_review' | 'apply' | 'undo'
+    commandId: string
+    inputPayload: Record<string, unknown>
+  },
+) {
+  const inputHash = hashAcceleratorInput(args.inputPayload)
+  const inserted = await db.query<{ id: string; inputHash: string }>(
+    `INSERT INTO accelerator_application_batches
+      (organisation_id, assessment_id, command_id, operation, input_hash, requested_by)
+     VALUES ($1, $2, $3, $4, $5, $6)
+     ON CONFLICT (organisation_id, assessment_id, operation, command_id) DO NOTHING
+     RETURNING id, input_hash AS "inputHash"`,
+    [args.organisationId, args.assessmentId, args.commandId, args.operation, inputHash, args.userId],
+  )
+  if (inserted.rowCount) return { id: inserted.rows[0].id, reused: false }
+  const existing = await db.query<{ id: string; inputHash: string }>(
+    `SELECT id, input_hash AS "inputHash"
+     FROM accelerator_application_batches
+     WHERE organisation_id = $1 AND assessment_id = $2 AND operation = $3 AND command_id = $4`,
+    [args.organisationId, args.assessmentId, args.operation, args.commandId],
+  )
+  if (!existing.rowCount) throw new AppError(500, 'application_batch_missing', 'Application command could not be loaded.')
+  if (existing.rows[0].inputHash !== inputHash) {
+    throw new AppError(409, 'command_id_conflict', 'This command ID has already been used with a different payload.')
+  }
+  return { id: existing.rows[0].id, reused: true }
+}
+
+function commandIdFromRequest(request: { headers: Record<string, unknown> }, bodyValue: string | undefined) {
+  const header = request.headers['idempotency-key']
+  return bodyValue || (Array.isArray(header) ? header[0] : typeof header === 'string' ? header : undefined)
+}
+
+async function recordApplicationResult(
+  db: Queryable,
+  batchId: string | null,
+  result: {
+    itemId: string
+    proposalId?: string
+    outcome: AcceleratorApplicationOutcome
+    code?: string
+    message?: string
+    currentVersion?: number
+    retryable?: boolean
+    appliedEntity?: { entityType: string; entityId: string }
+    metadata?: Record<string, unknown>
+  },
+) {
+  if (!batchId) return
+  await db.query(
+    `INSERT INTO accelerator_application_results
+      (batch_id, item_id, proposal_id, outcome, code, message, current_version,
+       retryable, applied_entity_type, applied_entity_id, metadata)
+     VALUES ($1, $2, $3, $4, $5, $6, $7, $8, $9, $10, $11::jsonb)
+     ON CONFLICT (batch_id, item_id) DO UPDATE
+       SET proposal_id = EXCLUDED.proposal_id,
+           outcome = EXCLUDED.outcome,
+           code = EXCLUDED.code,
+           message = EXCLUDED.message,
+           current_version = EXCLUDED.current_version,
+           retryable = EXCLUDED.retryable,
+           applied_entity_type = EXCLUDED.applied_entity_type,
+           applied_entity_id = EXCLUDED.applied_entity_id,
+           metadata = EXCLUDED.metadata`,
+    [
+      batchId,
+      result.itemId,
+      result.proposalId ?? null,
+      result.outcome,
+      result.code ?? '',
+      result.message ?? '',
+      result.currentVersion ?? null,
+      result.retryable ?? false,
+      result.appliedEntity?.entityType ?? null,
+      result.appliedEntity?.entityId ?? null,
+      stableJsonStringify(result.metadata ?? {}),
+    ],
+  )
+}
+
+async function registerProposalStalenessDependencies(
+  db: Queryable,
+  assessmentId: string,
+  proposal: AcceleratorProposalRecord,
+) {
+  const dependencies = new Map<string, { type: string; id: string }>()
+  for (const field of proposal.fields ?? []) {
+    if (field.sourceArtifactId) {
+      dependencies.set(`source_artifact:${field.sourceArtifactId}`, { type: 'source_artifact', id: field.sourceArtifactId })
+    }
+    if (field.sourceValidationId) {
+      dependencies.set(`validation:${field.sourceValidationId}`, { type: 'validation', id: field.sourceValidationId })
+    }
+    const numericClaimId = typeof field.provenance?.numericClaimId === 'string'
+      ? field.provenance.numericClaimId
+      : null
+    if (numericClaimId) {
+      dependencies.set(`numeric_claim:${numericClaimId}`, { type: 'numeric_claim', id: numericClaimId })
+    }
+  }
+  for (const dependency of dependencies.values()) {
+    await db.query(
+      `INSERT INTO assessment_staleness_dependencies
+        (assessment_id, dependent_type, dependent_id, depends_on_type, depends_on_id)
+       VALUES ($1, 'proposal', $2, $3, $4)
+       ON CONFLICT (dependent_type, dependent_id, depends_on_type, depends_on_id) DO NOTHING`,
+      [assessmentId, proposal.id, dependency.type, dependency.id],
+    )
+  }
 }
 
 async function ensureMemberReference(organisationId: string, userId: string | null | undefined) {
@@ -353,11 +566,17 @@ async function setProposalReviewStatus(args: {
 }) {
   return withTransaction(async (client) => {
     const current = await loadProposal(client, args.proposalId, args.organisationId, args.assessmentId, true)
+    if (current.version !== args.expectedVersion) {
+      throw new AppError(409, 'version_conflict', 'This proposal changed elsewhere. Refresh before reviewing it.')
+    }
+    if ((current.applicationStatus === 'applied' || current.applicationStatus === 'skipped') && current.reviewStatus !== args.reviewStatus) {
+      throw new AppError(409, 'proposal_immutable', 'Applied proposals cannot be changed through ordinary review.')
+    }
     if (current.reviewStatus === args.reviewStatus) {
       return current
     }
-    if (current.version !== args.expectedVersion) {
-      throw new AppError(409, 'version_conflict', 'This proposal changed elsewhere. Refresh before reviewing it.')
+    if (current.reviewStatus === 'superseded') {
+      throw new AppError(409, 'proposal_superseded', 'Superseded proposals cannot be reviewed.')
     }
     const updated = await client.query<AcceleratorProposalRecord>(
       `UPDATE accelerator_proposals
@@ -383,22 +602,88 @@ async function setProposalReviewStatus(args: {
   })
 }
 
+async function setProposalFieldReview(args: {
+  organisationId: string
+  assessmentId: string
+  proposalId: string
+  expectedVersion: number
+  decisions: Array<{ fieldPath: string; decision: 'accepted' | 'rejected' | 'edited'; proposedValue?: unknown }>
+  userId: string
+}) {
+  return withTransaction(async (client) => {
+    const current = await loadProposal(client, args.proposalId, args.organisationId, args.assessmentId, true)
+    if (current.version !== args.expectedVersion) {
+      throw new AppError(409, 'version_conflict', 'This proposal changed elsewhere. Refresh before editing fields.')
+    }
+    if (current.applicationStatus === 'applied' || current.applicationStatus === 'skipped') {
+      throw new AppError(409, 'proposal_immutable', 'Applied proposals cannot be edited.')
+    }
+    const fieldsByPath = new Map((current.fields ?? []).map((field) => [field.fieldPath, field]))
+    const proposedChanges = { ...current.proposedChanges }
+    for (const decision of args.decisions) {
+      const field = fieldsByPath.get(decision.fieldPath)
+      if (!field) {
+        throw new AppError(400, 'field_not_found', `Proposal field ${decision.fieldPath} was not found.`)
+      }
+      const effectiveValue = decision.decision === 'edited'
+        ? decision.proposedValue
+        : decision.decision === 'rejected'
+          ? field.proposedValue
+          : field.proposedValue
+      if (decision.decision === 'rejected') {
+        delete proposedChanges[decision.fieldPath]
+      } else {
+        proposedChanges[decision.fieldPath] = effectiveValue
+      }
+      await client.query(
+        `UPDATE accelerator_proposal_fields
+         SET review_decision = $1,
+             effective_value = $2::jsonb,
+             reviewed_by = $3,
+             reviewed_at = now()
+         WHERE id = $4`,
+        [decision.decision, JSON.stringify(effectiveValue ?? null), args.userId, field.id],
+      )
+    }
+    assertSafeAcceleratorChanges(current.targetType, proposedChanges)
+    await client.query(
+      `UPDATE accelerator_proposals
+       SET proposed_changes = $1::jsonb,
+           version = version + 1,
+           updated_at = now()
+       WHERE id = $2`,
+      [stableJsonStringify(proposedChanges), args.proposalId],
+    )
+    await recordAudit(client, args.organisationId, args.userId, 'accelerator.proposal_fields_reviewed', 'accelerator_proposal', args.proposalId, {
+      assessmentId: args.assessmentId,
+      runId: current.runId,
+      decisions: args.decisions.map((decision) => ({
+        fieldPath: decision.fieldPath,
+        decision: decision.decision,
+      })),
+    })
+    return loadProposal(client, args.proposalId, args.organisationId, args.assessmentId)
+  })
+}
+
 async function applyEvidenceProposal(
   client: Queryable,
   organisationId: string,
   assessmentId: string,
   proposal: AcceleratorProposalRecord,
   userId: string,
-) {
+  targetExpectedVersion: number | undefined,
+): Promise<AppliedEntityResult> {
   const changes = proposal.proposedChanges
   await ensureArtifactReference(organisationId, assessmentId, typeof changes.sourceArtifactId === 'string' ? changes.sourceArtifactId : null)
-  const created = await client.query<{ id: string }>(
+  const created = await client.query<{ id: string; inserted: boolean; version: number }>(
     `WITH existing AS (
-       SELECT id
+       SELECT id, version
        FROM assessment_validation_records
        WHERE organisation_id = $1
          AND assessment_id = $2
          AND knowledge_item_id IS NOT DISTINCT FROM $3::uuid
+         AND discovery_item_id IS NOT DISTINCT FROM $17::uuid
          AND opportunity_id IS NOT DISTINCT FROM $4::uuid
          AND subject_type = $5
          AND question = $6
@@ -409,17 +694,17 @@ async function applyEvidenceProposal(
      ),
      inserted AS (
        INSERT INTO assessment_validation_records
-         (organisation_id, assessment_id, knowledge_item_id, opportunity_id,
+         (organisation_id, assessment_id, knowledge_item_id, discovery_item_id, opportunity_id,
           subject_type, question, response, outcome, evidence_type,
           source_reference, source_artifact_id, confidence, provenance,
           status, observed_on, created_by, updated_by)
-       SELECT $1, $2, $3::uuid, $4::uuid, $5, $6, $7, $9, $10, $8, $11::uuid, $12, $13, $14, $15::date, $16, $16
+       SELECT $1, $2, $3::uuid, $17::uuid, $4::uuid, $5, $6, $7, $9, $10, $8, $11::uuid, $12, $13, $14, $15::date, $16, $16
        WHERE NOT EXISTS (SELECT 1 FROM existing)
-       RETURNING id
+      RETURNING id, version
      )
-     SELECT id FROM inserted
+     SELECT id, version, true AS inserted FROM inserted
      UNION ALL
-     SELECT id FROM existing
+     SELECT id, version, false AS inserted FROM existing
      LIMIT 1`,
     [
       organisationId,
@@ -430,17 +715,36 @@ async function applyEvidenceProposal(
       String(changes.question ?? ''),
       String(changes.response ?? ''),
       String(changes.sourceReference ?? ''),
-      String(changes.outcome ?? 'review'),
+      'review',
       String(changes.evidenceType ?? 'workshop'),
       typeof changes.sourceArtifactId === 'string' ? changes.sourceArtifactId : null,
       String(changes.confidence ?? 'unverified'),
-      String(changes.provenance ?? 'ai_assisted'),
-      String(changes.status ?? 'open'),
+      'ai_assisted',
+      'open',
       typeof changes.observedOn === 'string' ? changes.observedOn : null,
       userId,
+      typeof changes.discoveryItemId === 'string' ? changes.discoveryItemId : null,
     ],
   )
-  return { entityType: 'validation', entityId: created.rows[0].id }
+  const row = created.rows[0]
+  if (!row.inserted && targetExpectedVersion === undefined) {
+    return {
+      entityType: 'validation',
+      entityId: row.id,
+      outcome: 'update_required',
+      currentVersion: row.version,
+      metadata: { required: 'targetExpectedVersion' },
+    }
+  }
+  if (!row.inserted && targetExpectedVersion !== row.version) {
+    throw new AppError(409, 'target_version_conflict', 'This evidence record changed elsewhere. Refresh before applying the proposal.')
+  }
+  return {
+    entityType: 'validation',
+    entityId: row.id,
+    outcome: row.inserted ? 'created' : 'already_matching',
+    currentVersion: row.version,
+  }
 }
 
 async function applyOpportunityProposal(
@@ -449,7 +753,8 @@ async function applyOpportunityProposal(
   assessmentId: string,
   proposal: AcceleratorProposalRecord,
   userId: string,
-) {
+  targetExpectedVersion: number | undefined,
+): Promise<AppliedEntityResult> {
   if (!proposal.targetId) {
     throw new AppError(400, 'invalid_proposal', 'Opportunity proposal target is required')
   }
@@ -458,11 +763,56 @@ async function applyOpportunityProposal(
     version: number
     provenance: Record<string, unknown>
     valueSourceMetadata: Record<string, unknown>
-  }>(
+  } & Record<string, unknown>>(
     `SELECT id,
             version,
             provenance,
-            value_source_metadata AS "valueSourceMetadata"
+            value_source_metadata AS "valueSourceMetadata",
+            process_knowledge_id AS "processKnowledgeId",
+            owner_user_id AS "ownerUserId",
+            title,
+            description,
+            desired_outcome AS "desiredOutcome",
+            opportunity_type AS "opportunityType",
+            status,
+            microsoft_solution_area AS "microsoftSolutionArea",
+            microsoft_products AS "microsoftProducts",
+            microsoft_capability AS "microsoftCapability",
+            solution_rationale AS "solutionRationale",
+            solution_confidence AS "solutionConfidence",
+            solution_architecture AS "solutionArchitecture",
+            solution_prerequisites AS "solutionPrerequisites",
+            solution_controls AS "solutionControls",
+            licensing_considerations AS "licensingConsiderations",
+            implementation_considerations AS "implementationConsiderations",
+            pilot_plan AS "pilotPlan",
+            leadership_rationale AS "leadershipRationale",
+            currency,
+            annual_value AS "annualValue",
+            annual_value_low AS "annualValueLow",
+            annual_value_base AS "annualValueBase",
+            annual_value_high AS "annualValueHigh",
+            investment_required AS "investmentRequired",
+            investment_required_low AS "investmentRequiredLow",
+            investment_required_base AS "investmentRequiredBase",
+            investment_required_high AS "investmentRequiredHigh",
+            annual_hours_saved AS "annualHoursSaved",
+            payback_months AS "paybackMonths",
+            value_confidence AS "valueConfidence",
+            value_assumptions AS "valueAssumptions",
+            value_driver_inputs AS "valueDriverInputs",
+            value_formula AS "valueFormula",
+            value_source AS "valueSource",
+            value_score AS "valueScore",
+            feasibility_score AS "feasibilityScore",
+            readiness_score AS "readinessScore",
+            strategic_alignment_score AS "strategicAlignmentScore",
+            risk_score AS "riskScore",
+            weighted_score AS "weightedScore",
+            scoring_weights AS "scoringWeights",
+            score_rationale AS "scoreRationale",
+            priority_band AS "priorityBand",
+            next_step AS "nextStep"
      FROM assessment_opportunities
      WHERE id = $1 AND organisation_id = $2 AND assessment_id = $3 AND status <> 'archived'
      FOR UPDATE`,
@@ -471,12 +821,41 @@ async function applyOpportunityProposal(
   if (!current.rowCount) {
     throw new AppError(404, 'opportunity_not_found', 'Opportunity not found')
   }
+  if (targetExpectedVersion === undefined) {
+    return {
+      entityType: 'opportunity',
+      entityId: proposal.targetId,
+      outcome: 'update_required',
+      currentVersion: current.rows[0].version,
+      metadata: { required: 'targetExpectedVersion' },
+    } satisfies AppliedEntityResult
+  }
+  if (current.rows[0].version !== targetExpectedVersion) {
+    throw new AppError(409, 'target_version_conflict', 'This opportunity changed elsewhere. Refresh before applying the proposal.')
+  }
   if (proposal.targetVersion !== null && current.rows[0].version !== proposal.targetVersion) {
     throw new AppError(409, 'version_conflict', 'This opportunity changed since the proposal was generated. Regenerate the proposal before applying it.')
   }
+  const activeChanges = Object.fromEntries(Object.entries(proposal.proposedChanges).filter(([key]) => {
+    const field = proposal.fields?.find((item) => item.fieldPath === key)
+    return field?.reviewDecision !== 'rejected'
+  }))
+  const existingValues = current.rows[0] as unknown as Record<string, unknown>
+  const beforeChanges = Object.fromEntries(Object.keys(activeChanges).map((key) => [key, existingValues[key] ?? null]))
+  const alreadyMatching = Object.entries(activeChanges).every(([key, value]) =>
+    stableJsonStringify(existingValues[key] ?? null) === stableJsonStringify(value ?? null),
+  )
+  if (alreadyMatching) {
+    return {
+      entityType: 'opportunity',
+      entityId: proposal.targetId,
+      outcome: 'already_matching',
+      currentVersion: current.rows[0].version,
+    } satisfies AppliedEntityResult
+  }
   const assignments: string[] = []
   const values: unknown[] = []
-  for (const [key, value] of Object.entries(proposal.proposedChanges)) {
+  for (const [key, value] of Object.entries(activeChanges)) {
     const column = opportunityProposalFields[key]
     if (!column) {
       throw new AppError(400, 'invalid_proposal', `Field ${key} cannot be applied to an opportunity`)
@@ -509,12 +888,17 @@ async function applyOpportunityProposal(
     },
   }))
   assignments.push(`provenance = COALESCE(provenance, '{}'::jsonb) || $${values.length}::jsonb`)
-  values.push(JSON.stringify({
-    acceleratorProposalId: proposal.id,
-    acceleratorRunId: proposal.runId,
-    fields: fieldProvenance,
-  }))
-  assignments.push(`value_source_metadata = COALESCE(value_source_metadata, '{}'::jsonb) || $${values.length}::jsonb`)
+  const valueFieldProvenance = Object.fromEntries(Object.entries(fieldProvenance).filter(([fieldPath]) =>
+    /^(value|annual|investment|payback|currency)/i.test(fieldPath),
+  ))
+  if (Object.keys(valueFieldProvenance).length) {
+    values.push(JSON.stringify({
+      acceleratorProposalId: proposal.id,
+      acceleratorRunId: proposal.runId,
+      fields: valueFieldProvenance,
+    }))
+    assignments.push(`value_source_metadata = COALESCE(value_source_metadata, '{}'::jsonb) || $${values.length}::jsonb`)
+  }
   values.push(userId, proposal.targetId)
   assignments.push(`updated_by = $${values.length - 1}`)
   await client.query(
@@ -525,7 +909,13 @@ async function applyOpportunityProposal(
      WHERE id = $${values.length}`,
     values,
   )
-  return { entityType: 'opportunity', entityId: proposal.targetId }
+  return {
+    entityType: 'opportunity',
+    entityId: proposal.targetId,
+    outcome: 'updated',
+    currentVersion: current.rows[0].version + 1,
+    metadata: { beforeChanges },
+  } satisfies AppliedEntityResult
 }
 
 async function insertRoadmapInitiative(
@@ -534,12 +924,13 @@ async function insertRoadmapInitiative(
   assessmentId: string,
   proposal: AcceleratorProposalRecord,
   userId: string,
-) {
+  targetExpectedVersion: number | undefined,
+): Promise<AppliedEntityResult> {
   const changes = proposal.proposedChanges
   await ensureMemberReference(organisationId, typeof changes.ownerUserId === 'string' ? changes.ownerUserId : null)
-  const created = await client.query<{ id: string }>(
+  const created = await client.query<{ id: string; version: number; inserted: boolean }>(
     `WITH existing AS (
-       SELECT id
+       SELECT id, version
        FROM roadmap_initiatives
        WHERE organisation_id = $1
          AND assessment_id = $2
@@ -557,11 +948,11 @@ async function insertRoadmapInitiative(
               COALESCE((SELECT max(sequence) + 1 FROM roadmap_initiatives WHERE assessment_id = $2), 1),
               $12, $13, $14::jsonb, $15::jsonb, $16, $17, $17
        WHERE NOT EXISTS (SELECT 1 FROM existing)
-       RETURNING id
+      RETURNING id, version
      )
-     SELECT id FROM inserted
+     SELECT id, version, true AS inserted FROM inserted
      UNION ALL
-     SELECT id FROM existing
+     SELECT id, version, false AS inserted FROM existing
      LIMIT 1`,
     [
       organisationId,
@@ -583,7 +974,14 @@ async function insertRoadmapInitiative(
       userId,
     ],
   )
-  return { entityType: 'roadmap', entityId: created.rows[0].id }
+  const row = created.rows[0]
+  if (!row.inserted && targetExpectedVersion === undefined) {
+    return { entityType: 'roadmap', entityId: row.id, outcome: 'update_required', currentVersion: row.version, metadata: { required: 'targetExpectedVersion' } }
+  }
+  if (!row.inserted && targetExpectedVersion !== row.version) {
+    throw new AppError(409, 'target_version_conflict', 'This roadmap initiative changed elsewhere. Refresh before applying the proposal.')
+  }
+  return { entityType: 'roadmap', entityId: row.id, outcome: row.inserted ? 'created' : 'already_matching', currentVersion: row.version }
 }
 
 async function insertPilotPlan(
@@ -592,12 +990,22 @@ async function insertPilotPlan(
   assessmentId: string,
   proposal: AcceleratorProposalRecord,
   userId: string,
-) {
+  targetExpectedVersion: number | undefined,
+  companionEntities: Map<string, AppliedEntityResult>,
+): Promise<AppliedEntityResult> {
   const changes = proposal.proposedChanges
+  const roadmapEntity = typeof changes.roadmapCompanionKey === 'string'
+    ? companionEntities.get(changes.roadmapCompanionKey)
+    : companionEntities.get(`roadmap:${changes.opportunityId}`)
+  const roadmapInitiativeId = typeof changes.roadmapInitiativeId === 'string'
+    ? changes.roadmapInitiativeId
+    : roadmapEntity?.entityType === 'roadmap'
+      ? roadmapEntity.entityId
+      : null
   await ensureMemberReference(organisationId, typeof changes.ownerUserId === 'string' ? changes.ownerUserId : null)
-  const created = await client.query<{ id: string }>(
+  const created = await client.query<{ id: string; version: number; inserted: boolean }>(
     `WITH existing AS (
-       SELECT id
+       SELECT id, version
        FROM assessment_pilot_plans
        WHERE organisation_id = $1
          AND assessment_id = $2
@@ -607,17 +1015,17 @@ async function insertPilotPlan(
      ),
      inserted AS (
        INSERT INTO assessment_pilot_plans
-         (organisation_id, assessment_id, opportunity_id, title, objective,
+         (organisation_id, assessment_id, opportunity_id, roadmap_initiative_id, title, objective,
           owner_user_id, status, start_date, target_date, success_measures,
           notes, provenance, created_by, updated_by)
-       SELECT $1, $2, $3::uuid, $4, $5, $6::uuid, $7, $8::date, $9::date, $10::jsonb,
+       SELECT $1, $2, $3::uuid, $14::uuid, $4, $5, $6::uuid, $7, $8::date, $9::date, $10::jsonb,
               $11, $12::jsonb, $13, $13
        WHERE NOT EXISTS (SELECT 1 FROM existing)
-       RETURNING id
+       RETURNING id, version
      )
-     SELECT id FROM inserted
+     SELECT id, version, true AS inserted FROM inserted
      UNION ALL
-     SELECT id FROM existing
+     SELECT id, version, false AS inserted FROM existing
      LIMIT 1`,
     [
       organisationId,
@@ -633,9 +1041,23 @@ async function insertPilotPlan(
       String(changes.notes ?? ''),
       JSON.stringify(typeof changes.provenance === 'object' && changes.provenance ? changes.provenance : {}),
       userId,
+      roadmapInitiativeId,
     ],
   )
-  return { entityType: 'pilot_plan', entityId: created.rows[0].id }
+  const row = created.rows[0]
+  if (!row.inserted && targetExpectedVersion === undefined) {
+    return { entityType: 'pilot_plan', entityId: row.id, outcome: 'update_required', currentVersion: row.version, metadata: { required: 'targetExpectedVersion' } }
+  }
+  if (!row.inserted && targetExpectedVersion !== row.version) {
+    throw new AppError(409, 'target_version_conflict', 'This pilot plan changed elsewhere. Refresh before applying the proposal.')
+  }
+  return {
+    entityType: 'pilot_plan',
+    entityId: row.id,
+    outcome: row.inserted ? 'created' : 'already_matching',
+    currentVersion: row.version,
+    metadata: roadmapInitiativeId ? { roadmapInitiativeId } : {},
+  }
 }
 
 async function insertGovernanceItem(
@@ -644,10 +1066,15 @@ async function insertGovernanceItem(
   assessmentId: string,
   proposal: AcceleratorProposalRecord,
   userId: string,
-) {
+  targetExpectedVersion: number | undefined,
+  companionEntities: Map<string, AppliedEntityResult>,
+): Promise<AppliedEntityResult> {
   const changes = proposal.proposedChanges
   await ensureMemberReference(organisationId, typeof changes.ownerUserId === 'string' ? changes.ownerUserId : null)
-  const pilot = typeof changes.opportunityId === 'string'
+  const pilotEntity = typeof changes.pilotCompanionKey === 'string'
+    ? companionEntities.get(changes.pilotCompanionKey)
+    : companionEntities.get(`pilot:${changes.opportunityId}`)
+  const pilot = !pilotEntity && typeof changes.opportunityId === 'string'
     ? await client.query<{ id: string }>(
       `SELECT id
        FROM assessment_pilot_plans
@@ -657,11 +1084,16 @@ async function insertGovernanceItem(
       [organisationId, assessmentId, changes.opportunityId],
     )
     : { rows: [] as Array<{ id: string }> }
-  const created = await client.query<{ id: string }>(
+  const pilotPlanId = typeof changes.pilotPlanId === 'string'
+    ? changes.pilotPlanId
+    : pilotEntity?.entityType === 'pilot_plan'
+     ? pilotEntity.entityId
+     : pilot.rows[0]?.id ?? null
+  const created = await client.query<{ id: string; version: number; inserted: boolean }>(
     `WITH existing AS (
-       SELECT id
-       FROM assessment_governance_register_items
-       WHERE organisation_id = $1
+      SELECT id, version
+      FROM assessment_governance_register_items
+      WHERE organisation_id = $1
          AND assessment_id = $2
          AND opportunity_id IS NOT DISTINCT FROM $3::uuid
          AND lower(title) = lower($4)
@@ -674,18 +1106,18 @@ async function insertGovernanceItem(
           created_by, updated_by)
        SELECT $1, $2, $3::uuid, $5::uuid, $4, $6, $7::uuid, $8, $9, $10, $11::jsonb, $12, $12
        WHERE NOT EXISTS (SELECT 1 FROM existing)
-       RETURNING id
+      RETURNING id, version
      )
-     SELECT id FROM inserted
+     SELECT id, version, true AS inserted FROM inserted
      UNION ALL
-     SELECT id FROM existing
+     SELECT id, version, false AS inserted FROM existing
      LIMIT 1`,
     [
       organisationId,
       assessmentId,
       typeof changes.opportunityId === 'string' ? changes.opportunityId : null,
       String(changes.title ?? ''),
-      pilot.rows[0]?.id ?? null,
+      pilotPlanId,
       String(changes.controlText ?? ''),
       typeof changes.ownerUserId === 'string' ? changes.ownerUserId : null,
       String(changes.reviewCadence ?? ''),
@@ -695,7 +1127,20 @@ async function insertGovernanceItem(
       userId,
     ],
   )
-  return { entityType: 'governance_register', entityId: created.rows[0].id }
+  const row = created.rows[0]
+  if (!row.inserted && targetExpectedVersion === undefined) {
+    return { entityType: 'governance_register', entityId: row.id, outcome: 'update_required', currentVersion: row.version, metadata: { required: 'targetExpectedVersion' } }
+  }
+  if (!row.inserted && targetExpectedVersion !== row.version) {
+    throw new AppError(409, 'target_version_conflict', 'This governance item changed elsewhere. Refresh before applying the proposal.')
+  }
+  return {
+    entityType: 'governance_register',
+    entityId: row.id,
+    outcome: row.inserted ? 'created' : 'already_matching',
+    currentVersion: row.version,
+    metadata: pilotPlanId ? { pilotPlanId } : {},
+  }
 }
 
 async function insertPreparationTask(
@@ -794,19 +1239,49 @@ async function insertDecisionAsk(
 }
 
 async function applyAcceptedProposal(
-  organisationId: string,
-  assessmentId: string,
-  proposalId: string,
-  userId: string,
+  args: {
+    organisationId: string
+    assessmentId: string
+    proposalId: string
+    expectedVersion: number
+    targetExpectedVersion?: number
+    userId: string
+    itemId?: string
+    batchId?: string | null
+    companionEntities?: Map<string, AppliedEntityResult>
+  },
 ) {
   let existingRunId: string | null = null
   let applicationStarted = false
   try {
     const applied = await withTransaction(async (client) => {
-      const proposal = await loadProposal(client, proposalId, organisationId, assessmentId, true)
+      const proposal = await loadProposal(client, args.proposalId, args.organisationId, args.assessmentId, true)
       existingRunId = proposal.runId
+      const itemId = args.itemId ?? proposal.id
       if (proposal.applicationStatus === 'applied') {
-        return proposal
+        const result = {
+          itemId,
+          proposalId: proposal.id,
+          outcome: 'already_applied' as const,
+          currentVersion: proposal.version,
+          retryable: false,
+        }
+        await recordApplicationResult(client, args.batchId ?? null, result)
+        return result
+      }
+      if (proposal.applicationStatus === 'skipped') {
+        const result = {
+          itemId,
+          proposalId: proposal.id,
+          outcome: 'skipped' as const,
+          currentVersion: proposal.version,
+          retryable: false,
+        }
+        await recordApplicationResult(client, args.batchId ?? null, result)
+        return result
+      }
+      if (proposal.version !== args.expectedVersion) {
+        throw new AppError(409, 'version_conflict', 'This proposal changed elsewhere. Refresh before applying it.')
       }
       if (proposal.reviewStatus !== 'accepted') {
         throw new AppError(409, 'proposal_not_accepted', 'Only accepted proposals can be applied.')
@@ -826,49 +1301,80 @@ async function applyAcceptedProposal(
       if (!supportedKinds.has(proposal.kind)) {
         throw new AppError(400, 'unsupported_proposal', `Unsupported accelerator proposal kind: ${proposal.kind}`)
       }
-      applicationStarted = true
+      const companionEntities = args.companionEntities ?? new Map<string, AppliedEntityResult>()
       const appliedEntity =
         proposal.kind === 'launch_blueprint_discovery'
           ? {
               entityType: 'discovery_item',
               entityId: await applyDiscoveryBlueprintItem(client, {
-                organisationId,
-                assessmentId,
-                userId,
+               organisationId: args.organisationId,
+               assessmentId: args.assessmentId,
+               userId: args.userId,
                 proposal,
               }),
-            }
-          : proposal.kind === 'launch_blueprint_process_pack'
-            ? {
-                entityType: 'process_pack',
-                entityId: await applyProcessPackBlueprintItem(client, {
-                  organisationId,
-                  assessmentId,
-                  userId,
-                  proposal,
-                }),
-              }
-            : proposal.kind === 'evidence_link'
-              ? await applyEvidenceProposal(client, organisationId, assessmentId, proposal, userId)
-              : proposal.kind === 'portfolio_field'
-                ? await applyOpportunityProposal(client, organisationId, assessmentId, proposal, userId)
-                : proposal.kind === 'roadmap_initiative'
-                  ? await insertRoadmapInitiative(client, organisationId, assessmentId, proposal, userId)
-                  : proposal.kind === 'pilot_plan'
-                    ? await insertPilotPlan(client, organisationId, assessmentId, proposal, userId)
-                    : proposal.kind === 'governance_register'
-                      ? await insertGovernanceItem(client, organisationId, assessmentId, proposal, userId)
-                      : proposal.kind === 'report_preparation_task'
-                        ? await insertPreparationTask(client, organisationId, assessmentId, proposal, userId)
-                        : proposal.kind === 'report_decision_ask'
-                          ? await insertDecisionAsk(client, organisationId, assessmentId, proposal, userId)
-                          : proposal.kind === 'opportunity_pack'
-                            ? await applyOpportunityProposal(client, organisationId, assessmentId, proposal, userId)
-                            : null
+             outcome: 'applied' as const,
+           }
+         : proposal.kind === 'launch_blueprint_process_pack'
+           ? {
+               entityType: 'process_pack',
+               entityId: await applyProcessPackBlueprintItem(client, {
+                 organisationId: args.organisationId,
+                 assessmentId: args.assessmentId,
+                 userId: args.userId,
+                 proposal,
+               }),
+               outcome: 'applied' as const,
+             }
+           : proposal.kind === 'evidence_link'
+             ? await applyEvidenceProposal(client, args.organisationId, args.assessmentId, proposal, args.userId, args.targetExpectedVersion)
+             : proposal.kind === 'portfolio_field'
+               ? await applyOpportunityProposal(client, args.organisationId, args.assessmentId, proposal, args.userId, args.targetExpectedVersion)
+               : proposal.kind === 'roadmap_initiative'
+                 ? await insertRoadmapInitiative(client, args.organisationId, args.assessmentId, proposal, args.userId, args.targetExpectedVersion)
+                 : proposal.kind === 'pilot_plan'
+                   ? await insertPilotPlan(client, args.organisationId, args.assessmentId, proposal, args.userId, args.targetExpectedVersion, companionEntities)
+                   : proposal.kind === 'governance_register'
+                     ? await insertGovernanceItem(client, args.organisationId, args.assessmentId, proposal, args.userId, args.targetExpectedVersion, companionEntities)
+                     : proposal.kind === 'report_preparation_task'
+                       ? {
+                           ...(await insertPreparationTask(client, args.organisationId, args.assessmentId, proposal, args.userId)),
+                           outcome: 'applied' as const,
+                         }
+                       : proposal.kind === 'report_decision_ask'
+                         ? {
+                             ...(await insertDecisionAsk(client, args.organisationId, args.assessmentId, proposal, args.userId)),
+                             outcome: 'applied' as const,
+                           }
+                         : proposal.kind === 'opportunity_pack'
+                           ? await applyOpportunityProposal(client, args.organisationId, args.assessmentId, proposal, args.userId, args.targetExpectedVersion)
+                           : null
       if (!appliedEntity) throw new AppError(500, 'proposal_application_failed', 'Proposal application produced no target record.')
+      companionEntities.set(proposal.companionKey ?? proposal.itemKey, appliedEntity)
+      if (appliedEntity.outcome === 'update_required' || appliedEntity.outcome === 'conflict' || appliedEntity.outcome === 'failed') {
+        const result = {
+         itemId,
+         proposalId: proposal.id,
+         outcome: appliedEntity.outcome,
+         code: appliedEntity.outcome,
+         message: appliedEntity.outcome === 'update_required'
+           ? 'The target already exists or changed; provide targetExpectedVersion after review.'
+           : 'The target could not be applied.',
+         currentVersion: appliedEntity.currentVersion,
+         retryable: true,
+         appliedEntity: {
+           entityType: appliedEntity.entityType,
+           entityId: appliedEntity.entityId,
+         },
+         metadata: appliedEntity.metadata,
+        }
+        await recordApplicationResult(client, args.batchId ?? null, result)
+        return result
+      }
+      applicationStarted = true
+      const proposalStatus = appliedEntity.outcome === 'already_matching' ? 'skipped' : 'applied'
       await client.query(
         `UPDATE accelerator_proposals
-         SET application_status = 'applied',
+         SET application_status = $4,
              applied_by = $1,
              applied_at = COALESCE(applied_at, now()),
              error_message = '',
@@ -877,22 +1383,43 @@ async function applyAcceptedProposal(
              updated_at = now()
          WHERE id = $3`,
         [
-          userId,
-          JSON.stringify({
-            appliedEntityType: appliedEntity.entityType,
-            appliedEntityId: appliedEntity.entityId,
-          }),
-          proposalId,
+         args.userId,
+         JSON.stringify({
+           appliedEntityType: appliedEntity.entityType,
+           appliedEntityId: appliedEntity.entityId,
+           applicationOutcome: appliedEntity.outcome,
+           currentVersion: appliedEntity.currentVersion,
+           companionKey: proposal.companionKey,
+           ...(appliedEntity.metadata ?? {}),
+         }),
+         args.proposalId,
+         proposalStatus,
         ],
       )
+      if (proposalStatus === 'applied') {
+        await registerProposalStalenessDependencies(client, args.assessmentId, proposal)
+      }
       await refreshAcceleratorRunTelemetry(proposal.runId, client)
-      await recordAudit(client, organisationId, userId, 'accelerator.proposal_applied', 'accelerator_proposal', proposalId, {
-        assessmentId,
+      await recordAudit(client, args.organisationId, args.userId, 'accelerator.proposal_applied', 'accelerator_proposal', args.proposalId, {
+        assessmentId: args.assessmentId,
         runId: proposal.runId,
         proposalKind: proposal.kind,
         appliedEntity,
       })
-      return loadProposal(client, proposalId, organisationId, assessmentId)
+      const result = {
+        itemId,
+        proposalId: proposal.id,
+        outcome: appliedEntity.outcome,
+        currentVersion: appliedEntity.currentVersion ?? proposal.version + 1,
+        retryable: false,
+        appliedEntity: {
+         entityType: appliedEntity.entityType,
+         entityId: appliedEntity.entityId,
+        },
+        metadata: appliedEntity.metadata,
+      }
+      await recordApplicationResult(client, args.batchId ?? null, result)
+      return result
     })
     return applied
   } catch (error) {
@@ -906,13 +1433,147 @@ async function applyAcceptedProposal(
                version = version + 1,
                updated_at = now()
            WHERE id = $2 AND application_status <> 'applied'`,
-          [error instanceof Error ? error.message : 'Proposal application failed.', proposalId],
+          [error instanceof Error ? error.message : 'Proposal application failed.', args.proposalId],
         )
         await refreshAcceleratorRunTelemetry(runId, client)
       })
     }
     throw error
   }
+}
+
+async function undoAppliedProposal(args: {
+  organisationId: string
+  assessmentId: string
+  proposalId: string
+  expectedVersion: number
+  targetExpectedVersion: number
+  userId: string
+  batchId?: string | null
+}) {
+  return withTransaction(async (client) => {
+    const proposal = await loadProposal(client, args.proposalId, args.organisationId, args.assessmentId, true)
+    if (proposal.version !== args.expectedVersion) {
+      throw new AppError(409, 'version_conflict', 'This proposal changed elsewhere. Refresh before undo.')
+    }
+    if (proposal.applicationStatus !== 'applied') {
+      throw new AppError(409, 'proposal_not_applied', 'Only applied proposals can be undone.')
+    }
+    if (proposal.targetType !== 'opportunity' || !proposal.targetId) {
+      throw new AppError(400, 'undo_not_supported', 'Conditional undo currently supports applied opportunity updates only.')
+    }
+    const beforeChanges = proposal.metadata?.beforeChanges
+    if (!beforeChanges || typeof beforeChanges !== 'object' || Array.isArray(beforeChanges)) {
+      throw new AppError(409, 'undo_snapshot_missing', 'This proposal does not have an undo snapshot.')
+    }
+    const current = await client.query<{ version: number } & Record<string, unknown>>(
+      `SELECT version,
+              process_knowledge_id AS "processKnowledgeId",
+              owner_user_id AS "ownerUserId",
+              title,
+              description,
+              desired_outcome AS "desiredOutcome",
+              opportunity_type AS "opportunityType",
+              status,
+              microsoft_solution_area AS "microsoftSolutionArea",
+              microsoft_products AS "microsoftProducts",
+              microsoft_capability AS "microsoftCapability",
+              solution_rationale AS "solutionRationale",
+              solution_confidence AS "solutionConfidence",
+              solution_architecture AS "solutionArchitecture",
+              solution_prerequisites AS "solutionPrerequisites",
+              solution_controls AS "solutionControls",
+              licensing_considerations AS "licensingConsiderations",
+              implementation_considerations AS "implementationConsiderations",
+              pilot_plan AS "pilotPlan",
+              leadership_rationale AS "leadershipRationale",
+              currency,
+              annual_value AS "annualValue",
+              annual_value_low AS "annualValueLow",
+              annual_value_base AS "annualValueBase",
+              annual_value_high AS "annualValueHigh",
+              investment_required AS "investmentRequired",
+              investment_required_low AS "investmentRequiredLow",
+              investment_required_base AS "investmentRequiredBase",
+              investment_required_high AS "investmentRequiredHigh",
+              annual_hours_saved AS "annualHoursSaved",
+              payback_months AS "paybackMonths",
+              value_confidence AS "valueConfidence",
+              value_assumptions AS "valueAssumptions",
+              value_driver_inputs AS "valueDriverInputs",
+              value_formula AS "valueFormula",
+              value_source AS "valueSource",
+              value_score AS "valueScore",
+              feasibility_score AS "feasibilityScore",
+              readiness_score AS "readinessScore",
+              strategic_alignment_score AS "strategicAlignmentScore",
+              risk_score AS "riskScore",
+              weighted_score AS "weightedScore",
+              scoring_weights AS "scoringWeights",
+              score_rationale AS "scoreRationale",
+              priority_band AS "priorityBand",
+              next_step AS "nextStep"
+       FROM assessment_opportunities
+       WHERE id = $1 AND organisation_id = $2 AND assessment_id = $3
+       FOR UPDATE`,
+      [proposal.targetId, args.organisationId, args.assessmentId],
+    )
+    if (!current.rowCount) throw new AppError(404, 'opportunity_not_found', 'Opportunity not found')
+    if (current.rows[0].version !== args.targetExpectedVersion) {
+      throw new AppError(409, 'target_version_conflict', 'This opportunity changed elsewhere. Refresh before undo.')
+    }
+    const afterStillMatches = Object.entries(proposal.proposedChanges).every(([key, value]) =>
+      stableJsonStringify((current.rows[0] as Record<string, unknown>)[key] ?? null) === stableJsonStringify(value ?? null),
+    )
+    if (!afterStillMatches) {
+      throw new AppError(409, 'unsafe_undo', 'The target no longer matches the applied proposal; undo would overwrite later work.')
+    }
+    const assignments: string[] = []
+    const values: unknown[] = []
+    for (const [key, value] of Object.entries(beforeChanges as Record<string, unknown>)) {
+      const column = opportunityProposalFields[key]
+      if (!column) continue
+      values.push(opportunityJsonFields.has(key) ? JSON.stringify(value) : value)
+      assignments.push(`${column} = $${values.length}${opportunityTextArrayFields.has(key) ? '::text[]' : opportunityJsonFields.has(key) ? '::jsonb' : ''}`)
+    }
+    if (!assignments.length) {
+      throw new AppError(400, 'undo_not_supported', 'This proposal does not contain reversible opportunity fields.')
+    }
+    values.push(args.userId, proposal.targetId)
+    await client.query(
+      `UPDATE assessment_opportunities
+       SET ${assignments.join(', ')},
+           updated_by = $${values.length - 1},
+           version = version + 1,
+           updated_at = now()
+       WHERE id = $${values.length}`,
+      values,
+    )
+    await client.query(
+      `UPDATE accelerator_proposals
+       SET application_status = 'not_applied',
+           metadata = metadata || $1::jsonb,
+           version = version + 1,
+           updated_at = now()
+       WHERE id = $2`,
+      [stableJsonStringify({ undoneAt: new Date().toISOString(), undoneBy: args.userId }), proposal.id],
+    )
+    await recordAudit(client, args.organisationId, args.userId, 'accelerator.proposal_undone', 'accelerator_proposal', proposal.id, {
+      assessmentId: args.assessmentId,
+      targetId: proposal.targetId,
+    })
+    const result = {
+      itemId: proposal.id,
+      proposalId: proposal.id,
+      outcome: 'updated' as const,
+      currentVersion: current.rows[0].version + 1,
+      retryable: false,
+      appliedEntity: { entityType: 'opportunity', entityId: proposal.targetId },
+    }
+    await recordApplicationResult(client, args.batchId ?? null, result)
+    await refreshAcceleratorRunTelemetry(proposal.runId, client)
+    return result
+  })
 }
 
 async function materialiseAcceleratorRun(args: {
@@ -1066,12 +1727,24 @@ async function buildDecisionState(organisationId: string, assessmentId: string) 
     readiness,
     cockpit,
     openGates: readiness.gates.filter((gate) => !gate.passed),
+    blockers: readiness.gates.filter((gate) => !gate.passed).slice(0, 25).map((gate) => ({
+      scope: 'assessment',
+      targetId: null,
+      reasonCode: gate.id,
+      requiredInputs: [gate.detail],
+      permittedActions: ['review_proposal', 'close_preparation_task', 'resolve_decision_ask'],
+      dependencies: [],
+      sourceRevision: null,
+    })),
     preparationTasks: preparationTasks.rows,
     decisionAsks: decisionAsks.rows,
     pendingProposals: proposals.filter((proposal) =>
       proposal.reviewStatus === 'pending'
       || (proposal.reviewStatus === 'accepted' && proposal.applicationStatus !== 'applied')
-      || proposal.applicationStatus === 'failed'),
+      || proposal.applicationStatus === 'failed').slice(0, 50).map((proposal) => ({
+        ...proposal,
+        allowedActions: allowedProposalActions(proposal),
+      })),
     acceleratorRuns: runs,
     reportJobs: runs.filter((run) => run.kind === 'executive_report'),
     pilotPlans: pilotPlans.rows,
@@ -1090,6 +1763,39 @@ router.get('/organisations/:organisationId/assessments/:assessmentId/accelerator
     listAcceleratorProposals(organisationId, assessmentId),
   ])
   response.json({ runs, proposals })
+}))
+
+router.get('/organisations/:organisationId/assessments/:assessmentId/accelerators/proposals', asyncHandler(async (request, response) => {
+  const { organisationId, assessmentId } = params(request)
+  const query = z.object({
+    runId: uuid.optional(),
+    reviewStatus: z.enum(['pending', 'accepted', 'rejected', 'superseded']).optional(),
+    applicationStatus: z.enum(['not_applied', 'applied', 'failed', 'skipped']).optional(),
+    targetType: z.string().trim().min(1).max(80).optional(),
+    limit: z.coerce.number().int().min(1).max(200).default(50),
+    offset: z.coerce.number().int().min(0).default(0),
+  }).parse(request.query)
+  const auth = (request as AuthenticatedRequest).auth
+  await access(organisationId, assessmentId, auth.user.id, readRoles)
+  const page = await listAcceleratorProposalsPage({
+    organisationId,
+    assessmentId,
+    runId: query.runId,
+    reviewStatus: query.reviewStatus,
+    applicationStatus: query.applicationStatus,
+    targetType: query.targetType,
+    limit: query.limit,
+    offset: query.offset,
+  })
+  response.json({ ...page, items: await attachCurrentFieldValues(pool, page.items), limit: query.limit, offset: query.offset })
+}))
+
+router.get('/organisations/:organisationId/assessments/:assessmentId/accelerators/proposals/:proposalId', asyncHandler(async (request, response) => {
+  const { organisationId, assessmentId } = params(request)
+  const proposalId = uuid.parse(request.params.proposalId)
+  const auth = (request as AuthenticatedRequest).auth
+  await access(organisationId, assessmentId, auth.user.id, readRoles)
+  response.json({ proposal: await loadProposal(pool, proposalId, organisationId, assessmentId) })
 }))
 
 router.get('/organisations/:organisationId/assessments/:assessmentId/decision-state', asyncHandler(async (request, response) => {
@@ -1159,7 +1865,7 @@ router.post('/organisations/:organisationId/assessments/:assessmentId/decision-s
     })
   }
   if (input.action === 'accept_and_apply_proposal') {
-    await setProposalReviewStatus({
+    const reviewed = await setProposalReviewStatus({
       organisationId,
       assessmentId,
       proposalId: input.proposalId,
@@ -1167,10 +1873,24 @@ router.post('/organisations/:organisationId/assessments/:assessmentId/decision-s
       reviewStatus: 'accepted',
       userId: auth.user.id,
     })
-    await applyAcceptedProposal(organisationId, assessmentId, input.proposalId, auth.user.id)
+    await applyAcceptedProposal({
+      organisationId,
+      assessmentId,
+      proposalId: input.proposalId,
+      expectedVersion: reviewed.version,
+      targetExpectedVersion: input.targetExpectedVersion,
+      userId: auth.user.id,
+    })
   }
   if (input.action === 'apply_proposal') {
-    await applyAcceptedProposal(organisationId, assessmentId, input.proposalId, auth.user.id)
+    await applyAcceptedProposal({
+      organisationId,
+      assessmentId,
+      proposalId: input.proposalId,
+      expectedVersion: input.expectedVersion,
+      targetExpectedVersion: input.targetExpectedVersion,
+      userId: auth.user.id,
+    })
   }
   response.json({ decisionState: await buildDecisionState(organisationId, assessmentId) })
 }))
@@ -1186,7 +1906,7 @@ router.post('/organisations/:organisationId/assessments/:assessmentId/accelerato
      WHERE id = $1 AND organisation_id = $2`,
     [assessmentId, organisationId],
   )
-  const depth = assessment.rows[0]?.depth ?? 'standard'
+  const depth = input.depth ?? assessment.rows[0]?.depth ?? 'standard'
   const { run, reused } = await createOrLoadAcceleratorRun({
     organisationId,
     assessmentId,
@@ -1195,8 +1915,20 @@ router.post('/organisations/:organisationId/assessments/:assessmentId/accelerato
     inputPayload: {
       depth,
       selectedTemplateIds: input.selectedTemplateIds,
+      goals: input.goals ?? '',
+      exclusions: input.exclusions ?? [],
+      clientProfile: input.clientProfile ?? '',
+      technologyConstraints: input.technologyConstraints ?? [],
+      processGranularity: input.processGranularity ?? 'standard',
     },
-    metadata: { depth },
+    metadata: {
+      depth,
+      goals: input.goals ?? '',
+      exclusions: input.exclusions ?? [],
+      clientProfile: input.clientProfile ?? '',
+      technologyConstraints: input.technologyConstraints ?? [],
+      processGranularity: input.processGranularity ?? 'standard',
+    },
     requestedBy: auth.user.id,
   })
   if (reused && ['completed', 'running', 'pending'].includes(run.status)) {
@@ -1234,8 +1966,20 @@ router.post('/organisations/:organisationId/assessments/:assessmentId/accelerato
         depth,
         selectedTemplateIds: [...existing[0].rows.map((row) => row.templateId), ...input.selectedTemplateIds],
         existingProcessNames: existing[1].rows.map((row) => row.name),
+        goals: input.goals,
+        exclusions: input.exclusions,
+        clientProfile: input.clientProfile,
+        technologyConstraints: input.technologyConstraints,
+        processGranularity: input.processGranularity,
       }),
-      metadata: { depth },
+      metadata: {
+        depth,
+        goals: input.goals ?? '',
+        exclusions: input.exclusions ?? [],
+        clientProfile: input.clientProfile ?? '',
+        technologyConstraints: input.technologyConstraints ?? [],
+        processGranularity: input.processGranularity ?? 'standard',
+      },
     }),
   })
   response.status(reused ? 200 : 201).json(built)
@@ -1299,7 +2043,7 @@ router.post('/organisations/:organisationId/assessments/:assessmentId/accelerato
   const targets = [...knowledge.rows, ...opportunities.rows]
   let aiMode: 'ai_assisted' | 'deterministic_fallback' = 'ai_assisted'
   let suggestionSource = { model: 'deterministic-fallback', attempts: [] as Array<{ model: string; ok: boolean; error?: string }> }
-  let suggestions = buildDeterministicEvidenceSuggestions({ notes: input.notes, targets })
+  let suggestions: EvidenceSuggestion[] = buildDeterministicEvidenceSuggestions({ notes: input.notes, targets })
   try {
     const requested = await requestEvidenceLinkSuggestions(
       'Link workshop notes to the best matching process, activity, or opportunity while preserving review-only status.',
@@ -1403,7 +2147,8 @@ router.post('/organisations/:organisationId/assessments/:assessmentId/accelerato
     pool.query(
       `SELECT id, opportunity_id AS "opportunityId", field_path AS "fieldPath",
               claimed_value::float8 AS "claimedValue", lower_bound::float8 AS "lowerBound",
-              upper_bound::float8 AS "upperBound", unit, validation_status AS "validationStatus"
+              upper_bound::float8 AS "upperBound", unit, validation_status AS "validationStatus",
+              version
        FROM numeric_claim_validations
        WHERE organisation_id = $1 AND assessment_id = $2`,
       [organisationId, assessmentId],
@@ -1506,16 +2251,75 @@ router.post('/organisations/:organisationId/assessments/:assessmentId/accelerato
   const input = reviewSchema.parse(request.body)
   const auth = (request as AuthenticatedRequest).auth
   await access(organisationId, assessmentId, auth.user.id, consultantWriteRoles)
-  const result = await processBatchItems(input.items, async (item) =>
-    setProposalReviewStatus({
+  const commandId = commandIdFromRequest(request, input.commandId)
+  const batch = commandId
+    ? await createOrLoadApplicationBatch(pool, {
       organisationId,
       assessmentId,
-      proposalId: item.proposalId,
-      expectedVersion: item.expectedVersion,
-      reviewStatus: item.action,
       userId: auth.user.id,
-    }))
-  response.json(result)
+      operation: 'review',
+      commandId,
+      inputPayload: { items: input.items },
+    })
+    : null
+  const result = await processNamedBatchItems(
+    input.items.map((item) => ({ ...item, itemId: item.proposalId })),
+    async (item) => {
+      const proposal = await setProposalReviewStatus({
+        organisationId,
+        assessmentId,
+        proposalId: item.proposalId,
+        expectedVersion: item.expectedVersion,
+        reviewStatus: item.action,
+        userId: auth.user.id,
+      })
+      const itemResult = {
+        itemId: item.itemId,
+        proposalId: item.proposalId,
+        outcome: 'updated' as const,
+        currentVersion: proposal.version,
+        retryable: false,
+      }
+      await recordApplicationResult(pool, batch?.id ?? null, itemResult)
+      return itemResult
+    },
+  )
+  response.json({ ...result, reused: batch?.reused ?? false })
+}))
+
+router.post('/organisations/:organisationId/assessments/:assessmentId/accelerators/proposals/:proposalId/fields/review', asyncHandler(async (request, response) => {
+  const { organisationId, assessmentId } = params(request)
+  const proposalId = uuid.parse(request.params.proposalId)
+  const input = fieldReviewSchema.parse(request.body)
+  const auth = (request as AuthenticatedRequest).auth
+  await access(organisationId, assessmentId, auth.user.id, consultantWriteRoles)
+  const commandId = commandIdFromRequest(request, input.commandId)
+  const batch = commandId
+    ? await createOrLoadApplicationBatch(pool, {
+      organisationId,
+      assessmentId,
+      userId: auth.user.id,
+      operation: 'field_review',
+      commandId,
+      inputPayload: { proposalId, expectedVersion: input.expectedVersion, decisions: input.decisions },
+    })
+    : null
+  const proposal = await setProposalFieldReview({
+    organisationId,
+    assessmentId,
+    proposalId,
+    expectedVersion: input.expectedVersion,
+    decisions: input.decisions,
+    userId: auth.user.id,
+  })
+  await recordApplicationResult(pool, batch?.id ?? null, {
+    itemId: proposalId,
+    proposalId,
+    outcome: 'updated',
+    currentVersion: proposal.version,
+    retryable: false,
+  })
+  response.json({ proposal, reused: batch?.reused ?? false })
 }))
 
 router.post('/organisations/:organisationId/assessments/:assessmentId/accelerators/proposals/apply', asyncHandler(async (request, response) => {
@@ -1523,9 +2327,71 @@ router.post('/organisations/:organisationId/assessments/:assessmentId/accelerato
   const input = applySchema.parse(request.body)
   const auth = (request as AuthenticatedRequest).auth
   await access(organisationId, assessmentId, auth.user.id, consultantWriteRoles)
-  const result = await processBatchItems(input.proposalIds, async (proposalId) =>
-    applyAcceptedProposal(organisationId, assessmentId, proposalId, auth.user.id))
-  response.json(result)
+  const applyItems = input.items
+    ?? input.proposalIds?.map((proposalId) => ({ proposalId, expectedVersion: 0 as number, targetExpectedVersion: undefined }))
+    ?? []
+  const commandId = commandIdFromRequest(request, input.commandId)
+  const batch = commandId
+    ? await createOrLoadApplicationBatch(pool, {
+      organisationId,
+      assessmentId,
+      userId: auth.user.id,
+      operation: 'apply',
+      commandId,
+      inputPayload: { items: applyItems },
+    })
+    : null
+  const selected = await pool.query<AcceleratorProposalRecord>(
+    `SELECT ${acceleratorProposalSelect}
+     FROM accelerator_proposals
+     WHERE organisation_id = $1 AND assessment_id = $2 AND id = ANY($3::uuid[])
+     ORDER BY group_key NULLS LAST,
+              CASE group_role
+                WHEN 'source' THEN 1
+                WHEN 'process' THEN 2
+                WHEN 'roadmap' THEN 3
+                WHEN 'pilot' THEN 4
+                WHEN 'governance' THEN 5
+                ELSE 10
+              END,
+              created_at`,
+    [organisationId, assessmentId, applyItems.map((item) => item.proposalId)],
+  )
+  const byId = new Map(applyItems.map((item) => [item.proposalId, item]))
+  const companionEntities = new Map<string, AppliedEntityResult>()
+  const foundIds = new Set(selected.rows.map((proposal) => proposal.id))
+  const missingResults = applyItems
+    .filter((item) => !foundIds.has(item.proposalId))
+    .map((item) => ({
+      itemId: item.proposalId,
+      proposalId: item.proposalId,
+      outcome: 'failed' as const,
+      code: 'proposal_not_found',
+      message: 'Proposal not found',
+      retryable: false,
+    }))
+  for (const item of missingResults) {
+    await recordApplicationResult(pool, batch?.id ?? null, item)
+  }
+  const result = await processNamedBatchItems(
+    selected.rows.map((proposal) => ({ ...byId.get(proposal.id)!, itemId: proposal.id })),
+    async (item) => applyAcceptedProposal({
+      organisationId,
+      assessmentId,
+      proposalId: item.proposalId,
+      expectedVersion: item.expectedVersion,
+      userId: auth.user.id,
+      targetExpectedVersion: item.targetExpectedVersion,
+      itemId: item.itemId,
+      batchId: batch?.id ?? null,
+      companionEntities,
+    }),
+  )
+  response.json({
+    results: [...result.results, ...missingResults],
+    failed: [...result.failed, ...missingResults],
+    reused: batch?.reused ?? false,
+  })
 }))
 
 router.post('/organisations/:organisationId/assessments/:assessmentId/accelerators/proposals/:proposalId/review', asyncHandler(async (request, response) => {
@@ -1551,10 +2417,69 @@ router.post('/organisations/:organisationId/assessments/:assessmentId/accelerato
 router.post('/organisations/:organisationId/assessments/:assessmentId/accelerators/proposals/:proposalId/apply', asyncHandler(async (request, response) => {
   const { organisationId, assessmentId } = params(request)
   const proposalId = uuid.parse(request.params.proposalId)
+  const input = singleApplySchema.parse(request.body)
   const auth = (request as AuthenticatedRequest).auth
   await access(organisationId, assessmentId, auth.user.id, consultantWriteRoles)
-  const proposal = await applyAcceptedProposal(organisationId, assessmentId, proposalId, auth.user.id)
-  response.json({ proposal })
+  const commandId = commandIdFromRequest(request, input.commandId)
+  const batch = commandId
+    ? await createOrLoadApplicationBatch(pool, {
+      organisationId,
+      assessmentId,
+      userId: auth.user.id,
+      operation: 'apply',
+      commandId,
+      inputPayload: {
+        items: [{
+          proposalId,
+          expectedVersion: input.expectedVersion,
+          targetExpectedVersion: input.targetExpectedVersion,
+        }],
+      },
+    })
+    : null
+  const result = await applyAcceptedProposal({
+    organisationId,
+    assessmentId,
+    proposalId,
+    expectedVersion: input.expectedVersion,
+    targetExpectedVersion: input.targetExpectedVersion,
+    userId: auth.user.id,
+    batchId: batch?.id ?? null,
+  })
+  response.json({ result, reused: batch?.reused ?? false })
+}))
+
+router.post('/organisations/:organisationId/assessments/:assessmentId/accelerators/proposals/:proposalId/undo', asyncHandler(async (request, response) => {
+  const { organisationId, assessmentId } = params(request)
+  const proposalId = uuid.parse(request.params.proposalId)
+  const input = undoSchema.parse(request.body)
+  const auth = (request as AuthenticatedRequest).auth
+  await access(organisationId, assessmentId, auth.user.id, consultantWriteRoles)
+  const commandId = commandIdFromRequest(request, input.commandId)
+  const batch = commandId
+    ? await createOrLoadApplicationBatch(pool, {
+      organisationId,
+      assessmentId,
+      userId: auth.user.id,
+      operation: 'undo',
+      commandId,
+      inputPayload: {
+        proposalId,
+        expectedVersion: input.expectedVersion,
+        targetExpectedVersion: input.targetExpectedVersion,
+      },
+    })
+    : null
+  const result = await undoAppliedProposal({
+    organisationId,
+    assessmentId,
+    proposalId,
+    expectedVersion: input.expectedVersion,
+    targetExpectedVersion: input.targetExpectedVersion,
+    userId: auth.user.id,
+    batchId: batch?.id ?? null,
+  })
+  response.json({ result, reused: batch?.reused ?? false })
 }))
 
 export const acceleratorRouter = router

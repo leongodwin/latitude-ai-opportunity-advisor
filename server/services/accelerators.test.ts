@@ -2,7 +2,9 @@ import assert from 'node:assert/strict'
 import test from 'node:test'
 import {
   assertSafeAcceleratorChanges,
+  allowedProposalActions,
   hashAcceleratorInput,
+  normalizeProposalGroup,
   processBatchItems,
   stableJsonStringify,
   summariseAcceleratorProposals,
@@ -67,4 +69,43 @@ test('processBatchItems reports per-item failures without blocking later items',
 
   assert.deepEqual(results, ['OK-1', 'OK-2'])
   assert.deepEqual(failed, [{ index: 1, reason: 'broken item' }])
+})
+
+test('normalizeProposalGroup defaults single items and preserves companion dependencies', () => {
+  assert.deepEqual(normalizeProposalGroup({
+    kind: 'roadmap_initiative',
+    itemKey: 'roadmap:opp-1',
+    title: 'Roadmap',
+    targetType: 'roadmap',
+    operation: 'create',
+    proposedChanges: {},
+    group: {
+      key: 'delivery:opp-1',
+      role: 'roadmap',
+      strategy: 'ordered_atomic',
+      companionKey: 'roadmap:opp-1',
+      dependsOnItemKeys: ['source:workshop-1'],
+    },
+  }), {
+    key: 'delivery:opp-1',
+    role: 'roadmap',
+    strategy: 'ordered_atomic',
+    companionKey: 'roadmap:opp-1',
+    dependsOnItemKeys: ['source:workshop-1'],
+  })
+})
+
+test('allowedProposalActions prevents ordinary review reversal after apply', () => {
+  assert.deepEqual(allowedProposalActions({
+    reviewStatus: 'accepted',
+    applicationStatus: 'applied',
+    operation: 'update',
+    targetVersion: 4,
+  }), {
+    review: [],
+    apply: false,
+    undo: true,
+    requiresProposalExpectedVersion: true,
+    requiresTargetExpectedVersion: true,
+  })
 })

@@ -43,6 +43,7 @@ test('compilePortfolioFieldProposals builds evidence-aware field updates with pr
       upperBound: null,
       unit: 'GBP/year',
       validationStatus: 'confirmed',
+      version: 7,
     }],
   })
 
@@ -50,4 +51,9 @@ test('compilePortfolioFieldProposals builds evidence-aware field updates with pr
   assert.equal(proposals[0]?.targetId, 'opp-1')
   assert.equal(proposals[0]?.proposedChanges.valueValidated, undefined)
   assert.ok(proposals[0]?.fields?.some((field) => field.fieldPath === 'valueSource'))
+  const annualValueField = proposals[0]?.fields?.find((field) => field.fieldPath === 'annualValueBase')
+  assert.equal(annualValueField?.provenance?.numericClaimId, 'claim-1')
+  assert.equal(annualValueField?.provenance?.numericClaimVersion, 7)
+  assert.equal(proposals[0]?.metadata?.confirmedNumericClaimCount, 1)
+  assert.equal(proposals[0]?.group?.key, 'case:opp-1')
 })

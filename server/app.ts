@@ -18,6 +18,7 @@ import { integrationRouter } from './routes/integrations'
 import { knowledgeRouter } from './routes/knowledge'
 import { organisationRouter } from './routes/organisations'
 import { reportRouter } from './routes/reports'
+import { telemetryRouter } from './routes/telemetry'
 import { trustRouter } from './routes/trust'
 
 export function createApp() {
@@ -78,6 +79,7 @@ export function createApp() {
   app.use('/api', advisorRouter)
   app.use('/api', reportRouter)
   app.use('/api', integrationRouter)
+  app.use('/api', telemetryRouter)
   app.use('/api', trustRouter)
 
   app.use('/api/*path', (_request, response) => {

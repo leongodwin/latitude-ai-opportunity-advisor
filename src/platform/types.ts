@@ -606,6 +606,23 @@ export interface ReportRoadmapSummaryItem {
   dependencyIds: string[]
 }
 
+export interface CurrencyFinancialSummary {
+  currency: string
+  opportunityCount: number
+  validatedCount: number
+  provisionalCount: number
+  totalAnnualValue: number
+  totalAnnualValueLow: number
+  totalAnnualValueBase: number
+  totalAnnualValueHigh: number
+  totalInvestmentRequired: number
+  totalInvestmentRequiredLow: number
+  totalInvestmentRequiredBase: number
+  totalInvestmentRequiredHigh: number
+  validatedAnnualValue: number
+  provisionalAnnualValue: number
+}
+
 export interface ReportContext {
   baseline: ReportBaseline
   decisionRoomMetrics: {
@@ -626,7 +643,12 @@ export interface ReportContext {
     evidenceOpen: number
     roadmapTotal: number
     roadmapReady: number
+    isMixedCurrency?: boolean
+    primaryCurrency?: string
+    currencySummaries?: CurrencyFinancialSummary[]
   }
+  currencySummaries?: CurrencyFinancialSummary[]
+  isMixedCurrency?: boolean
   valueRanges: ReportValueRange[]
   solutionDetail: ReportSolutionDetail[]
   materialRisks: ReportMaterialRisk[]

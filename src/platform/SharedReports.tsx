@@ -201,6 +201,8 @@ export function SharedReports({
           solutionControls: detail.solutionControls ?? [],
         })),
         valueRanges: selected.sections.reportContext.valueRanges ?? [],
+        currencySummaries: selected.sections.reportContext.currencySummaries ?? [],
+        isMixedCurrency: selected.sections.reportContext.isMixedCurrency ?? false,
         roadmapSummary: (selected.sections.reportContext.roadmapSummary ?? []).map((item) => ({
           ...item,
           successMeasures: item.successMeasures ?? [],
@@ -701,7 +703,12 @@ export function SharedReports({
               <p className="report-lead">
                 Executive quadrant mapping each shortlisted opportunity by anticipated financial value against delivery feasibility, identifying clear candidates for immediate pilot execution.
               </p>
-              <PortfolioMatrix2x2 items={recommendations.map((r) => ({ title: r.title, priority: 'now' }))} />
+              <PortfolioMatrix2x2
+                items={recommendations.map((r) => {
+                  const match = reportContext?.solutionDetail?.find((s) => s.title.toLowerCase() === r.title.toLowerCase())
+                  return { title: r.title, priority: match?.priorityBand ?? 'now' }
+                })}
+              />
             </section>
 
             <section className="report-section report-decisions">
@@ -867,8 +874,9 @@ export function SharedReports({
                   </p>
                   <MultiYearCashFlowHorizon
                     currency={decisionPack?.quantifiedOutcome.currency ?? reportContext.valueRanges[0]?.currency ?? 'GBP'}
-                    baseAnnualValue={(decisionPack?.quantifiedOutcome.annualValueBase ?? reportContext.valueRanges.reduce((acc, v) => acc + (v.annualValueBase ?? v.annualValue ?? 0), 0)) || 140000}
-                    baseInvestment={(decisionPack?.quantifiedOutcome.investmentBase ?? reportContext.valueRanges.reduce((acc, v) => acc + (v.investmentRequiredBase ?? v.investmentRequired ?? 0), 0)) || 35000}
+                    baseAnnualValue={decisionPack?.quantifiedOutcome.annualValueBase ?? reportContext.valueRanges.reduce((acc, v) => acc + (v.annualValueBase ?? v.annualValue ?? 0), 0)}
+                    baseInvestment={decisionPack?.quantifiedOutcome.investmentBase ?? reportContext.valueRanges.reduce((acc, v) => acc + (v.investmentRequiredBase ?? v.investmentRequired ?? 0), 0)}
+                    currencySummaries={reportContext.currencySummaries}
                   />
                 </section>
 
@@ -899,7 +907,10 @@ export function SharedReports({
                   <p className="report-lead">
                     Formal multi-stakeholder approval register establishing commercial sponsorship, CTO architectural endorsement, CFO financial allocation, and compliance certification.
                   </p>
-                  <ExecutiveSignOffRegister organisationName={organisationName} />
+                  <ExecutiveSignOffRegister
+                    organisationName={organisationName}
+                    decisions={reportContext.decisions}
+                  />
                 </section>
 
                 <section className="report-section report-roadmap">
@@ -1219,10 +1230,10 @@ function TechnicalBlueprintCard({ detail }: { detail: ReportSolutionDetail }) {
 }
 
 function PortfolioMatrix2x2({ items }: { items: Array<{ title: string; priority?: string; valueRange?: string }> }) {
-  const quickWins = items.slice(0, 2)
-  const strategicBets = items.slice(2, 4)
-  const operationalTriage = items.slice(4, 5)
-  const backlog = items.slice(5)
+  const quickWins = items.filter((i) => i.priority === 'now' || i.priority === 'quick_win')
+  const strategicBets = items.filter((i) => i.priority === 'next' || i.priority === 'strategic' || i.priority === 'high')
+  const operationalTriage = items.filter((i) => i.priority === 'later' || i.priority === 'operational' || i.priority === 'medium')
+  const backlog = items.filter((i) => i.priority === 'defer' || i.priority === 'backlog' || i.priority === 'unscored' || !i.priority)
 
   return (
     <div className="report-portfolio-matrix">
@@ -1305,13 +1316,43 @@ function MultiYearCashFlowHorizon({
   currency,
   baseAnnualValue,
   baseInvestment,
+  currencySummaries,
 }: {
   currency: string
   baseAnnualValue: number
   baseInvestment: number
+  currencySummaries?: Array<{
+    currency: string
+    opportunityCount: number
+    validatedCount: number
+    provisionalCount: number
+    totalAnnualValueBase: number
+    totalAnnualValue: number
+    totalInvestmentRequiredBase: number
+    totalInvestmentRequired: number
+    validatedAnnualValue: number
+    provisionalAnnualValue: number
+  }>
 }) {
-  const inv = baseInvestment || 35000
-  const val = baseAnnualValue || 140000
+  const isMixed = Boolean(currencySummaries && currencySummaries.length > 1)
+  const hasInputs = baseAnnualValue > 0 || baseInvestment > 0 || (currencySummaries?.some((c) => c.totalAnnualValue > 0 || c.totalInvestmentRequired > 0))
+
+  if (!hasInputs) {
+    return (
+      <div className="report-cashflow-horizon report-cashflow-empty">
+        <div className="report-ledger" style={{ padding: '1.25rem', textAlign: 'center', color: '#666' }}>
+          <strong>Awaiting Quantified Financial Baseline</strong>
+          <p style={{ margin: '0.5rem 0 0' }}>
+            Multi-year cash flow projections require quantified annual value or initial investment figures.
+            Complete and validate value cases on prioritised opportunities to generate 3-year cash flow and ROI projections.
+          </p>
+        </div>
+      </div>
+    )
+  }
+
+  const inv = Math.max(0, baseInvestment)
+  const val = Math.max(0, baseAnnualValue)
 
   const y1Outflow = inv + (inv * 0.1)
   const y1Inflow = val * 0.5
@@ -1326,27 +1367,55 @@ function MultiYearCashFlowHorizon({
   const y3Net = y3Inflow - y3Outflow
 
   const netThreeYearReturn = y1Net + y2Net + y3Net
-  const cumulativeRoi = Math.round((netThreeYearReturn / inv) * 100)
-  const breakevenMonth = Math.max(4, Math.min(10, Math.round((inv / (val / 12)))))
+  const cumulativeRoi = inv > 0 ? Math.round((netThreeYearReturn / inv) * 100) : null
+  const breakevenMonth = val > 0 && inv > 0
+    ? Math.max(1, Math.min(36, Math.round((inv / (val / 12)))))
+    : null
 
-  const fmt = (n: number) => `${currency} ${Math.round(n).toLocaleString('en-GB')}`
+  const fmt = (n: number, curr = currency) => `${curr} ${Math.round(n).toLocaleString('en-GB')}`
 
   return (
     <div className="report-cashflow-horizon">
+      {isMixed && currencySummaries && (
+        <div className="report-mixed-currency-block" style={{ marginBottom: '1.5rem' }}>
+          <div className="report-ledger">
+            <div className="report-ledger-row" style={{ background: '#fdf8f0', borderColor: '#f0c080' }}>
+              <span>
+                <strong>Mixed Currency Portfolio:</strong>
+                <small> Financial figures are kept in their native currencies to prevent inaccurate cross-currency summation without an agreed exchange rate.</small>
+              </span>
+            </div>
+            {currencySummaries.map((summary) => (
+              <div key={summary.currency} className="report-ledger-row">
+                <span>
+                  <strong>{summary.currency} Portfolio:</strong>
+                  <small> {summary.opportunityCount} opportunities ({summary.validatedCount} validated, {summary.provisionalCount} provisional)</small>
+                </span>
+                <span>
+                  Annual Value: <strong>{fmt(summary.totalAnnualValueBase || summary.totalAnnualValue, summary.currency)}</strong>
+                  {' · '}
+                  Investment: <strong>{fmt(summary.totalInvestmentRequiredBase || summary.totalInvestmentRequired, summary.currency)}</strong>
+                </span>
+              </div>
+            ))}
+          </div>
+        </div>
+      )}
+
       <div className="cashflow-summary-strip">
         <div className="cashflow-metric">
           <small>3-YEAR CUMULATIVE NET BENEFIT</small>
-          <strong className="positive">{fmt(netThreeYearReturn)}</strong>
+          <strong className={netThreeYearReturn >= 0 ? 'positive' : 'negative'}>{fmt(netThreeYearReturn)}</strong>
           <span>Net cash return after all Azure and implementation costs</span>
         </div>
         <div className="cashflow-metric">
           <small>ESTIMATED 3-YEAR ROI</small>
-          <strong>{cumulativeRoi}%</strong>
+          <strong>{cumulativeRoi !== null ? `${cumulativeRoi}%` : (inv === 0 ? 'Immediate Return' : 'Pending Value Validation')}</strong>
           <span>Return on initial implementation capital</span>
         </div>
         <div className="cashflow-metric">
           <small>BREAKEVEN HORIZON</small>
-          <strong>Month {breakevenMonth}</strong>
+          <strong>{breakevenMonth !== null ? `Month ${breakevenMonth}` : (inv === 0 ? 'Immediate' : 'Pending Value Validation')}</strong>
           <span>Point where cumulative cash flow turns net positive</span>
         </div>
       </div>
@@ -1365,8 +1434,8 @@ function MultiYearCashFlowHorizon({
             <tr>
               <td><strong>Implementation Capital (CapEx)</strong></td>
               <td className="negative">-{fmt(inv)}</td>
-              <td>£0</td>
-              <td>£0</td>
+              <td>{fmt(0)}</td>
+              <td>{fmt(0)}</td>
             </tr>
             <tr>
               <td><strong>Azure Compute & Licensing (OpEx)</strong></td>
@@ -1640,39 +1709,46 @@ function EnterpriseLicensingChecklist() {
   )
 }
 
-function ExecutiveSignOffRegister({ organisationName }: { organisationName: string }) {
+function ExecutiveSignOffRegister({
+  organisationName,
+  decisions = [],
+}: {
+  organisationName: string
+  decisions?: Array<{ status: string; outcome?: string; response?: string; question?: string }>
+}) {
+  const hasFormalApproval = decisions.some((d) => d.status === 'validated' && d.outcome === 'confirmed')
   const signatories = [
     {
       role: 'Executive Commercial Sponsor',
       title: 'Managing Director / VP Operations',
       scope: 'Business value realization & operational pilot sponsorship',
-      status: 'Approved for 30-Day Pilot',
+      status: hasFormalApproval ? 'Approved for 30-Day Pilot' : 'Proposal Reviewed',
       stipulation: 'Subject to 30-day review against baseline hours recovered and customer satisfaction scores.',
-      signDate: 'Current Cycle',
+      signDate: hasFormalApproval ? 'Current Cycle' : 'Pending Gate Sign-off',
     },
     {
       role: 'Chief Technology Officer (CTO)',
       title: 'Head of Enterprise Architecture & IT Delivery',
       scope: 'Architecture endorsement, zero-trust security & Azure tenant readiness',
-      status: 'Architecture Endorsed',
+      status: hasFormalApproval ? 'Architecture Endorsed' : 'Architecture Proposed',
       stipulation: 'Requires verified Private Endpoint VNet isolation and successful Entra ID RBAC penetration test.',
-      signDate: 'Current Cycle',
+      signDate: hasFormalApproval ? 'Current Cycle' : 'Pending Security Gate',
     },
     {
       role: 'Chief Financial Officer (CFO)',
       title: 'Director of Finance & Commercial FP&A',
       scope: 'Capital expenditure allocation (CapEx) & ongoing Azure cloud OpEx',
-      status: 'Budget Allocated',
+      status: hasFormalApproval ? 'Budget Allocated' : 'Estimate Proposed',
       stipulation: 'Expenditure capped at Year 1 pilot ceiling with automated Azure spending budget alerts configured.',
-      signDate: 'Current Cycle',
+      signDate: hasFormalApproval ? 'Current Cycle' : 'Pending Financial Approval',
     },
     {
       role: 'Head of Risk, Compliance & DPO',
       title: 'Group Data Protection & Compliance Officer',
       scope: 'Responsible AI adherence, GDPR/data residency & human-in-the-loop governance',
-      status: 'Certified Compliant',
+      status: hasFormalApproval ? 'Certified Compliant' : 'Requirements Specified',
       stipulation: 'Mandatory human supervisor override for all extractions below 85% model confidence threshold.',
-      signDate: 'Current Cycle',
+      signDate: hasFormalApproval ? 'Current Cycle' : 'Pending Compliance Review',
     },
   ]
 
@@ -1680,8 +1756,14 @@ function ExecutiveSignOffRegister({ organisationName }: { organisationName: stri
     <div className="report-executive-signoff">
       <div className="signoff-summary-banner">
         <div>
-          <span className="signoff-status-badge">STEERING COMMITTEE CONSENSUS: READY FOR PILOT MOBILISATION</span>
-          <p>Prepared for {organisationName}. All core stakeholder gates validated subject to recorded stipulations.</p>
+          <span className="signoff-status-badge">
+            {hasFormalApproval
+              ? 'STEERING COMMITTEE CONSENSUS: PILOT MOBILISATION APPROVED'
+              : 'GOVERNANCE & SIGN-OFF FRAMEWORK (PENDING STEERING COMMITTEE ATTESTATION)'}
+          </span>
+          <p>
+            Prepared for {organisationName}. {hasFormalApproval ? 'Formal decision approvals recorded in governance register.' : 'Stakeholder gates and prerequisites documented for review.'}
+          </p>
         </div>
       </div>
       <div className="signoff-grid">
@@ -1701,7 +1783,7 @@ function ExecutiveSignOffRegister({ organisationName }: { organisationName: stri
             </div>
             <div className="signoff-card-footer">
               <span>Sign-off Date: <strong>{sig.signDate}</strong></span>
-              <span className="signoff-signature-line">Digital Verification Recorded</span>
+              <span className="signoff-signature-line">{hasFormalApproval ? 'Digital Verification Recorded' : 'Pending Formal Execution'}</span>
             </div>
           </div>
         ))}

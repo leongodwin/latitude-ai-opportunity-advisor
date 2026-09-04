@@ -1,3 +1,4 @@
+import { randomUUID } from 'node:crypto'
 import { pool, withTransaction } from '../db'
 import { AppError } from '../lib/errors'
 import {
@@ -13,6 +14,7 @@ import { requestAdvisor, type ModelAttempt } from './openrouter'
 import { buildReportContext } from './report-context'
 
 const reportJobKind = 'executive_report'
+const WORKER_ID = `worker-${process.pid}-${randomUUID().slice(0, 8)}`
 const activeJobs = new Map<string, Promise<void>>()
 const runSelect = `id,
   organisation_id AS "organisationId",
@@ -402,43 +404,61 @@ async function storeCompletedReport(run: AcceleratorRunRecord) {
   })
 }
 
-async function runJob(runId: string) {
-  const record = await pool.query<AcceleratorRunRecord>(
-    `SELECT id,
-            organisation_id AS "organisationId",
-            assessment_id AS "assessmentId",
-            kind, status,
-            idempotency_key AS "idempotencyKey",
-            input_hash AS "inputHash",
-            input_payload AS "inputPayload",
-            metadata, progress,
-            retry_count AS "retryCount",
-            proposal_count AS "proposalCount",
-            accepted_count AS "acceptedCount",
-            rejected_count AS "rejectedCount",
-            applied_count AS "appliedCount",
-            failed_count AS "failedCount",
-            duration_ms AS "durationMs",
-            requested_by AS "requestedBy",
-            started_at AS "startedAt",
-            completed_at AS "completedAt",
-            cancelled_at AS "cancelledAt",
-            last_error AS "lastError",
-            created_at AS "createdAt",
-            updated_at AS "updatedAt"
-     FROM accelerator_runs
-     WHERE id = $1 AND kind = $2`,
-    [runId, reportJobKind],
+export async function reclaimExpiredReportJobs() {
+  const result = await pool.query(
+    `UPDATE accelerator_runs
+     SET status = 'failed',
+         last_error = 'Worker lease expired before job completion; reclaimed after worker interruption.',
+         completed_at = now(),
+         worker_id = NULL,
+         lease_expires_at = NULL,
+         updated_at = now()
+     WHERE kind = $1
+       AND status = 'running'
+       AND lease_expires_at IS NOT NULL
+       AND lease_expires_at < now()`,
+    [reportJobKind],
   )
-  const run = record.rows[0]
+  return result.rowCount ?? 0
+}
+
+async function runJob(runId: string) {
+  const claimResult = await pool.query<AcceleratorRunRecord>(
+    `UPDATE accelerator_runs
+     SET status = 'running',
+         worker_id = $1,
+         lease_expires_at = now() + interval '60 seconds',
+         progress = CASE WHEN progress < 5 THEN 5 ELSE progress END,
+         started_at = COALESCE(started_at, now()),
+         last_error = '',
+         updated_at = now()
+     WHERE id = $2
+       AND kind = $3
+       AND (
+         status = 'pending'
+         OR (status = 'running' AND (lease_expires_at IS NULL OR lease_expires_at < now() OR worker_id = $1))
+       )
+     RETURNING ${runSelect}`,
+    [WORKER_ID, runId, reportJobKind],
+  )
+  const run = claimResult.rows[0]
   if (!run) return
+
+  const heartbeat = setInterval(async () => {
+    try {
+      await pool.query(
+        `UPDATE accelerator_runs
+         SET lease_expires_at = now() + interval '60 seconds',
+             updated_at = now()
+         WHERE id = $1 AND worker_id = $2 AND status = 'running'`,
+        [runId, WORKER_ID],
+      )
+    } catch {
+      // transient heartbeat error ignored
+    }
+  }, 20000)
+
   try {
-    await updateAcceleratorRunState(run.id, {
-      status: 'running',
-      progress: 5,
-      startedAt: 'now',
-      lastError: '',
-    })
     await storeCompletedReport(run)
   } catch (error) {
     const attempts = error && typeof error === 'object' && 'attempts' in error
@@ -453,7 +473,11 @@ async function runJob(runId: string) {
         ...run.metadata,
         modelAttempts: attempts,
       },
+      workerId: null,
+      leaseExpiresAt: null,
     })
+  } finally {
+    clearInterval(heartbeat)
   }
 }
 

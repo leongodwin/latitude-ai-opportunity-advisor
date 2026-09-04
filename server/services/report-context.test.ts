@@ -153,3 +153,54 @@ test('defaults baseline and solution detail safely when data is missing', () => 
   assert.deepEqual(context.decisions, [])
   assert.deepEqual(context.roadmapSummary, [])
 })
+
+test('groups totals by currency without conflating mixed currencies', () => {
+  const context = buildReportContext({
+    opportunities: [
+      {
+        id: 'opp-gbp',
+        title: 'GBP Case',
+        currency: 'GBP',
+        annualValue: 50000,
+        annualValueBase: 50000,
+        investmentRequired: 15000,
+        investmentRequiredBase: 15000,
+        paybackMonths: 4,
+        valueConfidence: 'high',
+        valueValidated: true,
+        valueAssumptions: [],
+        status: 'validated',
+      },
+      {
+        id: 'opp-usd',
+        title: 'USD Case',
+        currency: 'USD',
+        annualValue: 10000,
+        annualValueBase: 10000,
+        investmentRequired: 5000,
+        investmentRequiredBase: 5000,
+        paybackMonths: 6,
+        valueConfidence: 'medium',
+        valueValidated: false,
+        valueAssumptions: [],
+        status: 'validated',
+      },
+    ],
+    validations: [],
+    roadmap: [],
+    numericClaims: [],
+    staleDependencies: [],
+  })
+
+  assert.equal(context.isMixedCurrency, true)
+  assert.equal(context.currencySummaries.length, 2)
+  const gbp = context.currencySummaries.find((s) => s.currency === 'GBP')
+  const usd = context.currencySummaries.find((s) => s.currency === 'USD')
+  assert.ok(gbp)
+  assert.ok(usd)
+  assert.equal(gbp.totalAnnualValue, 50000)
+  assert.equal(gbp.validatedAnnualValue, 50000)
+  assert.equal(usd.totalAnnualValue, 10000)
+  assert.equal(usd.validatedAnnualValue, 0)
+  assert.equal(usd.provisionalAnnualValue, 10000)
+})

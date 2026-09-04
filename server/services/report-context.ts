@@ -58,6 +58,23 @@ type OpportunityContextRow = {
   leadershipRationale?: string
 }
 
+export interface CurrencyFinancialSummary {
+  currency: string
+  opportunityCount: number
+  validatedCount: number
+  provisionalCount: number
+  totalAnnualValue: number
+  totalAnnualValueLow: number
+  totalAnnualValueBase: number
+  totalAnnualValueHigh: number
+  totalInvestmentRequired: number
+  totalInvestmentRequiredLow: number
+  totalInvestmentRequiredBase: number
+  totalInvestmentRequiredHigh: number
+  validatedAnnualValue: number
+  provisionalAnnualValue: number
+}
+
 type ValidationContextRow = {
   id?: string
   knowledgeItemId?: string | null
@@ -168,6 +185,40 @@ export function buildReportContext(input: {
   const openEvidence = input.validations.filter(
     (item) => item.status === 'open' || ['partial', 'review'].includes(item.outcome),
   ).length
+
+  const currencies = [...new Set(input.opportunities.map((item) => (item.currency?.trim() || 'GBP')))].sort()
+  const isMixedCurrency = currencies.length > 1
+
+  const currencySummaries: CurrencyFinancialSummary[] = currencies.map((curr) => {
+    const opps = input.opportunities.filter((item) => (item.currency?.trim() || 'GBP') === curr)
+    const val = (field: 'annualValue' | 'investmentRequired') =>
+      opps.map((item) => numberOrNull(item[field])).filter((item): item is number => item !== null)
+    const sumRangeForCurr = (
+      field: 'annualValueLow' | 'annualValueBase' | 'annualValueHigh' |
+        'investmentRequiredLow' | 'investmentRequiredBase' | 'investmentRequiredHigh',
+      fallback: 'annualValue' | 'investmentRequired',
+    ) => sum(opps.map((item) => numberOrNull(item[field]) ?? numberOrNull(item[fallback])).filter((item): item is number => item !== null))
+
+    const validatedOpps = opps.filter((item) => item.valueValidated)
+    const provisionalOpps = opps.filter((item) => !item.valueValidated)
+
+    return {
+      currency: curr,
+      opportunityCount: opps.length,
+      validatedCount: validatedOpps.length,
+      provisionalCount: provisionalOpps.length,
+      totalAnnualValue: sum(val('annualValue')),
+      totalAnnualValueLow: sumRangeForCurr('annualValueLow', 'annualValue'),
+      totalAnnualValueBase: sumRangeForCurr('annualValueBase', 'annualValue'),
+      totalAnnualValueHigh: sumRangeForCurr('annualValueHigh', 'annualValue'),
+      totalInvestmentRequired: sum(val('investmentRequired')),
+      totalInvestmentRequiredLow: sumRangeForCurr('investmentRequiredLow', 'investmentRequired'),
+      totalInvestmentRequiredBase: sumRangeForCurr('investmentRequiredBase', 'investmentRequired'),
+      totalInvestmentRequiredHigh: sumRangeForCurr('investmentRequiredHigh', 'investmentRequired'),
+      validatedAnnualValue: sum(validatedOpps.map((item) => numberOrNull(item.annualValueBase) ?? numberOrNull(item.annualValue) ?? 0)),
+      provisionalAnnualValue: sum(provisionalOpps.map((item) => numberOrNull(item.annualValueBase) ?? numberOrNull(item.annualValue) ?? 0)),
+    }
+  })
 
   const valueRanges = input.opportunities.map((opportunity) => {
     const claims = input.numericClaims.filter((claim) => {
@@ -485,6 +536,9 @@ export function buildReportContext(input: {
       opportunitiesByStatus: opportunityStatuses,
       validatedOpportunities: input.opportunities.filter((item) => ['validated', 'modelled', 'prioritised', 'approved'].includes(item.status)).length,
       approvedOpportunities: input.opportunities.filter((item) => item.status === 'approved').length,
+      isMixedCurrency,
+      primaryCurrency: currencies[0] ?? 'GBP',
+      currencySummaries,
       totalAnnualValue: sum(value('annualValue')),
       totalAnnualValueLow: sumRange('annualValueLow', 'annualValue'),
       totalAnnualValueBase: sumRange('annualValueBase', 'annualValue'),
@@ -499,6 +553,8 @@ export function buildReportContext(input: {
       roadmapTotal: input.roadmap.length,
       roadmapReady: readyRoadmap.length,
     },
+    currencySummaries,
+    isMixedCurrency,
     valueRanges,
     solutionDetail,
     materialRisks,

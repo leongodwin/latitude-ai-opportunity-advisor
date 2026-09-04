@@ -94,6 +94,9 @@ export interface AcceleratorRunRecord extends QueryResultRow {
   completedAt: string | null
   cancelledAt: string | null
   lastError: string
+  workerId?: string | null
+  leaseExpiresAt?: string | null
+  attempt?: number
   createdAt: string
   updatedAt: string
 }
@@ -706,6 +709,8 @@ export async function updateAcceleratorRunState(
     startedAt: 'now'
     completedAt: 'now'
     cancelledAt: 'now'
+    workerId: string | null
+    leaseExpiresAt: string | null
   }>,
   db: Queryable = pool,
   scope?: { organisationId: string; assessmentId: string },
@@ -715,6 +720,10 @@ export async function updateAcceleratorRunState(
   if (patch.status !== undefined) {
     values.push(patch.status)
     assignments.push(`status = $${values.length}`)
+    if (['completed', 'failed', 'cancelled'].includes(patch.status) && patch.workerId === undefined) {
+      assignments.push('worker_id = NULL')
+      assignments.push('lease_expires_at = NULL')
+    }
   }
   if (patch.progress !== undefined) {
     values.push(patch.progress)
@@ -730,6 +739,14 @@ export async function updateAcceleratorRunState(
   }
   if (patch.incrementRetryCount) {
     assignments.push('retry_count = retry_count + 1')
+  }
+  if (patch.workerId !== undefined) {
+    values.push(patch.workerId)
+    assignments.push(`worker_id = $${values.length}`)
+  }
+  if (patch.leaseExpiresAt !== undefined) {
+    values.push(patch.leaseExpiresAt)
+    assignments.push(`lease_expires_at = $${values.length}`)
   }
   if (patch.startedAt === 'now') assignments.push('started_at = COALESCE(started_at, now())')
   if (patch.completedAt === 'now') assignments.push('completed_at = now()')

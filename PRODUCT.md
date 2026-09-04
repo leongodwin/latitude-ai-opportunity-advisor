@@ -36,6 +36,7 @@ The product combines a complete interactive demonstration with a production appl
 - Permit consultant and leadership overrides while preserving provenance for organisation-provided data, calculations, AI estimates, benchmarks, and assumptions.
 - Treat automation, AI, AI plus automation, and no-opportunity outcomes as equally valid.
 - Use conservative, transparent value modelling; never guarantee ROI or fabricate evidence.
+- Separate capacity released from cashable savings, incremental contribution and risk reduction. Keep validated and provisional financial scenarios distinct, aggregate by currency without implicit FX, and retain unknown inputs rather than substituting template figures.
 - Keep the knowledge repository separate from individual screens and architect it for substantial future growth.
 - The product includes a self-hosted Node API, PostgreSQL organisation tenancy, role-based membership, Argon2id credentials, revocable server-side sessions, invitations, audit events, and optimistic concurrency for shared assessments.
 - Organisation knowledge is editable, hierarchical, versioned, and reusable across assessments.
@@ -45,11 +46,31 @@ The product combines a complete interactive demonstration with a production appl
 - OpenRouter provides evidence-grounded advisor and report generation through server-only credentials, organisation-level enablement, structured outputs, and configured model fallback.
 - Executive reports are persisted, versioned, finalisable, and printable; recommendations must retain evidence and confidence labels. Reports also carry an organisation baseline, value ranges, Microsoft solution detail, roadmap and decision context, and an evidence appendix, and fall back to a deterministic evidence-grounded report when AI generation is unavailable or returns an unusable response. Report generation now runs as a persisted async job with progress, retry, cancellation, attempted-model diagnostics, and review-only preparation-task / decision-ask proposals rather than silently creating production tasks.
 - Process discovery includes reusable starter packs with common activities, systems, controls, and evidence prompts that create a process and its activities safely in one step; opportunity promotion includes a reviewable starter pack that pre-fills a Microsoft solution hypothesis and value assumptions from the discovery record, individually or in a reviewed batch across several selected discovery use cases at once.
-- The Decision Room provides a leadership-facing summary of explicit readiness gates, direct evidence coverage, and a review-only queue for structured opportunity-pack suggestions. Leadership can record Approve, Validate, Defer, or Reject decisions; approval is blocked while any gate is open. A completion cockpit combines those gates with open preparation tasks and decision asks into one prioritised list of next actions and an overall effort-remaining indicator, and now also surfaces accelerator runs, launch blueprints, pasted-workshop evidence proposals, evidence-aware portfolio field proposals, roadmap / pilot / governance previews, and in-place remediation actions from one consolidated decision-state API.
+- Consultant work and leadership decisions use the same assessment record but serve different tasks. The consultant workbench prioritises evidence, review and remediation; the leadership view presents the deliberately selected case, value, evidence, gates and decision rationale without making leaders navigate a generation catalogue.
 - Assessment readiness is derived from the shared record (discovery, opportunity completeness, linked evidence/process validation, value, roadmap and decisions), not a manually entered percentage. Process evidence is automatically linked to matching opportunities where the process or discovery reference is unambiguous, including when several activities are confirmed together from one shared piece of evidence.
 - Decision packs combine deterministic or AI-assisted approve/validate/defer recommendations, copied low/base/high outcome and investment ranges, preparation tasks, solution pathway, risks and controls, next actions, asks, and provenance. Missing owners or dates remain blank and require review. Report generation tries the configured model then its fallback models before using the deterministic report, and records which models were attempted and why each did not succeed so a stalled generation is transparent rather than silent.
-- Generated suggestions, source artifacts, field provenance, numeric claims, scoring configuration, staleness dependencies, accelerator runs, proposal groups, and acceptance/apply telemetry are persisted separately from accepted production records. No AI or generic accelerator path may directly set confirmed / validated / approved production status; every generated change remains review-only until a human applies it.
+- Generated suggestions, source artifacts, field provenance, numeric claims, scoring configuration, staleness dependencies, accelerator runs and proposal groups are separate from production records. Review acceptance means permission to apply a specified draft change, not evidence confirmation, value validation or business approval. Protected states require explicit, versioned human commands; ordinary editing and generated content cannot bypass them.
+- Complete field diffs and conflicts must be reachable before application. Reviewed proposal and target versions, stable command identities and server-resolved companion links protect replay and concurrent edits. Unrelated groups report individual outcomes; a coherent group succeeds or fails together. Undo is conditional and audited, never deletion of history.
+- Assessment depth changes investigation coverage, not trust standards. Launch recommendations and reusable methodology carry structure and unresolved assumptions, never another engagement's confirmed evidence, financial validation or approvals.
+- Report publication freezes the reviewed account and its source/decision metadata; it is not a governance approval. Recoverable worker execution, cancellation and retry must not produce duplicate visible reports or silently materialise generated tasks.
 - The methodology demonstration continues to use realistic synthetic content and browser-local workflow state, clearly labelled and isolated from production records.
+
+## Controlled Rollout and Measurement
+
+New accelerated surfaces are an organisation-controlled pilot, separate from
+optional effort telemetry. Scope, evidence and financial safeguards apply regardless
+of pilot enablement. Telemetry measures counts and active foreground durations, not
+raw notes, prompts or keystroke contents; machine time is not consultant effort.
+
+The initial targets of 50% fewer field-entry events and 30% less active application
+time are hypotheses, not achieved results. Compare matched engagements and
+independently review output quality before broad rollout. An honest unknown,
+deferred case or no-intervention recommendation counts as a valid outcome. Preserve
+executive-report, process-depth and delivery detail; do not optimise for completion
+percentages at the expense of evidence.
+
+Microsoft Graph/365 ingestion, unattended business approval, cross-client evidence
+reuse and automatic FX feeds are outside this workflow programme.
 
 ## Evidence on Hand
 

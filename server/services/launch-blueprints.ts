@@ -296,18 +296,51 @@ export function buildLaunchBlueprint(args: {
   depth: 'rapid' | 'standard' | 'deep'
   selectedTemplateIds: Iterable<string>
   existingProcessNames: Iterable<string>
+  goals?: string
+  exclusions?: string[]
+  clientProfile?: string
+  technologyConstraints?: string[]
+  processGranularity?: 'light' | 'standard' | 'detailed'
 }): AcceleratorProposalInput[] {
   const selected = new Set(Array.from(args.selectedTemplateIds, (value) => value.toLowerCase()))
   const existingProcesses = new Set(Array.from(args.existingProcessNames, (value) => value.toLowerCase()))
   const plan = depthPlan[args.depth]
+  const brief = [
+    args.goals ?? '',
+    args.clientProfile ?? '',
+    ...(args.technologyConstraints ?? []),
+  ].join(' ').toLowerCase()
+  const exclusions = new Set((args.exclusions ?? []).flatMap((item) => item.toLowerCase().split(/[^a-z0-9]+/)).filter(Boolean))
+  const excluded = (text: string) => {
+    const lower = text.toLowerCase()
+    return [...exclusions].some((token) => token.length > 3 && lower.includes(token))
+  }
+  const recommendedProcessIds = plan.processPacks.filter((processId) => {
+    const pack = processPackTemplates[processId]
+    if (!pack || excluded(`${pack.functionName} ${pack.processName} ${pack.processDescription}`)) return false
+    if (!brief.trim()) return true
+    const haystack = `${pack.functionName} ${pack.processName} ${pack.processDescription} ${pack.systems.join(' ')}`.toLowerCase()
+    const briefRelevant = brief.split(/[^a-z0-9]+/).filter((word) => word.length >= 5)
+      .some((word) => haystack.includes(word))
+    return briefRelevant || args.depth === 'deep'
+  })
+  const recommendedDiscoveryIds = plan.discovery.filter((discoveryId) => {
+    const item = discoveryTemplates[discoveryId]
+    if (!item || excluded(`${discoveryId} ${item.templateId} ${item.functionId} ${item.roleId} ${item.name} ${item.description} ${item.pattern}`)) return false
+    if (!brief.trim()) return true
+    const haystack = `${item.name} ${item.description} ${item.pattern}`.toLowerCase()
+    return brief.split(/[^a-z0-9]+/).filter((word) => word.length >= 5)
+      .some((word) => haystack.includes(word)) || item.kind !== 'use_case' || args.depth === 'deep'
+  })
   const proposals: AcceleratorProposalInput[] = []
 
-  for (const processId of plan.processPacks) {
+  for (const processId of recommendedProcessIds) {
     const pack = processPackTemplates[processId]
     if (!pack || existingProcesses.has(pack.processName.toLowerCase())) continue
+    const groupKey = `process-pack:${pack.id}`
     proposals.push({
       kind: 'launch_blueprint_process_pack',
-      itemKey: `process-pack:${pack.id}`,
+      itemKey: groupKey,
       title: `Seed process pack: ${pack.processName}`,
       summary: `Create the ${pack.functionName} / ${pack.processName} route with starter activities, controls and evidence prompts for the ${args.depth} assessment.`,
       targetType: 'process_pack',
@@ -315,13 +348,30 @@ export function buildLaunchBlueprint(args: {
       proposedChanges: {
         ...pack,
         assessmentDepth: args.depth,
+        processGranularity: args.processGranularity ?? 'standard',
+        briefGoals: args.goals ?? '',
+        scopeExclusions: args.exclusions ?? [],
+        technologyConstraints: args.technologyConstraints ?? [],
+      },
+      metadata: {
+        groupTitle: `Process pack: ${pack.processName}`,
+        recommendationReason: brief.trim()
+          ? 'Matched the launch brief, client profile or technology constraints.'
+          : `Included by the ${args.depth} assessment methodology.`,
+      },
+      group: {
+        key: groupKey,
+        role: 'process',
+        strategy: 'ordered_atomic',
+        companionKey: groupKey,
       },
     })
   }
 
-  for (const discoveryId of plan.discovery) {
+  for (const discoveryId of recommendedDiscoveryIds) {
     const item = discoveryTemplates[discoveryId]
     if (!item || selected.has(item.templateId.toLowerCase())) continue
+    const groupKey = `discovery:${item.functionId}:${item.roleId || item.templateId}`
     proposals.push({
       kind: 'launch_blueprint_discovery',
       itemKey: `discovery:${item.templateId}`,
@@ -329,7 +379,24 @@ export function buildLaunchBlueprint(args: {
       summary: `Add this ${item.kind.replace('_', ' ')} to the reviewed ${args.depth} launch blueprint before discovery starts.`,
       targetType: 'discovery_item',
       operation: 'create',
-      proposedChanges: { ...item },
+      proposedChanges: {
+        ...item,
+        briefGoals: args.goals ?? '',
+        scopeExclusions: args.exclusions ?? [],
+        technologyConstraints: args.technologyConstraints ?? [],
+      },
+      metadata: {
+        groupTitle: `Discovery seed: ${item.functionId}`,
+        recommendationReason: brief.trim()
+          ? 'Matched the launch brief or retained as structural context for selected use cases.'
+          : `Included by the ${args.depth} assessment methodology.`,
+      },
+      group: {
+        key: groupKey,
+        role: item.kind,
+        strategy: 'ordered_atomic',
+        companionKey: `discovery:${item.templateId}`,
+      },
       fields: item.kind === 'use_case'
         ? [
             { fieldPath: 'name', proposedValue: item.name, confidence: 'medium' },

@@ -11,6 +11,11 @@ import {
   requestDiscoverySuggestions,
   requireOpenRouterEnabled,
 } from '../services/openrouter'
+import {
+  beginIdempotentOperation,
+  completeIdempotentOperation,
+  stableInputHash,
+} from '../services/workflow-policy'
 import type { AuthenticatedRequest, MembershipRole } from '../types'
 
 const router = Router()
@@ -41,6 +46,18 @@ const discoverySuggestionsInputSchema = z.object({
   functionDescription: z.string().trim().max(500),
   roleName: z.string().trim().min(2).max(160),
   roleDescription: z.string().trim().min(2).max(1000),
+})
+const roleSuggestionBatchSchema = z.object({
+  operationId: z.string().trim().min(8).max(120),
+  role: discoverySchema.extend({
+    templateId: z.string().trim().min(2).max(160),
+    kind: z.literal('role').default('role'),
+    status: z.enum(['selected', 'dismissed']).default('selected'),
+  }),
+  suggestions: z.array(discoverySchema.extend({
+    templateId: z.string().trim().min(2).max(160),
+    kind: z.literal('use_case').default('use_case'),
+  })).min(1).max(50),
 })
 const discoverySuggestionsLimiter = rateLimit({
   windowMs: 60_000,
@@ -372,6 +389,151 @@ router.put(
     })
 
     response.json({ item })
+  }),
+)
+
+router.post(
+  '/organisations/:organisationId/assessments/:assessmentId/discovery/role-suggestions/batch',
+  asyncHandler(async (request, response) => {
+    const organisationId = uuidSchema.parse(request.params.organisationId)
+    const assessmentId = uuidSchema.parse(request.params.assessmentId)
+    const input = roleSuggestionBatchSchema.parse(request.body)
+    const auth = (request as AuthenticatedRequest).auth
+    await assertAssessmentAccess(
+      organisationId,
+      assessmentId,
+      auth.user.id,
+      writableRoles,
+    )
+
+    const result = await withTransaction(async (client) => {
+      const idempotency = await beginIdempotentOperation<{
+        operationId: string
+        role: unknown
+        suggestions: unknown[]
+      }>(client, {
+        organisationId,
+        assessmentId,
+        operationId: input.operationId,
+        operationType: 'discovery.role_suggestions_batch',
+        inputHash: stableInputHash(input),
+      })
+      if (idempotency.status === 'replayed' && idempotency.result) {
+        return { ...idempotency.result, replayed: true }
+      }
+
+      const upsert = async (
+        templateId: string,
+        item: z.infer<typeof discoverySchema>,
+      ) => {
+        const existing = await client.query<{ id: string; version: number }>(
+          `SELECT id, version
+           FROM assessment_discovery_items
+           WHERE organisation_id = $1 AND assessment_id = $2 AND template_id = $3
+           FOR UPDATE`,
+          [organisationId, assessmentId, templateId],
+        )
+        const current = existing.rows[0]
+        if (
+          current &&
+          item.expectedVersion !== null &&
+          item.expectedVersion !== undefined &&
+          item.expectedVersion !== current.version
+        ) {
+          throw new AppError(
+            409,
+            'version_conflict',
+            'This discovery suggestion changed elsewhere. Refresh before saving again.',
+          )
+        }
+        const values = [
+          organisationId,
+          assessmentId,
+          templateId,
+          item.kind,
+          item.functionId,
+          item.roleId,
+          item.name,
+          item.description,
+          item.pattern,
+          item.suggestedQuestion,
+          item.opportunityType,
+          item.status,
+          item.notes,
+          auth.user.id,
+        ]
+        return current
+          ? (await client.query(
+              `UPDATE assessment_discovery_items
+               SET kind = $1::text, function_id = $2::text, role_id = $3::text, name = $4::text,
+                   description = $5::text, pattern = $6::text, suggested_question = $7::text,
+                   opportunity_type = $8::text, status = $9::text, notes = $10::text,
+                   updated_by = $11::uuid, version = version + 1, updated_at = now()
+               WHERE id = $12::uuid
+               RETURNING
+                 id, template_id AS "templateId", kind,
+                 function_id AS "functionId", role_id AS "roleId",
+                 name, description, pattern,
+                 suggested_question AS "suggestedQuestion",
+                 opportunity_type AS "opportunityType",
+                 status, notes, version,
+                 created_by AS "createdBy", updated_by AS "updatedBy",
+                 created_at AS "createdAt", updated_at AS "updatedAt"`,
+              [...values.slice(3), current.id],
+            )).rows[0]
+          : (await client.query(
+              `INSERT INTO assessment_discovery_items
+                (organisation_id, assessment_id, template_id, kind,
+                 function_id, role_id, name, description, pattern, suggested_question,
+                 opportunity_type, status, notes, created_by, updated_by)
+               VALUES ($1::uuid, $2::uuid, $3::text, $4::text, $5::text, $6::text,
+                       $7::text, $8::text, $9::text, $10::text, $11::text, $12::text,
+                       $13::text, $14::uuid, $14::uuid)
+               RETURNING
+                 id, template_id AS "templateId", kind,
+                 function_id AS "functionId", role_id AS "roleId",
+                 name, description, pattern,
+                 suggested_question AS "suggestedQuestion",
+                 opportunity_type AS "opportunityType",
+                 status, notes, version,
+                 created_by AS "createdBy", updated_by AS "updatedBy",
+                 created_at AS "createdAt", updated_at AS "updatedAt"`,
+              values,
+            )).rows[0]
+      }
+
+      const role = await upsert(input.role.templateId, input.role)
+      const suggestions = []
+      for (const suggestion of input.suggestions) {
+        suggestions.push(await upsert(suggestion.templateId, suggestion))
+      }
+      await client.query(
+        `INSERT INTO audit_events
+          (organisation_id, actor_user_id, action, entity_type, entity_id, metadata)
+         VALUES ($1, $2, 'discovery.role_suggestions_batch', 'assessment', $3, $4::jsonb)`,
+        [
+          organisationId,
+          auth.user.id,
+          assessmentId,
+          JSON.stringify({
+            operationId: input.operationId,
+            roleTemplateId: input.role.templateId,
+            suggestionCount: suggestions.length,
+          }),
+        ],
+      )
+      const payload = { operationId: input.operationId, role, suggestions, replayed: false }
+      await completeIdempotentOperation(client, {
+        organisationId,
+        assessmentId,
+        operationId: input.operationId,
+        operationType: 'discovery.role_suggestions_batch',
+        responsePayload: payload,
+      })
+      return payload
+    })
+
+    response.status(result.replayed ? 200 : 201).json(result)
   }),
 )
 

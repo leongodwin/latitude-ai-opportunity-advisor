@@ -146,12 +146,14 @@ The main navigation is on the left.
 On a phone or small screen, select the menu icon at the top left to open the
 navigation.
 
-The top bar also contains:
+Check the active organisation and assessment before editing. The current user's
+role applies to that workspace, not necessarily to other workspaces they belong to.
 
-- a search box that takes you to the closest relevant area;
-- a saved-status message;
-- notifications;
-- the current user's profile and role.
+A navigation shortcut is not a search of every record. Follow the control's label
+and available results. Save feedback refers to actual server acknowledgement:
+dirty, saving, failed and conflict states are not saved. Keep a failed draft and
+resolve its error rather than assuming a success notification means every batch
+item was applied.
 
 To sign out, select the sign-out icon beside your profile in the lower left.
 
@@ -183,15 +185,17 @@ If a control is missing or disabled, your role may not allow that action.
 A good first assessment follows these steps:
 
 1. Confirm the organisation workspace and members.
-2. Create a shared assessment.
-3. Open **Guided opportunity discovery** and choose a function or role.
-4. Review the suggested use cases and add the useful ones to your shortlist.
-5. Adapt the suggestions to your organisation's language and priorities.
-6. Ask the team for only the evidence and decisions needed to validate the
-   shortlist.
-7. Use the evidence advisor to identify gaps and recommendations.
-8. Generate an executive report.
-9. Check the report with a person before marking it final.
+2. Create a shared assessment from a short outcome/decision brief and explicit
+   scope; reuse the existing organisation profile where useful.
+3. Review the launch recommendations, removing irrelevant processes and roles.
+4. Review suggested use cases and adapt the useful ones to the organisation.
+5. Capture an attributable source once, then review its links to relevant cases.
+6. Resolve contradictions and missing material inputs before confirming evidence.
+7. Review each business case's owner, value scenario, technical options and scores.
+8. Record explicit human attestations and governance decisions where warranted;
+   defer or reject cases when that is the right outcome.
+9. Review a linked delivery plan, then review and publish the evidence-backed
+   report. Publication is not approval of the opportunities it describes.
 
 The synthetic demonstration includes a progress rail showing the longer-term
 method:
@@ -214,13 +218,17 @@ Owners, Admins and Consultants can create shared assessments.
 2. Find the **Shared PostgreSQL workspace** section.
 3. Select **New assessment**.
 4. Enter a clear assessment name.
-5. Choose the assessment depth:
-   - **Rapid** - approximately 30 to 45 minutes;
-   - **Standard** - approximately 2 to 3 hours;
-   - **Deep** - a full consultancy engagement.
+5. Choose **Rapid**, **Standard** or **Deep** coverage. Depth changes the breadth
+   and granularity of investigation, not the standard of evidence or approval.
+   Duration depends on the engagement; these are not guaranteed completion times.
 6. Select **Create assessment**.
 
 Latitude opens the new assessment and adds it to the shared workspace.
+
+Review recommended scope and process coverage before applying it. A recommendation
+is not a statement that the client operates that process. Record exclusions and
+their rationale, and keep unknowns explicit. Applying a reusable structure must not
+carry over another engagement's evidence, owners, validated ROI or approvals.
 
 ### Start with guided opportunity discovery
 
@@ -624,9 +632,23 @@ Use confidence-adjusted value when evidence quality differs between
 opportunities.
 
 For decision-grade cases, enter low, base and high annual value and investment
-ranges, then record the formula and source. Latitude calculates the derived
-benefit, net value, payback and confidence-adjusted range deterministically;
-these remain assumptions until an owner validates them.
+ranges, then record the formula, source, recurring costs and scenario assumptions.
+Derived values remain provisional until the current model is explicitly reviewed
+and attested. Applying a generated value proposal does not validate it.
+
+Keep these distinctions visible:
+
+- capacity released is not automatically a cash saving;
+- cashable savings and incremental contribution need their own evidence;
+- zero is a recorded value, while unknown means an input is missing;
+- payback is unknown when its required inputs are unsupported;
+- values in different currencies remain separate without a reviewed conversion;
+- overlapping benefits require an explicit exclusion or allocation before totals
+  can be treated as additive.
+
+Review scoring rationale and weights as well as the headline rank. If a source
+changes, re-review affected calculations; do not replace unrelated consultant
+judgement with a whole-case regeneration.
 
 Do not invent a value when no reliable financial evidence exists.
 
@@ -646,10 +668,9 @@ initiative can record:
 - expected value and success measures;
 - risks, dependencies and governance notes.
 
-When approved or prioritised opportunities have no roadmap item, **Compose
-pilots** creates draft initiatives with the opportunity value, proposed stage,
-success measure and assumptions copied across for review. It never creates a
-delivery commitment automatically.
+Use the reviewed delivery composition to prepare draft initiatives from selected
+cases. Inspect copied values, prerequisites, proposed measures and assumptions
+before applying. A suggested quarter or pilot target is not a delivery commitment.
 
 From the **Decision Room**, **Preview roadmap, pilot & governance** creates a
 review-only bundle of:
@@ -658,12 +679,17 @@ review-only bundle of:
 - pilot plans; and
 - governance register items.
 
-Nothing is persisted until a consultant accepts and applies the specific
-proposal items they want to promote.
+The preview itself is persisted as proposals. Production delivery records change
+only when the reviewed group is explicitly applied. Related roadmap, pilot and
+control records must keep their companion links; do not substitute an unrelated
+latest pilot for the reviewed target.
 
 Keep an initiative in **Draft** or **Validate** while its evidence is
 incomplete. Move it to **Ready**, **In progress** or **Complete** only when the
-named owner agrees the delivery conditions.
+named owner agrees the delivery conditions and the required dates, measures and
+dependencies are complete. Keep pilot baseline, proposed target and measured
+result distinct. Observed results require evidence, and continue/change/stop
+decisions require an explicit rationale. Completing a task is not approval.
 
 In demonstration mode, open **Roadmap** to explore the synthetic delivery plan.
 
@@ -726,8 +752,9 @@ records instead, and the model route reads `deterministic-fallback` with a
 visible notice on the report cover. That notice also lists which configured
 model or models were tried and why each attempt did not succeed, so you can
 tell a transient provider issue from a configuration problem before retrying.
-Nothing in that fallback report is invented — every statement traces to an
-opportunity, evidence record or roadmap initiative.
+Review the fallback with the same care as an AI-assisted report. Recorded facts
+need sources, calculated claims need inputs and formulas, and proposed plans or
+missing inputs must be labelled as such.
 
 Beyond the executive summary and recommendations, a generated report also
 includes:
@@ -738,22 +765,23 @@ includes:
   initiatives mapped across business impact and delivery feasibility.
 - **Low / Base / High Value Modelling**: Transparent cash-flow and net financial returns
   per opportunity.
-- **3-Year Strategic Cash Flow Horizon**: Year-by-year cash outlays, OpEx run rates,
-  net benefits, and multi-year break-even timing.
-- **CTO Technical Delivery & Architecture Blueprints**:
-  - Zero-trust network topologies with Private Endpoints and Entra ID RBAC.
-  - Microsoft solution mapping across Copilot, Power Platform, Fabric, and Azure OpenAI.
-  - End-to-end 30-day pilot execution runbooks (Sprint-by-Sprint: Foundations,
-    Configuration, Security & Verification, User Testing).
-  - Implementation prerequisites, security safeguards, and human-in-the-loop controls.
-- **Operational Pilot KPI Scorecard**: As-Is baselines benchmarked against 30-day pilot
-  milestones and production-scale targets, with designated verification instruments.
-- **Enterprise Microsoft Licensing & Prerequisites Checklist**: Exact SKU allocations,
-  capacity add-ons, tenant scopes, and procurement lead times.
-- **Workforce Transition & Responsible AI Governance**: Job-impact assessments, reskilling
-  plans, EU AI Act classifications, and model risk reviews.
-- **Executive Steering Committee Sign-Off Register**: Formal approval gates and recorded
-  stipulations for Commercial Sponsor, CTO, CFO, and Lead Risk / DPO.
+- **Strategic Cash Flow Horizon**: Cash outlays, recurring costs, adoption/ramp-up,
+  net benefits and break-even timing only where explicit scenario inputs support
+  them. Missing inputs remain unknown; no template figure fills the gap.
+- **CTO Technical Delivery & Architecture Blueprints**: Recorded solution options,
+  architecture, prerequisites, safeguards and human controls. A reusable technical
+  structure is a proposed plan, not proof of the client's deployed architecture.
+- **Operational Pilot KPI Scorecard**: Recorded baselines, proposed targets,
+  sampling periods, verification evidence and actual observations where available.
+  A proposed performance target is not an achieved result.
+- **Microsoft Licensing & Prerequisites Checklist**: Recorded licensing assumptions,
+  procurement questions and confirmed constraints. Do not infer exact SKUs or
+  lead times from an archetype.
+- **Workforce Transition & Responsible AI Governance**: Recorded workforce impacts,
+  risk/control obligations and unresolved assessment needs; legal classifications
+  require appropriate review.
+- **Executive Sign-Off Register**: Actual attributable decisions and stipulations,
+  not names or roles inserted by a template.
 - **Sequencing, Readiness, and Risk Register**: Material risks, dependencies, open
   decision asks, and an immutable evidence appendix.
 
@@ -777,8 +805,28 @@ Open **Decision Room** to use the consultant acceleration panel.
 4. **Preview roadmap, pilot & governance** to generate reviewed delivery
    records only from suitably mature opportunities.
 
-Every accelerator action is logged, idempotent, and measured for time spent and
-accepted vs rejected proposal counts.
+### Review and apply are different decisions
+
+Inspect the complete proposal list and every field covered by an apply action,
+including current/proposed values, sources, confidence and all conflicts. Accept,
+edit or reject the relevant fields, then apply the reviewed change set. Accepting
+a proposal does not confirm evidence, validate a financial model or approve an
+opportunity.
+
+Keep the same command identity when retrying after a failed or lost response.
+A changed request is a new intent. Review individual batch outcomes: successful
+unrelated groups may persist even when another group conflicts. A coherent group
+must retain its reviewed source/process/roadmap companion links.
+
+When someone changes the target or a source after review, refresh the comparison
+and re-review rather than forcing an old version through. Conditional undo is
+available only where the resulting records have not subsequently changed; it must
+not erase later decisions or audit history.
+
+Accelerator machine duration is not consultant effort. Optional, separately
+controlled telemetry measures active time and interaction counts without storing
+the contents of notes or keystrokes. Time-saving targets remain unproven until
+matched consultant tasks and output quality are measured.
 
 ### Review the report
 
@@ -799,15 +847,27 @@ Before finalising, check:
 If the evidence is incomplete, the report should say so rather than create
 unsupported conclusions.
 
+Inspect each section's source kind, completeness and freshness. Review human edits
+separately from regenerated narrative. Source changes can stale a report even when
+the assessment's name or other top-level fields did not change.
+
 ### Mark a report final
 
 1. Select the draft in the **Report register**.
 2. Complete the human review.
 3. Select **Mark final**.
 
-Finalising creates a new report version and changes its status to **final**.
-The current interface does not reopen a final report as a draft. Generate a new
-draft if further work is needed.
+Finalising publishes a reviewed snapshot, including its source and decision
+context. It does not approve a case, confirm evidence or apply generated tasks.
+A validation-plan report may honestly contain unknowns; misleading unsupported
+claims and stale required inputs must be resolved first.
+
+The interface does not reopen a final report as a draft. Generate a new draft if
+further work is needed; the historical publication must not change silently.
+
+Report jobs are separate from publications. Retry recoverable failures and inspect
+their recorded progress. Cancellation prevents later publication but cannot
+guarantee reversal of provider work or cost already incurred.
 
 ### Export a report
 
@@ -1001,7 +1061,10 @@ The Decision Room and Executive report show derived readiness gates. They are re
 
 Use **Draft opportunity packs** for review-only suggestions, or promote several shortlisted use cases with the bulk action when shared defaults are safe. Bulk promotion creates unvalidated records only. Governance records explicit **Approve**, **Validate**, **Defer**, and **Reject** decisions; approval is blocked until every readiness gate passes. The decision pack copies recorded low/base/high outcome and investment ranges, and leaves unknown owners, dates, values, and controls explicit for human follow-up. Register sources and select them on validation records for direct linkage.
 
-Reports are snapshots. The register marks a snapshot stale when the assessment or organisation profile changes, and a stale draft cannot be finalised; generate the latest snapshot before leadership review.
+Reports are snapshots. Review source freshness, not just the assessment/profile
+version. Changed evidence, numeric inputs, cases or delivery records can invalidate
+dependent sections. Resolve stale inputs before publication; historical final
+snapshots remain unchanged.
 
 ### The completion cockpit
 
@@ -1009,17 +1072,19 @@ Below the readiness gates, the Decision Room shows a **Completion cockpit**: how
 many gates have passed, a list of suggested next actions in priority order, how
 many preparation tasks and decision asks are still open (and how many are
 overdue), and an overall effort-remaining label. Every line is derived from the
-same persisted gates, tasks and asks shown elsewhere on the page; nothing is a
-separate estimate. Use it as the one place to check what is left before a
+same persisted gates, tasks and asks. The effort label is a prioritisation aid,
+not measured consultant time. Use it as one place to check what is left before a
 governance decision, instead of re-reading every panel in turn.
+
+Open the affected case or task and remedy its underlying blocker. Closing a task
+or recording an ask outcome does not itself confirm evidence or satisfy readiness.
+Select a governance target deliberately and inspect its current gates before
+submitting the case-specific rationale.
 
 ### Compose the roadmap and decision asks together
 
-Once opportunities are approved or prioritised, select **Compose roadmap &
-decision asks** in the cockpit. Latitude drafts a pilot initiative (in draft
-status, with a suggested stage, period and success measure placeholder) for
-every approved opportunity that does not yet have one, and drafts one decision
-ask per readiness gate that is still open, skipping any gate that already has
-an open ask so composing again is safe to repeat. Nothing is created without
-review: check the roadmap and value pages afterwards to confirm owners, dates
-and measures on each composed initiative.
+Prepare the roadmap, pilot, control and decision-ask proposals from the cases
+selected for review. Inspect the preview before applying; checking records only
+after creation is not review. Confirm owners, dates, dependencies, capacity and
+measurement definitions. Unknown assignments stay unassigned and proposed measures
+remain targets until supported by observed evidence.

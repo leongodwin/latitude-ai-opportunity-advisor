@@ -19,6 +19,9 @@ export interface EvidenceSuggestion {
   targetType: 'process' | 'activity' | 'opportunity'
   targetName: string
   sourceQuote: string
+  sourceOffsetStart?: number
+  sourceOffsetEnd?: number
+  chunkIndex?: number
   response: string
   question?: string
   confidence: 'low' | 'medium' | 'high'
@@ -29,12 +32,21 @@ const positiveSignals = ['yes', 'does', 'has', 'uses', 'approved', 'confirm', 'c
 const negativeSignals = ['no', 'not', 'never', 'manual', 'spreadsheet', 'missing', 'without', 'lack', 'lacks']
 
 function splitPassages(notes: string) {
-  return notes
-    .split(/\r?\n+/)
-    .flatMap((line) => line.split(/(?<=[.!?])\s+/))
-    .map((item) => item.trim().replace(/^[-*•]\s*/, ''))
-    .filter((item) => item.length >= 12)
-    .slice(0, 24)
+  const passages: Array<{ text: string; start: number; end: number; chunkIndex: number }> = []
+  const matcher = /[^.!?\r\n]+[.!?]?/g
+  let match: RegExpExecArray | null
+  while ((match = matcher.exec(notes))) {
+    const text = match[0].trim().replace(/^[-*•]\s*/, '')
+    if (text.length >= 12) {
+      passages.push({
+        text,
+        start: match.index,
+        end: match.index + match[0].length,
+        chunkIndex: passages.length,
+      })
+    }
+  }
+  return passages.slice(0, 80)
 }
 
 function words(text: string) {
@@ -111,6 +123,9 @@ export function detectEvidenceConflicts(
         : 'This passage cites a different numeric claim than an already validated or confirmed record.',
       existingResponse: record.response,
       existingOutcome: record.outcome,
+      incomingNumbers,
+      existingNumbers: currentNumbers,
+      permittedDecisions: ['keep_existing', 'supersede', 'competing', 'split'],
     }]
   })
 }
@@ -122,19 +137,27 @@ export function buildDeterministicEvidenceSuggestions(args: {
   const passages = splitPassages(args.notes)
   return passages.flatMap((passage) => {
     const matches = args.targets
-      .map((target) => ({ target, score: scoreTarget(passage, target) }))
+      .map((target) => ({ target, score: scoreTarget(passage.text, target) }))
       .filter((item) => item.score > 0)
       .sort((left, right) => right.score - left.score)
     const best = matches[0]
     if (!best) return []
+    const second = matches[1]
+    if (best.score < 2 && best.score < 100) return []
+    if (second && second.score === best.score && best.score < 100) return []
     return [{
       targetType: best.target.targetType,
       targetName: best.target.title,
-      sourceQuote: passage.slice(0, 1000),
-      response: passage,
+      sourceQuote: passage.text.slice(0, 1000),
+      sourceOffsetStart: passage.start,
+      sourceOffsetEnd: passage.end,
+      chunkIndex: passage.chunkIndex,
+      response: passage.text,
       question: targetQuestion(best.target),
       confidence: best.score >= 100 ? 'high' : best.score >= 2 ? 'medium' : 'low',
-      rationale: 'Matched a workshop passage to the closest named assessment record.',
+      rationale: best.score >= 100
+        ? 'Matched an explicit assessment record name in the workshop passage.'
+        : 'Matched distinctive terms in the workshop passage; review before linking.',
     } satisfies EvidenceSuggestion]
   })
 }
@@ -178,15 +201,33 @@ export function buildEvidenceProposalItems(args: {
         evidenceType: 'workshop',
         sourceReference: args.sourceReference,
         sourceArtifactId: args.sourceArtifactId ?? null,
+        sourceExcerpt: suggestion.sourceQuote,
+        sourceOffsetStart: suggestion.sourceOffsetStart ?? null,
+        sourceOffsetEnd: suggestion.sourceOffsetEnd ?? null,
+        chunkIndex: suggestion.chunkIndex ?? null,
         confidence: suggestion.confidence,
         provenance: 'ai_assisted',
         status: 'open',
         observedOn: args.observedOn ?? null,
+        conflictDecision: conflicts.length ? 'keep_existing' : null,
       },
       conflicts,
       metadata: {
         linkedTargetTitle: target.title,
         sourceQuote: suggestion.sourceQuote,
+        sourceOffsetStart: suggestion.sourceOffsetStart ?? null,
+        sourceOffsetEnd: suggestion.sourceOffsetEnd ?? null,
+        chunkIndex: suggestion.chunkIndex ?? null,
+        completionFeedback: {
+          processedPassageLimit: 80,
+          deterministicFallback: true,
+        },
+      },
+      group: {
+        key: `source:${args.sourceArtifactId ?? args.sourceReference}`,
+        role: 'evidence',
+        strategy: 'ordered_atomic',
+        companionKey: itemKey,
       },
       fields: [
         {
@@ -195,7 +236,13 @@ export function buildEvidenceProposalItems(args: {
           confidence: suggestion.confidence,
           sourceArtifactId: args.sourceArtifactId ?? null,
           sourceQuote: suggestion.sourceQuote,
-          provenance: { targetType: target.targetType, targetId: target.targetId },
+          provenance: {
+            targetType: target.targetType,
+            targetId: target.targetId,
+            sourceOffsetStart: suggestion.sourceOffsetStart ?? null,
+            sourceOffsetEnd: suggestion.sourceOffsetEnd ?? null,
+            chunkIndex: suggestion.chunkIndex ?? null,
+          },
         },
       ],
     })

@@ -18,6 +18,19 @@ test('deterministic evidence suggestions match workshop passages to named record
   assert.equal(suggestions.length, 2)
   assert.equal(suggestions[0]?.targetName, 'Accounts payable')
   assert.equal(suggestions[1]?.targetType, 'opportunity')
+  assert.equal(typeof suggestions[0]?.sourceOffsetStart, 'number')
+})
+
+test('deterministic evidence suggestions skip ambiguous weak entity matches', () => {
+  const suggestions = buildDeterministicEvidenceSuggestions({
+    notes: 'The team mentioned review delays and unclear ownership.',
+    targets: [
+      { targetType: 'process', targetId: 'proc-1', title: 'Invoice review' },
+      { targetType: 'process', targetId: 'proc-2', title: 'Proposal review' },
+    ],
+  })
+
+  assert.equal(suggestions.length, 0)
 })
 
 test('detectEvidenceConflicts surfaces polarity and numeric contradictions', () => {
@@ -59,4 +72,6 @@ test('buildEvidenceProposalItems creates review-only open validation proposals w
   assert.equal(proposals[0]?.proposedChanges.status, 'open')
   assert.equal(proposals[0]?.proposedChanges.outcome, 'review')
   assert.ok(Array.isArray(proposals[0]?.conflicts) && proposals[0]?.conflicts.length === 1)
+  assert.equal(proposals[0]?.group?.key, 'source:Workshop notes')
+  assert.equal(proposals[0]?.proposedChanges.outcome, 'review')
 })

@@ -12,6 +12,7 @@ import { advisorRouter } from './routes/advisor'
 import { acceleratorRouter } from './routes/accelerators'
 import { authRouter } from './routes/auth'
 import { collaborationRouter } from './routes/collaboration'
+import { deliveryRouter } from './routes/delivery'
 import { discoveryRouter } from './routes/discovery'
 import { integrationRouter } from './routes/integrations'
 import { knowledgeRouter } from './routes/knowledge'
@@ -72,6 +73,7 @@ export function createApp() {
   app.use('/api', assessmentRouter)
   app.use('/api', knowledgeRouter)
   app.use('/api', collaborationRouter)
+  app.use('/api', deliveryRouter)
   app.use('/api', discoveryRouter)
   app.use('/api', advisorRouter)
   app.use('/api', reportRouter)

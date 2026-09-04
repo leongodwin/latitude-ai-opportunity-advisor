@@ -12,13 +12,19 @@ import {
   calculateAssessmentProgress,
   type AssessmentProgressCounts,
 } from '../lib/assessment-progress'
-import {
-  defaultProcessStarterPack,
-  planStarterPackActivities,
-} from '../lib/process-starter-pack'
 import { evaluateDecisionReadiness } from '../lib/readiness'
 import { buildAssessmentCockpit } from '../lib/cockpit'
 import { composeDecisionAskDrafts, composeRoadmapDrafts } from '../lib/roadmap-composer'
+import {
+  assertGenericOpportunityMutationAllowed,
+  assertHumanEvidenceAttestation,
+  assertReviewedEvidenceDefaults,
+  assertTrustedSharedSource,
+  beginIdempotentOperation,
+  completeIdempotentOperation,
+  stableInputHash,
+  type OpportunityLinkCandidate,
+} from '../services/workflow-policy'
 
 const router = Router()
 const uuidSchema = z.string().uuid()
@@ -53,6 +59,11 @@ const createAssessmentSchema = z.object({
   name: z.string().trim().min(2).max(160),
   depth: z.enum(['rapid', 'standard', 'deep']),
   assignedTo: z.string().uuid().nullable().optional(),
+  brief: z.string().trim().max(4000).optional(),
+  intendedDecision: z.string().trim().max(1000).optional(),
+  targetOutcomes: stringListSchema.optional(),
+  scopeExclusions: stringListSchema.optional(),
+  processGranularity: z.enum(['rapid', 'standard', 'deep']).optional(),
 })
 
 const updateAssessmentSchema = z
@@ -200,6 +211,72 @@ const updateValidationSchema = validationFieldsSchema.extend({
   (value) => Object.keys(value).some((key) => key !== 'expectedVersion'),
   { message: 'At least one validation field must be updated' },
 )
+
+const validationAttestationSchema = z.object({
+  expectedVersion: z.number().int().positive(),
+  outcome: z.enum(['confirmed', 'partial', 'rejected', 'not_applicable']),
+  status: z.enum(['open', 'validated', 'superseded']).optional(),
+  confidence: z.enum(['unverified', 'low', 'medium', 'high']).optional(),
+  rationale: z.string().trim().min(2).max(4000),
+  sourceReference: z.string().trim().max(1000).optional(),
+  sourceArtifactId: uuidSchema.nullable().optional(),
+  observedOn: dateSchema.nullable().optional(),
+})
+
+const valueAttestationSchema = opportunityFieldsSchema.pick({
+  annualValue: true,
+  annualValueLow: true,
+  annualValueBase: true,
+  annualValueHigh: true,
+  investmentRequired: true,
+  investmentRequiredLow: true,
+  investmentRequiredBase: true,
+  investmentRequiredHigh: true,
+  annualHoursSaved: true,
+  paybackMonths: true,
+  valueConfidence: true,
+  valueAssumptions: true,
+  valueDriverInputs: true,
+  valueFormula: true,
+  valueSource: true,
+  valueSourceMetadata: true,
+}).extend({
+  expectedVersion: z.number().int().positive(),
+  rationale: z.string().trim().min(2).max(4000),
+  benefitKind: z.enum([
+    'cashable_savings',
+    'incremental_contribution',
+    'capacity_released',
+    'risk_reduction',
+    'other',
+  ]).optional(),
+  allocation: jsonRecordSchema.optional(),
+  sourceValidationIds: z.array(uuidSchema).max(50).default([]),
+  sourceArtifactIds: z.array(uuidSchema).max(50).default([]),
+})
+
+const opportunityValidationSchema = z.object({
+  expectedVersion: z.number().int().positive(),
+  rationale: z.string().trim().min(2).max(4000),
+  evidenceValidationIds: z.array(uuidSchema).min(1).max(50),
+  targetStatus: z.enum(['validated']).default('validated'),
+})
+
+const scoringAttestationSchema = opportunityFieldsSchema.pick({
+  valueScore: true,
+  feasibilityScore: true,
+  readinessScore: true,
+  strategicAlignmentScore: true,
+  riskScore: true,
+  weightedScore: true,
+  scoringWeights: true,
+  scoreRationale: true,
+  priorityBand: true,
+  nextStep: true,
+}).extend({
+  expectedVersion: z.number().int().positive(),
+  rationale: z.string().trim().min(2).max(4000),
+})
 
 const roadmapFieldsSchema = z.object({
   opportunityId: uuidSchema.nullable().optional(),
@@ -481,54 +558,35 @@ async function inferOpportunityReference(
 ) {
   if (input.opportunityId) return input.opportunityId
 
-  // 1. Direct match on discovery item or direct/parent process knowledge
-  const directMatch = await pool.query<{ id: string }>(
-    `SELECT opp.id
+  const directMatch = await pool.query<OpportunityLinkCandidate>(
+    `SELECT DISTINCT opp.id, opp.title,
+      CASE
+        WHEN $3::uuid IS NOT NULL AND opp.discovery_item_id = $3::uuid THEN 'discovery'
+        WHEN $4::uuid IS NOT NULL AND opp.process_knowledge_id = $4::uuid THEN 'process'
+        ELSE 'parent_process'
+      END AS "matchType"
      FROM assessment_opportunities opp
-     LEFT JOIN organisation_knowledge_items ki ON ki.id = $4::uuid
+     LEFT JOIN knowledge_items knowledge ON knowledge.id = $4::uuid
      WHERE opp.organisation_id = $1 AND opp.assessment_id = $2
-       AND opp.status <> 'archived'
-       AND (
-         ($3::uuid IS NOT NULL AND opp.discovery_item_id = $3::uuid)
-         OR ($4::uuid IS NOT NULL AND (
+      AND opp.status <> 'archived'
+      AND (
+        ($3::uuid IS NOT NULL AND opp.discovery_item_id = $3::uuid)
+        OR ($4::uuid IS NOT NULL AND (
            opp.process_knowledge_id = $4::uuid
-           OR opp.process_knowledge_id = ki.parent_id
+           OR opp.process_knowledge_id = knowledge.parent_id
          ))
        )
-     ORDER BY opp.updated_at DESC
-     LIMIT 1`,
+     ORDER BY opp.title, opp.id`,
     [organisationId, assessmentId, input.discoveryItemId ?? null, input.knowledgeItemId ?? null],
   )
-  if (directMatch.rows[0]?.id) return directMatch.rows[0].id
-
-  // 2. Auto-align to next opportunity lacking confirmed validation in this assessment
-  const unvalidatedMatch = await pool.query<{ id: string }>(
-    `SELECT opp.id
-     FROM assessment_opportunities opp
-     WHERE opp.organisation_id = $1 AND opp.assessment_id = $2
-       AND opp.status <> 'archived'
-       AND NOT EXISTS (
-         SELECT 1 FROM assessment_validation_records v
-         WHERE v.opportunity_id = opp.id
-           AND (v.outcome = 'confirmed' OR v.status = 'validated')
-       )
-     ORDER BY opp.created_at ASC
-     LIMIT 1`,
-    [organisationId, assessmentId],
-  )
-  if (unvalidatedMatch.rows[0]?.id) return unvalidatedMatch.rows[0].id
-
-  // 3. Fallback to latest active opportunity
-  const fallback = await pool.query<{ id: string }>(
-    `SELECT id
-     FROM assessment_opportunities
-     WHERE organisation_id = $1 AND assessment_id = $2
-       AND status <> 'archived'
-     ORDER BY updated_at DESC
-     LIMIT 1`,
-    [organisationId, assessmentId],
-  )
-  return fallback.rows[0]?.id ?? null
+  if (directMatch.rows.length > 1) {
+    throw new AppError(
+     409,
+     'ambiguous_opportunity_reference',
+     `Evidence matches multiple opportunities: ${directMatch.rows.map((row) => `${row.title} (${row.id})`).join(', ')}`,
+    )
+  }
+  return directMatch.rows[0]?.id ?? null
 }
 
 function requireValidationSubjectReference(
@@ -649,11 +707,13 @@ async function loadAssessmentProgress(
      ),
      validations AS (
        SELECT v.*,
-              EXISTS (
-                SELECT 1 FROM opportunities o
+              (
+                SELECT o.id FROM opportunities o
                 WHERE o.id = v.opportunity_id
                    OR (v.opportunity_id IS NULL AND o.discovery_item_id = v.discovery_item_id)
                    OR (v.opportunity_id IS NULL AND o.process_knowledge_id = v.knowledge_item_id)
+                ORDER BY o.id
+                LIMIT 1
               ) AS linked
        FROM assessment_validation_records v
        WHERE v.organisation_id = $1 AND v.assessment_id = $2 AND v.status <> 'superseded'
@@ -674,14 +734,31 @@ async function loadAssessmentProgress(
        (SELECT count(*)::int FROM opportunities
         WHERE title <> '' AND description <> '' AND desired_outcome <> ''
           AND owner_user_id IS NOT NULL AND next_step <> '') AS "completeOpportunities",
-       (SELECT count(*)::int FROM validations WHERE linked) AS evidence,
-       (SELECT count(*)::int FROM validations
-        WHERE linked AND (status = 'validated' OR outcome = 'confirmed')) AS "confirmedEvidence",
-       (SELECT count(*)::int FROM validations
-        WHERE subject_type IN ('process', 'activity')) AS "processValidations",
-       (SELECT count(*)::int FROM validations
+       (SELECT count(DISTINCT linked)::int FROM validations WHERE linked IS NOT NULL) AS evidence,
+       (SELECT count(DISTINCT linked)::int FROM validations
+        WHERE linked IS NOT NULL AND status = 'validated' AND outcome = 'confirmed'
+          AND source_artifact_id IS NOT NULL
+          AND EXISTS (
+            SELECT 1 FROM source_artifacts artifact
+            WHERE artifact.id = validations.source_artifact_id
+              AND artifact.organisation_id = validations.organisation_id
+              AND artifact.assessment_id = validations.assessment_id
+              AND artifact.status = 'active'
+          )) AS "confirmedEvidence",
+       (SELECT count(DISTINCT subject_type || ':' || knowledge_item_id::text)::int FROM validations
+        WHERE subject_type IN ('process', 'activity') AND knowledge_item_id IS NOT NULL) AS "processValidations",
+       (SELECT count(DISTINCT subject_type || ':' || knowledge_item_id::text)::int FROM validations
         WHERE subject_type IN ('process', 'activity')
-          AND (status = 'validated' OR outcome = 'confirmed')) AS "confirmedProcessValidations",
+          AND knowledge_item_id IS NOT NULL
+          AND status = 'validated' AND outcome = 'confirmed'
+          AND source_artifact_id IS NOT NULL
+          AND EXISTS (
+            SELECT 1 FROM source_artifacts artifact
+            WHERE artifact.id = validations.source_artifact_id
+              AND artifact.organisation_id = validations.organisation_id
+              AND artifact.assessment_id = validations.assessment_id
+              AND artifact.status = 'active'
+          )) AS "confirmedProcessValidations",
        (SELECT count(*)::int FROM opportunities
         WHERE annual_value IS NOT NULL OR annual_value_low IS NOT NULL
            OR annual_value_base IS NOT NULL OR annual_value_high IS NOT NULL) AS value,
@@ -691,11 +768,19 @@ async function loadAssessmentProgress(
        (SELECT count(*)::int FROM roadmap) AS roadmap,
        (SELECT count(*)::int FROM roadmap
         WHERE opportunity_id IN (SELECT id FROM opportunities)) AS "roadmapReady",
-       (SELECT count(*)::int FROM validations
-        WHERE linked AND subject_type = 'decision') AS decisions,
-       (SELECT count(*)::int FROM validations
-        WHERE linked AND subject_type = 'decision'
-          AND (status = 'validated' OR outcome = 'confirmed')) AS "confirmedDecisions"`,
+       (SELECT count(DISTINCT linked)::int FROM validations
+        WHERE linked IS NOT NULL AND subject_type = 'decision') AS decisions,
+       (SELECT count(DISTINCT linked)::int FROM validations
+        WHERE linked IS NOT NULL AND subject_type = 'decision'
+          AND status = 'validated' AND outcome = 'confirmed'
+          AND source_artifact_id IS NOT NULL
+          AND EXISTS (
+            SELECT 1 FROM source_artifacts artifact
+            WHERE artifact.id = validations.source_artifact_id
+              AND artifact.organisation_id = validations.organisation_id
+              AND artifact.assessment_id = validations.assessment_id
+              AND artifact.status = 'active'
+          )) AS "confirmedDecisions"`,
     [organisationId, assessmentId],
   )
   const counts = result.rows[0] ?? {
@@ -743,6 +828,8 @@ router.get(
     const assessments = await pool.query(
       `SELECT
          id, organisation_id AS "organisationId", name, depth, status,
+         process_granularity AS "processGranularity",
+         launch_config AS "launchConfig",
          progress, methodology_version AS "methodologyVersion",
          created_by AS "createdBy", assigned_to AS "assignedTo",
          version, created_at AS "createdAt", updated_at AS "updatedAt"
@@ -751,21 +838,14 @@ router.get(
        ORDER BY updated_at DESC`,
       [organisationId],
     )
-    const enriched = await Promise.all(
-      assessments.rows.map(async (assessment) => {
-        const calculation = await loadAssessmentProgress(
-          pool,
-          organisationId,
-          assessment.id,
-        )
-        return {
-          ...assessment,
-          progress: calculation.progress,
-          progressBreakdown: calculation.breakdown,
-          readiness: calculation.readiness,
-        }
-      }),
-    )
+    const enriched = assessments.rows.map((assessment) => ({
+      ...assessment,
+      readiness: assessment.progress >= 80
+        ? 'decision_ready'
+        : assessment.progress >= 35
+          ? 'building'
+          : 'not_started',
+    }))
     response.json({ assessments: enriched })
   }),
 )
@@ -783,12 +863,22 @@ router.post(
     ])
 
     const assessment = await withTransaction(async (client) => {
+      const launchConfig = {
+        brief: input.brief ?? '',
+        intendedDecision: input.intendedDecision ?? '',
+        targetOutcomes: input.targetOutcomes ?? [],
+        scopeExclusions: input.scopeExclusions ?? [],
+        processGranularity: input.processGranularity ?? input.depth,
+      }
       const created = await client.query(
         `INSERT INTO assessments
-          (organisation_id, name, depth, created_by, assigned_to)
-         VALUES ($1, $2, $3, $4, $5)
+          (organisation_id, name, depth, process_granularity, launch_config,
+           created_by, assigned_to)
+         VALUES ($1, $2, $3, $4, $5::jsonb, $6, $7)
          RETURNING
            id, organisation_id AS "organisationId", name, depth, status,
+           process_granularity AS "processGranularity",
+           launch_config AS "launchConfig",
            progress, methodology_version AS "methodologyVersion",
            created_by AS "createdBy", assigned_to AS "assignedTo",
            version, created_at AS "createdAt", updated_at AS "updatedAt"`,
@@ -796,6 +886,8 @@ router.post(
           organisationId,
           input.name,
           input.depth,
+          input.processGranularity ?? input.depth,
+          JSON.stringify(launchConfig),
           auth.user.id,
           input.assignedTo ?? auth.user.id,
         ],
@@ -808,160 +900,6 @@ router.post(
          VALUES ($1, $2, 'facilitator')`,
         [row.id, auth.user.id],
       )
-      const functionResult = await client.query<{ id: string }>(
-        `SELECT id FROM knowledge_items
-         WHERE organisation_id = $1 AND kind = 'function' AND status = 'active'
-           AND lower(name) = lower($2)
-         FOR UPDATE`,
-        [organisationId, defaultProcessStarterPack.functionName],
-      )
-      let functionId = functionResult.rows[0]?.id
-      if (!functionId) {
-        const createdFunction = await client.query<{ id: string }>(
-          `INSERT INTO knowledge_items
-            (organisation_id, kind, name, description, sort_order, created_by, updated_by)
-           VALUES ($1, 'function', $2, $3, 10, $4, $4)
-           RETURNING id`,
-          [
-            organisationId,
-            defaultProcessStarterPack.functionName,
-            defaultProcessStarterPack.functionDescription,
-            auth.user.id,
-          ],
-        )
-        functionId = createdFunction.rows[0].id
-      }
-
-      await client.query(
-        `SELECT pg_advisory_xact_lock(hashtextextended($1, 0))`,
-        [`${organisationId}:${functionId}:${defaultProcessStarterPack.processName.toLowerCase()}`],
-      )
-      const processResult = await client.query<{ id: string; name: string }>(
-        `SELECT id, name FROM knowledge_items
-         WHERE organisation_id = $1 AND parent_id = $2 AND kind = 'process'
-           AND status = 'active' AND lower(name) = lower($3)
-         FOR UPDATE`,
-        [organisationId, functionId, defaultProcessStarterPack.processName],
-      )
-      let processId = processResult.rows[0]?.id
-      if (!processId) {
-        const createdProcess = await client.query<{ id: string; name: string }>(
-          `INSERT INTO knowledge_items
-            (organisation_id, parent_id, kind, name, description, metadata, created_by, updated_by)
-           VALUES ($1, $2, 'process', $3, $4, $5::jsonb, $6, $6)
-           RETURNING id, name`,
-          [
-            organisationId,
-            functionId,
-            defaultProcessStarterPack.processName,
-            defaultProcessStarterPack.processDescription,
-            JSON.stringify({
-              systems: defaultProcessStarterPack.systems,
-              controls: defaultProcessStarterPack.controls,
-              evidencePrompts: defaultProcessStarterPack.evidencePrompts,
-              source: 'assessment_starter_pack',
-            }),
-            auth.user.id,
-          ],
-        )
-        processId = createdProcess.rows[0].id
-      }
-      const existingActivities = await client.query<{ id: string; name: string }>(
-        `SELECT id, name FROM knowledge_items
-         WHERE organisation_id = $1 AND parent_id = $2 AND kind = 'activity'
-           AND status = 'active'`,
-        [organisationId, processId],
-      )
-      const activityPlan = planStarterPackActivities(
-        defaultProcessStarterPack.activities,
-        existingActivities.rows,
-      )
-      const activityIds = [...existingActivities.rows.map((item) => item.id)]
-      for (const activity of activityPlan.toCreate) {
-        const createdActivity = await client.query<{ id: string }>(
-          `INSERT INTO knowledge_items
-            (organisation_id, parent_id, kind, name, description, created_by, updated_by)
-           VALUES ($1, $2, 'activity', $3, $4, $5, $5)
-           RETURNING id`,
-          [
-            organisationId,
-            processId,
-            activity.name,
-            activity.description ?? '',
-            auth.user.id,
-          ],
-        )
-        activityIds.push(createdActivity.rows[0].id)
-      }
-      for (const knowledgeItemId of [processId, ...activityIds]) {
-        await client.query(
-          `INSERT INTO assessment_knowledge_items
-            (organisation_id, assessment_id, knowledge_item_id, created_by)
-           VALUES ($1, $2, $3, $4)
-           ON CONFLICT (assessment_id, knowledge_item_id) DO NOTHING`,
-          [organisationId, row.id, knowledgeItemId, auth.user.id],
-        )
-      }
-      await client.query(
-        `INSERT INTO assessment_validation_records
-          (organisation_id, assessment_id, knowledge_item_id, subject_type,
-           question, response, outcome, evidence_type, source_reference,
-           confidence, provenance, status, created_by, updated_by)
-         VALUES ($1, $2, $3, 'process', $4, $5, 'review', 'assumption', $6,
-                 'unverified', 'assumption', 'open', $7, $7)
-         ON CONFLICT DO NOTHING`,
-        [
-          organisationId,
-          row.id,
-          processId,
-          defaultProcessStarterPack.evidencePrompts[0],
-          `Starter pack draft for ${defaultProcessStarterPack.processName}; confirm with the process owner.`,
-          `Assessment starter pack: ${defaultProcessStarterPack.processName}`,
-          auth.user.id,
-        ],
-      )
-      const activityNames = [
-        ...existingActivities.rows.map((item) => item.name),
-        ...activityPlan.toCreate.map((item) => item.name),
-      ]
-      for (const [index, activityId] of activityIds.entries()) {
-        const activityName = activityNames[index] ?? 'this activity'
-        await client.query(
-          `INSERT INTO assessment_validation_records
-            (organisation_id, assessment_id, knowledge_item_id, subject_type,
-             question, response, outcome, evidence_type, source_reference,
-             confidence, provenance, status, created_by, updated_by)
-           VALUES ($1, $2, $3, 'activity', $4, $5, 'review', 'assumption', $6,
-                   'unverified', 'assumption', 'open', $7, $7)
-           ON CONFLICT DO NOTHING`,
-          [
-            organisationId,
-            row.id,
-            activityId,
-            `Confirm how "${activityName}" is performed and what evidence supports it.`,
-            `Starter pack draft for ${activityName}; confirm with the process owner.`,
-            `Assessment starter pack: ${activityName}`,
-            auth.user.id,
-          ],
-        )
-      }
-      await client.query(
-        `INSERT INTO audit_events
-          (organisation_id, actor_user_id, action, entity_type, entity_id, metadata)
-         VALUES ($1, $2, 'knowledge.starter_pack_seeded', 'knowledge_item', $3, $4::jsonb)`,
-        [
-          organisationId,
-          auth.user.id,
-          processId,
-          JSON.stringify({
-            assessmentId: row.id,
-            functionName: defaultProcessStarterPack.functionName,
-            processName: defaultProcessStarterPack.processName,
-            activitiesCreated: activityPlan.toCreate.length,
-            activitiesAlreadyPresent: activityPlan.alreadyPresent,
-          }),
-        ],
-      )
       await client.query(
         `INSERT INTO audit_events
           (organisation_id, actor_user_id, action, entity_type, entity_id, metadata)
@@ -972,12 +910,8 @@ router.post(
           row.id,
           JSON.stringify({
             depth: input.depth,
-            starterPack: {
-              function: defaultProcessStarterPack.functionName,
-              process: defaultProcessStarterPack.processName,
-              activitiesCreated: activityPlan.toCreate.length,
-              activitiesAlreadyPresent: activityPlan.alreadyPresent,
-            },
+            launchConfig,
+            starterPack: null,
           }),
         ],
       )
@@ -1017,6 +951,8 @@ router.patch(
            AND version = $9
          RETURNING
            id, organisation_id AS "organisationId", name, depth, status,
+           process_granularity AS "processGranularity",
+           launch_config AS "launchConfig",
            progress, methodology_version AS "methodologyVersion",
            created_by AS "createdBy", assigned_to AS "assignedTo",
            version, created_at AS "createdAt", updated_at AS "updatedAt"`,
@@ -1095,6 +1031,8 @@ const recalculateProgressHandler = asyncHandler(async (request, response) => {
        WHERE id = $2 AND organisation_id = $3 AND version = $4
        RETURNING
          id, organisation_id AS "organisationId", name, depth, status,
+         process_granularity AS "processGranularity",
+         launch_config AS "launchConfig",
          progress, methodology_version AS "methodologyVersion",
          created_by AS "createdBy", assigned_to AS "assignedTo",
          version, created_at AS "createdAt", updated_at AS "updatedAt"`,
@@ -1305,6 +1243,11 @@ router.post(
         knowledgeKinds: ['process'],
       }),
     ])
+    assertGenericOpportunityMutationAllowed(input, {
+      userId: auth.user.id,
+      role: 'consultant',
+      source: 'human',
+    })
     requireCompleteValueModel(input)
     const discovery = await pool.query<{
       name: string
@@ -1470,6 +1413,11 @@ router.post(
       for (const item of input.items) {
         await client.query('SAVEPOINT bulk_opportunity')
         try {
+          assertGenericOpportunityMutationAllowed(item, {
+            userId: auth.user.id,
+            role: 'consultant',
+            source: 'human',
+          })
           requireCompleteValueModel(item)
           await Promise.all([
             requireMemberReference(organisationId, item.ownerUserId),
@@ -1630,6 +1578,11 @@ const updateOpportunityHandler = asyncHandler(async (request, response) => {
         knowledgeKinds: ['process'],
       }),
     ])
+    assertGenericOpportunityMutationAllowed(input, {
+      userId: auth.user.id,
+      role: 'consultant',
+      source: 'human',
+    })
     if (input.valueValidated === true) {
       const currentValue = await pool.query<{
         annual_value_low: number | null
@@ -1778,6 +1731,418 @@ router.put(
   updateOpportunityHandler,
 )
 
+router.post(
+  '/organisations/:organisationId/assessments/:assessmentId/opportunities/:opportunityId/validate',
+  asyncHandler(async (request, response) => {
+    const organisationId = uuidSchema.parse(request.params.organisationId)
+    const assessmentId = uuidSchema.parse(request.params.assessmentId)
+    const opportunityId = uuidSchema.parse(request.params.opportunityId)
+    const input = opportunityValidationSchema.parse(request.body)
+    const auth = (request as AuthenticatedRequest).auth
+    await requireAssessmentAccess(
+      organisationId,
+      assessmentId,
+      auth.user.id,
+      workflowWriteRoles,
+    )
+    const evidence = await pool.query<{ count: number }>(
+      `SELECT count(*)::int AS count
+       FROM assessment_validation_records validation
+       WHERE validation.organisation_id = $1 AND validation.assessment_id = $2
+         AND validation.opportunity_id = $3
+         AND validation.id = ANY($4::uuid[])
+         AND validation.status = 'validated'
+         AND validation.outcome = 'confirmed'
+         AND validation.source_artifact_id IS NOT NULL
+         AND EXISTS (
+           SELECT 1 FROM source_artifacts artifact
+           WHERE artifact.id = validation.source_artifact_id
+             AND artifact.organisation_id = validation.organisation_id
+             AND artifact.assessment_id = validation.assessment_id
+             AND artifact.status = 'active'
+         )`,
+      [organisationId, assessmentId, opportunityId, input.evidenceValidationIds],
+    )
+    if (evidence.rows[0].count !== input.evidenceValidationIds.length) {
+      throw new AppError(
+        400,
+        'validated_evidence_required',
+        'Opportunity validation requires confirmed evidence records with active registered source artifacts.',
+      )
+    }
+    const result = await withTransaction(async (client) => {
+      const updated = await client.query(
+        `UPDATE assessment_opportunities
+         SET status = $1, version = version + 1,
+           updated_by = $2, updated_at = now()
+         WHERE id = $3 AND organisation_id = $4 AND assessment_id = $5
+           AND version = $6 AND status <> 'archived'
+         RETURNING ${opportunitySelect}`,
+        [
+          input.targetStatus,
+          auth.user.id,
+          opportunityId,
+          organisationId,
+          assessmentId,
+          input.expectedVersion,
+        ],
+      )
+      if (!updated.rowCount) {
+        throw new AppError(
+          409,
+          'version_conflict',
+          'This opportunity changed elsewhere. Refresh before validating again.',
+        )
+      }
+      const attestation = await client.query(
+        `INSERT INTO assessment_opportunity_attestations
+          (organisation_id, assessment_id, opportunity_id, command, target_status,
+           rationale, evidence_validation_ids, attested_by)
+         VALUES ($1, $2, $3, 'validate', $4, $5, $6::jsonb, $7)
+         RETURNING id, opportunity_id AS "opportunityId", command,
+           target_status AS "targetStatus", rationale,
+           evidence_validation_ids AS "evidenceValidationIds",
+           attested_by AS "attestedBy", created_at AS "createdAt"`,
+        [
+          organisationId,
+          assessmentId,
+          opportunityId,
+          input.targetStatus,
+          input.rationale,
+          JSON.stringify(input.evidenceValidationIds),
+          auth.user.id,
+        ],
+      )
+      await client.query(
+        `INSERT INTO audit_events
+          (organisation_id, actor_user_id, action, entity_type, entity_id, metadata)
+         VALUES ($1, $2, 'opportunity.validated', 'assessment_opportunity', $3, $4::jsonb)`,
+        [
+          organisationId,
+          auth.user.id,
+          opportunityId,
+          JSON.stringify({
+            assessmentId,
+            fromVersion: input.expectedVersion,
+            evidenceValidationIds: input.evidenceValidationIds,
+          }),
+        ],
+      )
+      return {
+        opportunity: decorateOpportunity(updated.rows[0]),
+        attestation: attestation.rows[0],
+      }
+    })
+    response.json(result)
+  }),
+)
+
+router.post(
+  '/organisations/:organisationId/assessments/:assessmentId/opportunities/:opportunityId/value-attestations',
+  asyncHandler(async (request, response) => {
+    const organisationId = uuidSchema.parse(request.params.organisationId)
+    const assessmentId = uuidSchema.parse(request.params.assessmentId)
+    const opportunityId = uuidSchema.parse(request.params.opportunityId)
+    const input = valueAttestationSchema.parse(request.body)
+    const auth = (request as AuthenticatedRequest).auth
+    await requireAssessmentAccess(
+      organisationId,
+      assessmentId,
+      auth.user.id,
+      workflowWriteRoles,
+    )
+    const currentValue = await pool.query<{
+      annual_value_low: number | null
+      annual_value_base: number | null
+      annual_value_high: number | null
+      investment_required_low: number | null
+      investment_required_base: number | null
+      investment_required_high: number | null
+      value_formula: string
+      value_source: string
+      value_assumptions: string[]
+      value_source_metadata: Record<string, unknown>
+      value_driver_inputs: Record<string, unknown>
+      provenance: Record<string, unknown>
+    }>(
+      `SELECT annual_value_low, annual_value_base, annual_value_high,
+              investment_required_low, investment_required_base, investment_required_high,
+              value_formula, value_source, value_assumptions, value_source_metadata,
+              value_driver_inputs, provenance
+       FROM assessment_opportunities
+       WHERE id = $1 AND organisation_id = $2 AND assessment_id = $3
+         AND status <> 'archived'`,
+      [opportunityId, organisationId, assessmentId],
+    )
+    if (!currentValue.rowCount) {
+      throw new AppError(404, 'opportunity_not_found', 'Opportunity not found')
+    }
+    if (!input.sourceArtifactIds.length && !input.sourceValidationIds.length) {
+      throw new AppError(
+        400,
+        'attestation_source_required',
+        'Value attestation requires source artifact or confirmed validation links.',
+      )
+    }
+    if (input.sourceArtifactIds.length) {
+      const artifacts = await pool.query<{ count: number }>(
+        `SELECT count(*)::int AS count FROM source_artifacts
+         WHERE organisation_id = $1 AND assessment_id = $2
+           AND status = 'active' AND id = ANY($3::uuid[])`,
+        [organisationId, assessmentId, input.sourceArtifactIds],
+      )
+      if (artifacts.rows[0].count !== input.sourceArtifactIds.length) {
+        throw new AppError(400, 'invalid_source_artifact', 'Every value source artifact must be active')
+      }
+    }
+    if (input.sourceValidationIds.length) {
+      const validations = await pool.query<{ count: number }>(
+        `SELECT count(*)::int AS count
+         FROM assessment_validation_records validation
+         WHERE validation.organisation_id = $1 AND validation.assessment_id = $2
+           AND validation.opportunity_id = $3 AND validation.id = ANY($4::uuid[])
+           AND validation.outcome = 'confirmed' AND validation.status = 'validated'
+           AND validation.source_artifact_id IS NOT NULL`,
+        [organisationId, assessmentId, opportunityId, input.sourceValidationIds],
+      )
+      if (validations.rows[0].count !== input.sourceValidationIds.length) {
+        throw new AppError(
+          400,
+          'validated_value_evidence_required',
+          'Value attestation source validations must be confirmed, validated and linked to this opportunity.',
+        )
+      }
+    }
+    const current = currentValue.rows[0]
+    requireCompleteValueModel({
+      valueValidated: true,
+      annualValueLow: input.annualValueLow ?? current.annual_value_low,
+      annualValueBase: input.annualValueBase ?? current.annual_value_base,
+      annualValueHigh: input.annualValueHigh ?? current.annual_value_high,
+      investmentRequiredLow: input.investmentRequiredLow ?? current.investment_required_low,
+      investmentRequiredBase: input.investmentRequiredBase ?? current.investment_required_base,
+      investmentRequiredHigh: input.investmentRequiredHigh ?? current.investment_required_high,
+      valueFormula: input.valueFormula ?? current.value_formula,
+      valueSource: input.valueSource ?? current.value_source,
+      valueAssumptions: input.valueAssumptions ?? current.value_assumptions,
+    })
+
+    const result = await withTransaction(async (client) => {
+      const metadata = {
+        ...current.value_source_metadata,
+        attestation: {
+          rationale: input.rationale,
+          sourceValidationIds: input.sourceValidationIds,
+          sourceArtifactIds: input.sourceArtifactIds,
+          benefitKind: input.benefitKind ?? null,
+          allocation: input.allocation ?? null,
+          attestedBy: auth.user.id,
+        },
+      }
+      const driverInputs = {
+        ...current.value_driver_inputs,
+        benefitKind: input.benefitKind ?? current.value_driver_inputs.benefitKind,
+        allocation: input.allocation ?? current.value_driver_inputs.allocation,
+      }
+      const provenance = {
+        ...current.provenance,
+        valueAttestation: {
+          sourceValidationIds: input.sourceValidationIds,
+          sourceArtifactIds: input.sourceArtifactIds,
+          attestedBy: auth.user.id,
+        },
+      }
+      const updated = await client.query(
+        `UPDATE assessment_opportunities
+         SET annual_value = COALESCE($1, annual_value),
+             annual_value_low = COALESCE($2, annual_value_low),
+             annual_value_base = COALESCE($3, annual_value_base),
+             annual_value_high = COALESCE($4, annual_value_high),
+             investment_required = COALESCE($5, investment_required),
+             investment_required_low = COALESCE($6, investment_required_low),
+             investment_required_base = COALESCE($7, investment_required_base),
+             investment_required_high = COALESCE($8, investment_required_high),
+             annual_hours_saved = COALESCE($9, annual_hours_saved),
+             payback_months = COALESCE($10, payback_months),
+             value_confidence = COALESCE($11, value_confidence),
+             value_assumptions = COALESCE($12::jsonb, value_assumptions),
+             value_driver_inputs = $13::jsonb,
+             value_formula = COALESCE($14, value_formula),
+             value_source = COALESCE($15, value_source),
+             value_source_metadata = $16::jsonb,
+             provenance = $17::jsonb,
+             value_validated = true,
+             version = version + 1,
+             updated_by = $18,
+             updated_at = now()
+         WHERE id = $19 AND organisation_id = $20 AND assessment_id = $21
+           AND version = $22 AND status <> 'archived'
+         RETURNING ${opportunitySelect}`,
+        [
+          input.annualValue ?? null,
+          input.annualValueLow ?? null,
+          input.annualValueBase ?? null,
+          input.annualValueHigh ?? null,
+          input.investmentRequired ?? null,
+          input.investmentRequiredLow ?? null,
+          input.investmentRequiredBase ?? null,
+          input.investmentRequiredHigh ?? null,
+          input.annualHoursSaved ?? null,
+          input.paybackMonths ?? null,
+          input.valueConfidence ?? null,
+          input.valueAssumptions === undefined ? null : JSON.stringify(input.valueAssumptions),
+          JSON.stringify(driverInputs),
+          input.valueFormula ?? null,
+          input.valueSource ?? null,
+          JSON.stringify(metadata),
+          JSON.stringify(provenance),
+          auth.user.id,
+          opportunityId,
+          organisationId,
+          assessmentId,
+          input.expectedVersion,
+        ],
+      )
+      if (!updated.rowCount) {
+        throw new AppError(
+          409,
+          'version_conflict',
+          'This opportunity changed elsewhere. Refresh before value attestation.',
+        )
+      }
+      const attestation = await client.query(
+        `INSERT INTO assessment_value_attestations
+          (organisation_id, assessment_id, opportunity_id, rationale,
+           source_validation_ids, source_artifact_ids, benefit_kind, allocation,
+           attested_by)
+         VALUES ($1, $2, $3, $4, $5::jsonb, $6::jsonb, $7, $8::jsonb, $9)
+         RETURNING id, opportunity_id AS "opportunityId", rationale,
+           source_validation_ids AS "sourceValidationIds",
+           source_artifact_ids AS "sourceArtifactIds", benefit_kind AS "benefitKind",
+           allocation, attested_by AS "attestedBy", created_at AS "createdAt"`,
+        [
+          organisationId,
+          assessmentId,
+          opportunityId,
+          input.rationale,
+          JSON.stringify(input.sourceValidationIds),
+          JSON.stringify(input.sourceArtifactIds),
+          input.benefitKind ?? null,
+          JSON.stringify(input.allocation ?? {}),
+          auth.user.id,
+        ],
+      )
+      await client.query(
+        `INSERT INTO audit_events
+          (organisation_id, actor_user_id, action, entity_type, entity_id, metadata)
+         VALUES ($1, $2, 'opportunity.value_attested', 'assessment_opportunity', $3, $4::jsonb)`,
+        [
+          organisationId,
+          auth.user.id,
+          opportunityId,
+          JSON.stringify({
+            assessmentId,
+            fromVersion: input.expectedVersion,
+            sourceValidationIds: input.sourceValidationIds,
+            sourceArtifactIds: input.sourceArtifactIds,
+            benefitKind: input.benefitKind ?? null,
+          }),
+        ],
+      )
+      return {
+        opportunity: decorateOpportunity(updated.rows[0]),
+        attestation: attestation.rows[0],
+      }
+    })
+    response.json(result)
+  }),
+)
+
+router.post(
+  '/organisations/:organisationId/assessments/:assessmentId/opportunities/:opportunityId/scoring-attestations',
+  asyncHandler(async (request, response) => {
+    const organisationId = uuidSchema.parse(request.params.organisationId)
+    const assessmentId = uuidSchema.parse(request.params.assessmentId)
+    const opportunityId = uuidSchema.parse(request.params.opportunityId)
+    const input = scoringAttestationSchema.parse(request.body)
+    const auth = (request as AuthenticatedRequest).auth
+    await requireAssessmentAccess(
+      organisationId,
+      assessmentId,
+      auth.user.id,
+      workflowWriteRoles,
+    )
+    const fields = Object.keys(input).filter((key) => !['expectedVersion', 'rationale'].includes(key))
+    if (!fields.length) {
+      throw new AppError(400, 'scoring_field_required', 'Scoring attestation requires at least one scoring field.')
+    }
+    const result = await withTransaction(async (client) => {
+      const assignments: string[] = []
+      const values: unknown[] = []
+      if (input.valueScore !== undefined) addUpdate(assignments, values, 'value_score', input.valueScore, '::smallint')
+      if (input.feasibilityScore !== undefined) addUpdate(assignments, values, 'feasibility_score', input.feasibilityScore, '::smallint')
+      if (input.readinessScore !== undefined) addUpdate(assignments, values, 'readiness_score', input.readinessScore, '::smallint')
+      if (input.strategicAlignmentScore !== undefined) addUpdate(assignments, values, 'strategic_alignment_score', input.strategicAlignmentScore, '::smallint')
+      if (input.riskScore !== undefined) addUpdate(assignments, values, 'risk_score', input.riskScore, '::smallint')
+      if (input.weightedScore !== undefined) addUpdate(assignments, values, 'weighted_score', input.weightedScore, '::numeric')
+      if (input.scoringWeights !== undefined) addUpdate(assignments, values, 'scoring_weights', JSON.stringify(input.scoringWeights), '::jsonb')
+      if (input.scoreRationale !== undefined) addUpdate(assignments, values, 'score_rationale', input.scoreRationale, '::text')
+      if (input.priorityBand !== undefined) addUpdate(assignments, values, 'priority_band', input.priorityBand, '::text')
+      if (input.nextStep !== undefined) addUpdate(assignments, values, 'next_step', input.nextStep, '::text')
+      addUpdate(assignments, values, 'updated_by', auth.user.id, '::uuid')
+      values.push(opportunityId, organisationId, assessmentId, input.expectedVersion)
+      const offset = values.length - 3
+      const updated = await client.query(
+        `UPDATE assessment_opportunities
+         SET ${assignments.join(', ')}, version = version + 1, updated_at = now()
+         WHERE id = $${offset} AND organisation_id = $${offset + 1}
+           AND assessment_id = $${offset + 2} AND version = $${offset + 3}
+           AND status <> 'archived'
+         RETURNING ${opportunitySelect}`,
+        values,
+      )
+      if (!updated.rowCount) {
+        throw new AppError(
+          409,
+          'version_conflict',
+          'This opportunity changed elsewhere. Refresh before scoring attestation.',
+        )
+      }
+      const attestation = await client.query(
+        `INSERT INTO assessment_scoring_attestations
+          (organisation_id, assessment_id, opportunity_id, rationale, fields, attested_by)
+         VALUES ($1, $2, $3, $4, $5::jsonb, $6)
+         RETURNING id, opportunity_id AS "opportunityId", rationale, fields,
+           attested_by AS "attestedBy", created_at AS "createdAt"`,
+        [
+          organisationId,
+          assessmentId,
+          opportunityId,
+          input.rationale,
+          JSON.stringify(fields),
+          auth.user.id,
+        ],
+      )
+      await client.query(
+        `INSERT INTO audit_events
+          (organisation_id, actor_user_id, action, entity_type, entity_id, metadata)
+         VALUES ($1, $2, 'opportunity.scoring_attested', 'assessment_opportunity', $3, $4::jsonb)`,
+        [
+          organisationId,
+          auth.user.id,
+          opportunityId,
+          JSON.stringify({ assessmentId, fromVersion: input.expectedVersion, fields }),
+        ],
+      )
+      return {
+        opportunity: decorateOpportunity(updated.rows[0]),
+        attestation: attestation.rows[0],
+      }
+    })
+    response.json(result)
+  }),
+)
+
 router.delete(
   '/organisations/:organisationId/assessments/:assessmentId/opportunities/:opportunityId',
   asyncHandler(async (request, response) => {
@@ -1878,6 +2243,7 @@ router.post(
       auth.user.id,
       evidenceWriteRoles,
     )
+    assertReviewedEvidenceDefaults(input)
     requireValidationSubjectReference(input.subjectType, input)
     await requireWorkflowReferences(organisationId, assessmentId, {
       ...input,
@@ -1971,11 +2337,20 @@ const bulkValidationSubjectSchema = z.object({
   subjectType: bulkValidationSharedSchema.shape.subjectType.optional(),
   question: z.string().trim().max(2000).optional(),
   response: z.string().trim().min(2).max(6000).optional(),
+  outcome: bulkValidationSharedSchema.shape.outcome.optional(),
+  evidenceType: bulkValidationSharedSchema.shape.evidenceType.optional(),
+  sourceReference: bulkValidationSharedSchema.shape.sourceReference.optional(),
+  sourceArtifactId: bulkValidationSharedSchema.shape.sourceArtifactId.optional(),
+  confidence: bulkValidationSharedSchema.shape.confidence.optional(),
+  provenance: bulkValidationSharedSchema.shape.provenance.optional(),
+  status: bulkValidationSharedSchema.shape.status.optional(),
+  observedOn: bulkValidationSharedSchema.shape.observedOn.optional(),
 }).refine(
   (value) => Boolean(value.knowledgeItemId || value.discoveryItemId || value.opportunityId),
   { message: 'A validation record must reference assessment evidence or work' },
 )
 const bulkValidationSchema = z.object({
+  operationId: z.string().trim().min(8).max(120).optional(),
   shared: bulkValidationSharedSchema,
   subjects: z.array(bulkValidationSubjectSchema).min(1).max(50),
 })
@@ -1993,11 +2368,28 @@ router.post(
       auth.user.id,
       evidenceWriteRoles,
     )
+    assertTrustedSharedSource(input)
 
     const created: unknown[] = []
-    const failed: Array<{ index: number; reason: string }> = []
+    const failed: Array<{ index: number; code: string; reason: string }> = []
 
-    await withTransaction(async (client) => {
+    const result = await withTransaction(async (client) => {
+      if (input.operationId) {
+        const idempotency = await beginIdempotentOperation<{
+          operationId: string
+          validations: unknown[]
+          failed: Array<{ index: number; code: string; reason: string }>
+        }>(client, {
+          organisationId,
+          assessmentId,
+          operationId: input.operationId,
+          operationType: 'validation.bulk_create',
+          inputHash: stableInputHash(input),
+        })
+        if (idempotency.status === 'replayed' && idempotency.result) {
+          return { ...idempotency.result, replayed: true }
+        }
+      }
       for (const [index, subject] of input.subjects.entries()) {
         await client.query('SAVEPOINT bulk_validation')
         try {
@@ -2007,6 +2399,7 @@ router.post(
             subjectType: subject.subjectType ?? input.shared.subjectType,
             response: subject.response ?? input.shared.response,
           }
+          assertReviewedEvidenceDefaults(record)
           requireValidationSubjectReference(record.subjectType, record)
           await requireWorkflowReferences(organisationId, assessmentId, {
             ...record,
@@ -2077,13 +2470,25 @@ router.post(
           await client.query('ROLLBACK TO SAVEPOINT bulk_validation')
           failed.push({
             index,
+            code: itemError instanceof AppError ? itemError.code : 'validation_create_failed',
             reason: itemError instanceof AppError ? itemError.message : 'Could not create this validation record',
           })
         }
       }
+      const payload = { operationId: input.operationId, validations: created, failed }
+      if (input.operationId) {
+        await completeIdempotentOperation(client, {
+          organisationId,
+          assessmentId,
+          operationId: input.operationId,
+          operationType: 'validation.bulk_create',
+          responsePayload: payload,
+        })
+      }
+      return payload
     })
 
-    response.status(created.length ? 201 : 200).json({ validations: created, failed })
+    response.status(created.length ? 201 : 200).json(result)
   }),
 )
 
@@ -2123,6 +2528,7 @@ const updateValidationHandler = asyncHandler(async (request, response) => {
         'Participants can only update validation records they created',
       )
     }
+    assertReviewedEvidenceDefaults(input)
     const references = {
       knowledgeItemId: input.knowledgeItemId !== undefined
         ? input.knowledgeItemId
@@ -2249,6 +2655,139 @@ router.put(
     '/organisations/:organisationId/assessments/:assessmentId/validation-records/:validationId',
   ],
   updateValidationHandler,
+)
+
+router.post(
+  [
+    '/organisations/:organisationId/assessments/:assessmentId/validations/:validationId/attest',
+    '/organisations/:organisationId/assessments/:assessmentId/validation-records/:validationId/attest',
+  ],
+  asyncHandler(async (request, response) => {
+    const organisationId = uuidSchema.parse(request.params.organisationId)
+    const assessmentId = uuidSchema.parse(request.params.assessmentId)
+    const validationId = uuidSchema.parse(request.params.validationId)
+    const input = validationAttestationSchema.parse(request.body)
+    const auth = (request as AuthenticatedRequest).auth
+    const role = await requireAssessmentAccess(
+      organisationId,
+      assessmentId,
+      auth.user.id,
+      workflowWriteRoles,
+    )
+    const current = await pool.query<{
+      version: number
+      source_artifact_id: string | null
+      source_reference: string
+      evidence_type: string
+      provenance: string
+    }>(
+      `SELECT version, source_artifact_id, source_reference, evidence_type, provenance
+       FROM assessment_validation_records
+       WHERE id = $1 AND organisation_id = $2 AND assessment_id = $3
+         AND status <> 'superseded'`,
+      [validationId, organisationId, assessmentId],
+    )
+    if (!current.rowCount) {
+      throw new AppError(404, 'validation_not_found', 'Validation record not found')
+    }
+    if (current.rows[0].version !== input.expectedVersion) {
+      throw new AppError(
+        409,
+        'version_conflict',
+        'This validation record changed elsewhere. Refresh before attesting again.',
+      )
+    }
+    const nextSourceArtifactId = input.sourceArtifactId !== undefined
+      ? input.sourceArtifactId
+      : current.rows[0].source_artifact_id
+    const nextSourceReference = input.sourceReference !== undefined
+      ? input.sourceReference
+      : current.rows[0].source_reference
+    await requireSourceArtifactReference(organisationId, assessmentId, nextSourceArtifactId)
+    const nextStatus = input.status ?? (input.outcome === 'confirmed' ? 'validated' : 'open')
+    assertHumanEvidenceAttestation({
+      outcome: input.outcome,
+      status: nextStatus,
+      confidence: input.confidence,
+      provenance: current.rows[0].provenance,
+      evidenceType: current.rows[0].evidence_type,
+      sourceArtifactId: nextSourceArtifactId,
+      sourceReference: nextSourceReference,
+      rationale: input.rationale,
+    }, { userId: auth.user.id, role, source: 'human' })
+
+    const result = await withTransaction(async (client) => {
+      const updated = await client.query(
+        `UPDATE assessment_validation_records
+         SET outcome = $1, status = $2, confidence = COALESCE($3, confidence),
+             source_artifact_id = $4, source_reference = $5,
+             observed_on = COALESCE($6, observed_on),
+             version = version + 1, updated_by = $7, updated_at = now()
+         WHERE id = $8 AND organisation_id = $9 AND assessment_id = $10
+           AND version = $11
+         RETURNING ${validationSelect}`,
+        [
+          input.outcome,
+          nextStatus,
+          input.confidence ?? null,
+          nextSourceArtifactId,
+          nextSourceReference,
+          input.observedOn ?? null,
+          auth.user.id,
+          validationId,
+          organisationId,
+          assessmentId,
+          input.expectedVersion,
+        ],
+      )
+      if (!updated.rowCount) {
+        throw new AppError(
+          409,
+          'version_conflict',
+          'This validation record changed elsewhere. Refresh before attesting again.',
+        )
+      }
+      const attestation = await client.query(
+        `INSERT INTO assessment_evidence_attestations
+          (organisation_id, assessment_id, validation_id, outcome, status,
+           rationale, source_artifact_id, source_reference, attested_by)
+         VALUES ($1, $2, $3, $4, $5, $6, $7, $8, $9)
+         RETURNING id, validation_id AS "validationId", outcome, status, rationale,
+           source_artifact_id AS "sourceArtifactId", source_reference AS "sourceReference",
+           attested_by AS "attestedBy", created_at AS "createdAt"`,
+        [
+          organisationId,
+          assessmentId,
+          validationId,
+          input.outcome,
+          nextStatus,
+          input.rationale,
+          nextSourceArtifactId,
+          nextSourceReference,
+          auth.user.id,
+        ],
+      )
+      await client.query(
+        `INSERT INTO audit_events
+          (organisation_id, actor_user_id, action, entity_type, entity_id, metadata)
+         VALUES ($1, $2, 'validation.attested', 'assessment_validation', $3, $4::jsonb)`,
+        [
+          organisationId,
+          auth.user.id,
+          validationId,
+          JSON.stringify({
+            assessmentId,
+            outcome: input.outcome,
+            status: nextStatus,
+            sourceArtifactId: nextSourceArtifactId,
+            fromVersion: input.expectedVersion,
+          }),
+        ],
+      )
+      return { validation: updated.rows[0], attestation: attestation.rows[0] }
+    })
+    response.json(result)
+  }),
 )
 
 router.delete(

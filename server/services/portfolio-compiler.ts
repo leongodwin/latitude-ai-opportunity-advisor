@@ -41,6 +41,7 @@ export interface PortfolioCompilerNumericClaim {
   upperBound: number | null
   unit: string
   validationStatus: 'pending' | 'confirmed' | 'rejected'
+  version?: number
 }
 
 const confirmedValidation = (item: Pick<PortfolioCompilerValidation, 'status' | 'outcome'>) =>
@@ -77,6 +78,22 @@ function claimForField(
   ) ?? null
 }
 
+function claimQuote(claim: PortfolioCompilerNumericClaim) {
+  return `${claim.fieldPath}: ${claim.claimedValue}${claim.unit ? ` ${claim.unit}` : ''}`
+}
+
+function claimProvenance(claim: PortfolioCompilerNumericClaim) {
+  return {
+    numericClaimId: claim.id,
+    numericClaimVersion: claim.version ?? null,
+    numericClaimStatus: claim.validationStatus,
+    provisional: claim.validationStatus !== 'confirmed',
+    unit: claim.unit || null,
+    lowerBound: claim.lowerBound,
+    upperBound: claim.upperBound,
+  }
+}
+
 export function compilePortfolioFieldProposals(args: {
   opportunities: PortfolioCompilerOpportunity[]
   validations: PortfolioCompilerValidation[]
@@ -101,6 +118,8 @@ export function compilePortfolioFieldProposals(args: {
       : `Review compiled evidence-backed field updates for ${opportunity.title}.`
 
     const claimSet = args.numericClaims.filter((claim) => claim.opportunityId === opportunity.id)
+    const confirmedClaims = claimSet.filter((claim) => claim.validationStatus === 'confirmed')
+    const pendingClaims = claimSet.filter((claim) => claim.validationStatus === 'pending')
     const annualLow = claimForField(claimSet, /annual.*low/i)
     const annualBase = claimForField(claimSet, /annual.*(base|value)$/i) ?? claimForField(claimSet, /annual.*value/i)
     const annualHigh = claimForField(claimSet, /annual.*high/i)
@@ -118,6 +137,7 @@ export function compilePortfolioFieldProposals(args: {
       sourceQuote: string,
       sourceArtifactId: string | null,
       sourceValidationId: string | null,
+      provenance: Record<string, unknown> = {},
     ) => {
       proposedChanges[fieldPath] = proposedValue
       fields.push({
@@ -130,6 +150,7 @@ export function compilePortfolioFieldProposals(args: {
         provenance: {
           opportunityId: opportunity.id,
           compiled: true,
+          ...provenance,
         },
       })
     }
@@ -188,25 +209,25 @@ export function compilePortfolioFieldProposals(args: {
     }
 
     if (annualLow && annualLow.claimedValue !== opportunity.annualValueLow) {
-      addField('annualValueLow', annualLow.claimedValue, annualLow.validationStatus === 'confirmed' ? 'high' : 'medium', annualLow.fieldPath, null, null)
+      addField('annualValueLow', annualLow.claimedValue, annualLow.validationStatus === 'confirmed' ? 'high' : 'medium', claimQuote(annualLow), null, null, claimProvenance(annualLow))
     }
     if (annualBase && annualBase.claimedValue !== opportunity.annualValueBase) {
-      addField('annualValueBase', annualBase.claimedValue, annualBase.validationStatus === 'confirmed' ? 'high' : 'medium', annualBase.fieldPath, null, null)
+      addField('annualValueBase', annualBase.claimedValue, annualBase.validationStatus === 'confirmed' ? 'high' : 'medium', claimQuote(annualBase), null, null, claimProvenance(annualBase))
     }
     if (annualHigh && annualHigh.claimedValue !== opportunity.annualValueHigh) {
-      addField('annualValueHigh', annualHigh.claimedValue, annualHigh.validationStatus === 'confirmed' ? 'high' : 'medium', annualHigh.fieldPath, null, null)
+      addField('annualValueHigh', annualHigh.claimedValue, annualHigh.validationStatus === 'confirmed' ? 'high' : 'medium', claimQuote(annualHigh), null, null, claimProvenance(annualHigh))
     }
     if (investLow && investLow.claimedValue !== opportunity.investmentRequiredLow) {
-      addField('investmentRequiredLow', investLow.claimedValue, investLow.validationStatus === 'confirmed' ? 'high' : 'medium', investLow.fieldPath, null, null)
+      addField('investmentRequiredLow', investLow.claimedValue, investLow.validationStatus === 'confirmed' ? 'high' : 'medium', claimQuote(investLow), null, null, claimProvenance(investLow))
     }
     if (investBase && investBase.claimedValue !== opportunity.investmentRequiredBase) {
-      addField('investmentRequiredBase', investBase.claimedValue, investBase.validationStatus === 'confirmed' ? 'high' : 'medium', investBase.fieldPath, null, null)
+      addField('investmentRequiredBase', investBase.claimedValue, investBase.validationStatus === 'confirmed' ? 'high' : 'medium', claimQuote(investBase), null, null, claimProvenance(investBase))
     }
     if (investHigh && investHigh.claimedValue !== opportunity.investmentRequiredHigh) {
-      addField('investmentRequiredHigh', investHigh.claimedValue, investHigh.validationStatus === 'confirmed' ? 'high' : 'medium', investHigh.fieldPath, null, null)
+      addField('investmentRequiredHigh', investHigh.claimedValue, investHigh.validationStatus === 'confirmed' ? 'high' : 'medium', claimQuote(investHigh), null, null, claimProvenance(investHigh))
     }
     if (hours && hours.claimedValue !== opportunity.annualHoursSaved) {
-      addField('annualHoursSaved', hours.claimedValue, hours.validationStatus === 'confirmed' ? 'high' : 'medium', hours.fieldPath, null, null)
+      addField('annualHoursSaved', hours.claimedValue, hours.validationStatus === 'confirmed' ? 'high' : 'medium', claimQuote(hours), null, null, claimProvenance(hours))
     }
 
     const proposedPayback = paybackMonths(
@@ -221,6 +242,10 @@ export function compilePortfolioFieldProposals(args: {
         'Derived from compiled annual value base and investment base signals.',
         null,
         null,
+        {
+          derivedFromNumericClaimIds: [annualBase?.id, investBase?.id].filter(Boolean),
+          provisional: annualBase?.validationStatus !== 'confirmed' || investBase?.validationStatus !== 'confirmed',
+        },
       )
     }
 
@@ -249,6 +274,21 @@ export function compilePortfolioFieldProposals(args: {
       metadata: {
         linkedEvidenceCount: linkedValidations.length,
         confirmedEvidenceCount: confirmed.length,
+        confirmedNumericClaimCount: confirmedClaims.length,
+        provisionalNumericClaimCount: pendingClaims.length,
+        inputSeparation: {
+          confirmedBacked: confirmed.map((validation) => validation.id),
+          provisionalClaims: pendingClaims.map((claim) => claim.id),
+        },
+        hypotheses: confirmed.length || confirmedClaims.length
+          ? []
+          : ['No confirmed source-backed inputs are available yet; proposed changes are limited to review questions and provisional scenario fields.'],
+      },
+      group: {
+        key: `case:${opportunity.id}`,
+        role: 'portfolio',
+        strategy: 'single',
+        companionKey: `portfolio:${opportunity.id}`,
       },
       fields,
     })

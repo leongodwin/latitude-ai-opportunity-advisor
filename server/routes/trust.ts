@@ -43,6 +43,7 @@ const governanceSchema = z.object({
   opportunityId: uuid.nullable().optional(),
   decision: z.enum(['approve', 'validate', 'defer', 'reject']),
   rationale: z.string().trim().max(4000).default(''),
+  expectedVersion: z.number().int().positive().optional(),
 })
 const preparationTaskSchema = z.object({
   task: z.string().trim().min(1).max(500),
@@ -427,9 +428,15 @@ router.post('/organisations/:organisationId/assessments/:assessmentId/governance
         gate_snapshot AS "gateSnapshot", decided_by AS "decidedBy", created_at AS "createdAt"`,
       [org, assessment, input.opportunityId ?? null, input.decision, input.rationale, JSON.stringify(readiness), auth.user.id])
     if (input.opportunityId && ['approve', 'reject'].includes(input.decision)) {
-      await client.query(`UPDATE assessment_opportunities SET status=$1, version=version+1, updated_by=$2, updated_at=now()
-        WHERE id=$3 AND organisation_id=$4 AND assessment_id=$5`,
-        [input.decision === 'approve' ? 'approved' : 'rejected', auth.user.id, input.opportunityId, org, assessment])
+      if (!input.expectedVersion) {
+        throw new AppError(400, 'expected_version_required', 'Approving or rejecting an opportunity requires its expected version.')
+      }
+      const updated = await client.query(`UPDATE assessment_opportunities SET status=$1, version=version+1, updated_by=$2, updated_at=now()
+        WHERE id=$3 AND organisation_id=$4 AND assessment_id=$5 AND version=$6`,
+        [input.decision === 'approve' ? 'approved' : 'rejected', auth.user.id, input.opportunityId, org, assessment, input.expectedVersion])
+      if (!updated.rowCount) {
+        throw new AppError(409, 'version_conflict', 'This opportunity changed elsewhere. Refresh before recording the governance decision.')
+      }
     }
     await client.query(`INSERT INTO audit_events
       (organisation_id, actor_user_id, action, entity_type, entity_id, metadata)

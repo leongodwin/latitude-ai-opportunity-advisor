@@ -800,7 +800,10 @@ async function applyAcceptedProposal(
   userId: string,
 ) {
   let existingRunId: string | null = null
+<<<<<<< HEAD
   let applicationStarted = false
+=======
+>>>>>>> d5235f8e19bb0abb6ec0fc07d535073eb28c1c2d
   try {
     const applied = await withTransaction(async (client) => {
       const proposal = await loadProposal(client, proposalId, organisationId, assessmentId, true)
@@ -811,6 +814,7 @@ async function applyAcceptedProposal(
       if (proposal.reviewStatus !== 'accepted') {
         throw new AppError(409, 'proposal_not_accepted', 'Only accepted proposals can be applied.')
       }
+<<<<<<< HEAD
       const supportedKinds = new Set([
         'launch_blueprint_discovery',
         'launch_blueprint_process_pack',
@@ -827,6 +831,8 @@ async function applyAcceptedProposal(
         throw new AppError(400, 'unsupported_proposal', `Unsupported accelerator proposal kind: ${proposal.kind}`)
       }
       applicationStarted = true
+=======
+>>>>>>> d5235f8e19bb0abb6ec0fc07d535073eb28c1c2d
       const appliedEntity =
         proposal.kind === 'launch_blueprint_discovery'
           ? {
@@ -865,7 +871,13 @@ async function applyAcceptedProposal(
                           : proposal.kind === 'opportunity_pack'
                             ? await applyOpportunityProposal(client, organisationId, assessmentId, proposal, userId)
                             : null
+<<<<<<< HEAD
       if (!appliedEntity) throw new AppError(500, 'proposal_application_failed', 'Proposal application produced no target record.')
+=======
+      if (!appliedEntity) {
+        throw new AppError(400, 'unsupported_proposal', `Unsupported accelerator proposal kind: ${proposal.kind}`)
+      }
+>>>>>>> d5235f8e19bb0abb6ec0fc07d535073eb28c1c2d
       await client.query(
         `UPDATE accelerator_proposals
          SET application_status = 'applied',
@@ -897,7 +909,11 @@ async function applyAcceptedProposal(
     return applied
   } catch (error) {
     const runId = existingRunId
+<<<<<<< HEAD
     if (runId && applicationStarted) {
+=======
+    if (runId) {
+>>>>>>> d5235f8e19bb0abb6ec0fc07d535073eb28c1c2d
       await withTransaction(async (client) => {
         await client.query(
           `UPDATE accelerator_proposals

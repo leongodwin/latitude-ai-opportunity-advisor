@@ -1,4 +1,4 @@
-import { Component, useEffect, useMemo, useState, type ErrorInfo, type ReactNode } from 'react'
+import { Component, Suspense, lazy, useEffect, useMemo, useState, type ErrorInfo, type ReactNode } from 'react'
 import {
   ArrowRight,
   ArrowUpRight,
@@ -30,8 +30,7 @@ import {
   X,
 } from 'lucide-react'
 import { useAuth } from './auth/authContext'
-import { ApiError, apiRequest } from './lib/api'
-import { SharedReports } from './platform/SharedReports'
+import { ApiError, apiRequest, type RequestActivitySnapshot } from './lib/api'
 
 interface ReportErrorBoundaryState {
   error: Error | null
@@ -61,20 +60,8 @@ class ReportErrorBoundary extends Component<{ children: ReactNode }, ReportError
     return this.props.children
   }
 }
-import { SharedWorkbench } from './platform/SharedWorkbench'
-import { DecisionRoom } from './platform/DecisionRoom'
-import type { SharedAssessment } from './platform/types'
-import { GuidedDiscovery } from './platform/GuidedDiscovery'
-import {
-  ProductionOpportunitiesStage,
-  ProductionProcessStage,
-  ProductionRoadmapStage,
-  ProductionValueStage,
-} from './platform/ProductionStages'
-import {
-  WorkspaceAdmin,
-  type AdminTab,
-} from './platform/WorkspaceAdmin'
+import type { ActiveAssessmentContext, MembershipRole, SharedAssessment, WorkflowCapabilities } from './platform/types'
+import type { AdminTab } from './platform/WorkspaceAdmin'
 import {
   clients,
   functionAreas,
@@ -92,6 +79,34 @@ import {
   weightedConfidence,
 } from './lib/scoring'
 import type { Activity, Opportunity, ViewId } from './types'
+
+const SharedReports = lazy(() =>
+  import('./platform/SharedReports').then((module) => ({ default: module.SharedReports })),
+)
+const SharedWorkbench = lazy(() =>
+  import('./platform/SharedWorkbench').then((module) => ({ default: module.SharedWorkbench })),
+)
+const DecisionRoom = lazy(() =>
+  import('./platform/DecisionRoom').then((module) => ({ default: module.DecisionRoom })),
+)
+const GuidedDiscovery = lazy(() =>
+  import('./platform/GuidedDiscovery').then((module) => ({ default: module.GuidedDiscovery })),
+)
+const WorkspaceAdmin = lazy(() =>
+  import('./platform/WorkspaceAdmin').then((module) => ({ default: module.WorkspaceAdmin })),
+)
+const ProductionProcessStage = lazy(() =>
+  import('./platform/ProductionStages').then((module) => ({ default: module.ProductionProcessStage })),
+)
+const ProductionOpportunitiesStage = lazy(() =>
+  import('./platform/ProductionStages').then((module) => ({ default: module.ProductionOpportunitiesStage })),
+)
+const ProductionValueStage = lazy(() =>
+  import('./platform/ProductionStages').then((module) => ({ default: module.ProductionValueStage })),
+)
+const ProductionRoadmapStage = lazy(() =>
+  import('./platform/ProductionStages').then((module) => ({ default: module.ProductionRoadmapStage })),
+)
 
 const navItems: Array<{
   id: ViewId
@@ -119,21 +134,90 @@ const assessmentSteps = [
   'Roadmap',
 ]
 
-const flightPathStages: Array<{ id: ViewId; label: string; step: number; nextAction: string }> = [
-  { id: 'assessment', label: 'Discovery', step: 1, nextAction: 'Proceed to Process Evidence' },
-  { id: 'process', label: 'Process & Evidence', step: 2, nextAction: 'Proceed to Opportunities' },
-  { id: 'portfolio', label: 'Opportunities', step: 3, nextAction: 'Proceed to Decision Room' },
-  { id: 'decision', label: 'Decision Room', step: 4, nextAction: 'Proceed to Executive Report' },
-  { id: 'report', label: 'Executive Report', step: 5, nextAction: 'Finalise & Export' },
+const flightPathStages: Array<{ id: ViewId; label: string; key: string; step: number; nextAction: string }> = [
+  { id: 'assessment', label: 'Discovery', key: 'discovery', step: 1, nextAction: 'Proceed to Process Evidence' },
+  { id: 'process', label: 'Process & Evidence', key: 'process', step: 2, nextAction: 'Proceed to Opportunities' },
+  { id: 'portfolio', label: 'Opportunities', key: 'opportunities', step: 3, nextAction: 'Proceed to Value' },
+  { id: 'value', label: 'Value', key: 'value', step: 4, nextAction: 'Proceed to Roadmap' },
+  { id: 'roadmap', label: 'Roadmap', key: 'roadmap', step: 5, nextAction: 'Proceed to Decision Room' },
+  { id: 'decision', label: 'Decision Room', key: 'decision', step: 6, nextAction: 'Proceed to Executive Report' },
+  { id: 'report', label: 'Executive Report', key: 'report', step: 7, nextAction: 'Review publication snapshot' },
 ]
+
+function buildCapabilities(
+  role: MembershipRole | undefined,
+  flags?: { workflowWorkbench?: boolean; analytics?: boolean },
+): WorkflowCapabilities {
+  const canAdmin = role === 'owner' || role === 'admin'
+  const canConsult = canAdmin || role === 'consultant'
+  const canContribute = canConsult || role === 'participant'
+  return {
+    canManageWorkspace: canAdmin,
+    canEditAssessment: canConsult,
+    canContributeEvidence: canContribute,
+    canReviewProposals: canConsult,
+    canRecordGovernance: canConsult,
+    canGenerateReports: canConsult,
+    canUseWorkflowWorkbench: Boolean(flags?.workflowWorkbench),
+    analyticsEnabled: Boolean(flags?.analytics),
+  }
+}
+
+function isWorkflowFlagEnabled(context: unknown, key: string) {
+  return Boolean(
+    context &&
+      typeof context === 'object' &&
+      key in context &&
+      (context as Record<string, unknown>)[key] === true,
+  )
+}
+
+function useRequestActivity() {
+  const [activity, setActivity] = useState<RequestActivitySnapshot>({
+    status: 'idle',
+    pending: 0,
+    lastSavedAt: null,
+    lastError: null,
+  })
+
+  useEffect(() => {
+    const listener = (event: Event) => {
+      setActivity((event as CustomEvent<RequestActivitySnapshot>).detail)
+    }
+    window.addEventListener('latitude:request-activity', listener)
+    return () => window.removeEventListener('latitude:request-activity', listener)
+  }, [])
+
+  return activity
+}
+
+function LazyStage({ children }: { children: ReactNode }) {
+  return (
+    <Suspense
+      fallback={
+        <div className="production-stage-notice" aria-live="polite">
+          <Sparkles size={23} aria-hidden="true" />
+          <div>
+            <h2>Loading workflow surface</h2>
+            <p>Preparing the scoped assessment workspace.</p>
+          </div>
+        </div>
+      }
+    >
+      {children}
+    </Suspense>
+  )
+}
 
 function AssessmentFlightPath({
   currentView,
   assessmentName,
+  progressBreakdown,
   onNavigate,
 }: {
   currentView: ViewId
   assessmentName: string
+  progressBreakdown?: Record<string, number>
   onNavigate: (view: ViewId) => void
 }) {
   const currentIndex = flightPathStages.findIndex((s) => s.id === currentView)
@@ -152,7 +236,8 @@ function AssessmentFlightPath({
       <div className="flight-path-steps">
         {flightPathStages.map((stage, idx) => {
           const isActive = idx === currentIndex
-          const isCompleted = idx < currentIndex
+          const completion = Math.round(progressBreakdown?.[stage.key] ?? 0)
+          const isCompleted = completion >= 100
           return (
             <button
               key={stage.id}
@@ -162,6 +247,7 @@ function AssessmentFlightPath({
             >
               <span className="step-num">{isCompleted ? <Check size={12} /> : stage.step}</span>
               <span className="step-text">{stage.label}</span>
+              {progressBreakdown && <em>{completion}%</em>}
             </button>
           )
         })}
@@ -206,6 +292,10 @@ function App() {
     )
   const [selectedOrganisationId, setSelectedOrganisationId] =
     usePersistentState<string | null>('latitude-selected-organisation', null)
+  const [workflowSettingsFlags, setWorkflowSettingsFlags] = useState({
+    workflowPilot: false,
+    analytics: false,
+  })
   const primaryOrganisation =
     session.organisations.find(
       (organisation) => organisation.id === selectedOrganisationId,
@@ -216,6 +306,38 @@ function App() {
     selectedAssessment?.organisationId === primaryOrganisation.id
       ? selectedAssessment
       : null
+  const organisationWorkflowContext =
+    (primaryOrganisation as typeof primaryOrganisation & {
+      workflowContext?: unknown
+      settings?: unknown
+      featureFlags?: unknown
+    })?.workflowContext ??
+    (primaryOrganisation as typeof primaryOrganisation & { settings?: unknown })?.settings ??
+    (primaryOrganisation as typeof primaryOrganisation & { featureFlags?: unknown })?.featureFlags
+  const capabilities = useMemo(
+    () =>
+      buildCapabilities(primaryOrganisation?.role, {
+        workflowWorkbench: isWorkflowFlagEnabled(
+          organisationWorkflowContext,
+          'latitudeWorkflowWorkbench',
+        ) || isWorkflowFlagEnabled(organisationWorkflowContext, 'localWorkflowPilotEnabled') || workflowSettingsFlags.workflowPilot,
+        analytics: isWorkflowFlagEnabled(
+          organisationWorkflowContext,
+          'workflowAnalyticsEnabled',
+        ) || isWorkflowFlagEnabled(organisationWorkflowContext, 'enabled') || workflowSettingsFlags.analytics,
+      }),
+    [organisationWorkflowContext, primaryOrganisation?.role, workflowSettingsFlags.analytics, workflowSettingsFlags.workflowPilot],
+  )
+  const activeContext = useMemo<ActiveAssessmentContext | null>(() => {
+    if (!primaryOrganisation) return null
+    return {
+      organisation: primaryOrganisation,
+      assessment: activeAssessment,
+      capabilities,
+      scopeKey: `${primaryOrganisation.id}:${activeAssessment?.id ?? 'no-assessment'}`,
+    }
+  }, [activeAssessment, capabilities, primaryOrganisation])
+  const requestActivity = useRequestActivity()
 
   useEffect(() => {
     if (
@@ -226,6 +348,32 @@ function App() {
       setSelectedOrganisationId(primaryOrganisation.id)
     }
   }, [mode, primaryOrganisation, selectedOrganisationId, setSelectedOrganisationId])
+
+  useEffect(() => {
+    if (mode !== 'authenticated' || !primaryOrganisation) {
+      window.queueMicrotask(() => setWorkflowSettingsFlags({ workflowPilot: false, analytics: false }))
+      return
+    }
+    let cancelled = false
+    void apiRequest<{
+      settings: { enabled?: boolean; localWorkflowPilotEnabled?: boolean }
+      consent?: { granted?: boolean }
+    }>(`/api/organisations/${primaryOrganisation.id}/telemetry/settings`)
+      .then((result) => {
+        if (!cancelled) {
+          setWorkflowSettingsFlags({
+            workflowPilot: Boolean(result.settings.localWorkflowPilotEnabled),
+            analytics: Boolean(result.settings.enabled && result.consent?.granted),
+          })
+        }
+      })
+      .catch(() => {
+        if (!cancelled) setWorkflowSettingsFlags({ workflowPilot: false, analytics: false })
+      })
+    return () => {
+      cancelled = true
+    }
+  }, [mode, primaryOrganisation])
 
   useEffect(() => {
     if (mode !== 'authenticated' || !primaryOrganisation) {
@@ -270,7 +418,7 @@ function App() {
   ])
 
   const navigate = (nextView: ViewId) => {
-    if (nextView === 'admin') setAdminTab('knowledge')
+    if (nextView === 'admin') setAdminTab('profile')
     setView(nextView)
     setMobileNavOpen(false)
     window.scrollTo({ top: 0, behavior: 'smooth' })
@@ -313,11 +461,14 @@ function App() {
             onOpenMenu={() => setMobileNavOpen(true)}
             onNotify={notify}
             onNavigate={navigate}
+            requestActivity={requestActivity}
+            activeAssessment={activeAssessment}
           />
-          {activeAssessment && ['assessment', 'process', 'portfolio', 'decision', 'report'].includes(view) && (
+          {activeAssessment && ['assessment', 'process', 'portfolio', 'value', 'roadmap', 'decision', 'report'].includes(view) && (
             <AssessmentFlightPath
               currentView={view}
               assessmentName={activeAssessment.name}
+              progressBreakdown={activeAssessment.progressBreakdown}
               onNavigate={navigate}
             />
           )}
@@ -327,6 +478,7 @@ function App() {
               onNotify={notify}
               selectedAssessment={activeAssessment}
               onSelectAssessment={setSelectedAssessment}
+              activeContext={activeContext}
             />
           )}
           {view === 'assessment' && (
@@ -342,19 +494,22 @@ function App() {
                 onNavigate={navigate}
                 onManageAccess={() => navigateToAdmin('access')}
                 sharedAssessment={activeAssessment}
+                activeContext={activeContext}
               />
             )
           )}
           {view === 'process' &&
             (mode === 'authenticated' && primaryOrganisation && activeAssessment ? (
-              <ProductionProcessStage
-                organisationId={primaryOrganisation.id}
-                assessment={activeAssessment}
-                onNavigate={navigate}
-                canEdit={['owner', 'admin', 'consultant'].includes(primaryOrganisation.role)}
-                canContribute={primaryOrganisation.role !== 'viewer'}
-                onNotify={notify}
-              />
+              <LazyStage>
+                <ProductionProcessStage
+                  organisationId={primaryOrganisation.id}
+                  assessment={activeAssessment}
+                  onNavigate={navigate}
+                  canEdit={capabilities.canEditAssessment}
+                  canContribute={capabilities.canContributeEvidence}
+                  onNotify={notify}
+                />
+              </LazyStage>
             ) : mode === 'authenticated' ? (
               <ProductionStageNotice
                 title="No assessment selected"
@@ -367,19 +522,22 @@ function App() {
                 onNavigate={navigate}
                 onManageAccess={() => navigateToAdmin('access')}
                 sharedAssessment={activeAssessment}
+                activeContext={activeContext}
               />
             ))}
           {view === 'portfolio' && (
             mode === 'demo' ? (
               <Portfolio onNavigate={navigate} />
             ) : primaryOrganisation && activeAssessment ? (
-              <ProductionOpportunitiesStage
-                organisationId={primaryOrganisation.id}
-                assessment={activeAssessment}
-                onNavigate={navigate}
-                canEdit={['owner', 'admin', 'consultant'].includes(primaryOrganisation.role)}
-                onNotify={notify}
-              />
+              <LazyStage>
+                <ProductionOpportunitiesStage
+                  organisationId={primaryOrganisation.id}
+                  assessment={activeAssessment}
+                  onNavigate={navigate}
+                  canEdit={capabilities.canEditAssessment}
+                  onNotify={notify}
+                />
+              </LazyStage>
             ) : (
               <ProductionStageNotice
                 title="No assessment selected"
@@ -391,11 +549,14 @@ function App() {
           )}
           {view === 'decision' &&
             (mode === 'authenticated' && primaryOrganisation && activeAssessment ? (
-              <DecisionRoom
-                organisationId={primaryOrganisation.id}
-                assessment={activeAssessment}
-                onNavigate={navigate}
-              />
+              <LazyStage>
+                <DecisionRoom
+                  organisationId={primaryOrganisation.id}
+                  assessment={activeAssessment}
+                  onNavigate={navigate}
+                  capabilities={capabilities}
+                />
+              </LazyStage>
             ) : mode === 'authenticated' ? (
               <ProductionStageNotice
                 title="No assessment selected"
@@ -408,12 +569,14 @@ function App() {
             ))}
           {view === 'value' &&
             (mode === 'authenticated' && primaryOrganisation && activeAssessment ? (
-              <ProductionValueStage
-                organisationId={primaryOrganisation.id}
-                assessment={activeAssessment}
-                onNavigate={navigate}
-                canEdit={['owner', 'admin', 'consultant'].includes(primaryOrganisation.role)}
-              />
+              <LazyStage>
+                <ProductionValueStage
+                  organisationId={primaryOrganisation.id}
+                  assessment={activeAssessment}
+                  onNavigate={navigate}
+                  canEdit={capabilities.canEditAssessment}
+                />
+              </LazyStage>
             ) : mode === 'authenticated' ? (
               <ProductionStageNotice
                 title="No assessment selected"
@@ -428,12 +591,14 @@ function App() {
             (mode === 'demo' ? (
               <Roadmap onNavigate={navigate} />
             ) : primaryOrganisation && activeAssessment ? (
-              <ProductionRoadmapStage
-                organisationId={primaryOrganisation.id}
-                assessment={activeAssessment}
-                onNavigate={navigate}
-                canEdit={['owner', 'admin', 'consultant'].includes(primaryOrganisation.role)}
-              />
+              <LazyStage>
+                <ProductionRoadmapStage
+                  organisationId={primaryOrganisation.id}
+                  assessment={activeAssessment}
+                  onNavigate={navigate}
+                  canEdit={capabilities.canEditAssessment}
+                />
+              </LazyStage>
             ) : (
               <ProductionStageNotice
                 title="No assessment selected"
@@ -446,18 +611,18 @@ function App() {
             (mode === 'authenticated' &&
             primaryOrganisation &&
             activeAssessment ? (
-              <ReportErrorBoundary>
-                <SharedReports
-                  key={activeAssessment.id}
-                  organisationId={primaryOrganisation.id}
-                  organisationName={primaryOrganisation.name}
-                  assessment={activeAssessment}
-                  canGenerate={['owner', 'admin', 'consultant'].includes(
-                    primaryOrganisation.role,
-                  )}
-                  onNotify={notify}
-                />
-              </ReportErrorBoundary>
+              <LazyStage>
+                <ReportErrorBoundary>
+                  <SharedReports
+                    key={activeAssessment.id}
+                    organisationId={primaryOrganisation.id}
+                    organisationName={primaryOrganisation.name}
+                    assessment={activeAssessment}
+                    canGenerate={capabilities.canGenerateReports}
+                    onNotify={notify}
+                  />
+                </ReportErrorBoundary>
+              </LazyStage>
             ) : mode === 'authenticated' ? (
               <ProductionStageNotice
                 title="No assessment selected"
@@ -470,20 +635,23 @@ function App() {
             ))}
           {view === 'admin' &&
             (mode === 'authenticated' && primaryOrganisation ? (
-              <WorkspaceAdmin
-                organisationId={primaryOrganisation.id}
-                organisationName={primaryOrganisation.name}
-                role={primaryOrganisation.role}
-                currentUserId={session.user.id}
-                onNotify={notify}
-                initialTab={adminTab}
-              />
+              <LazyStage>
+                <WorkspaceAdmin
+                  organisationId={primaryOrganisation.id}
+                  organisationName={primaryOrganisation.name}
+                  role={primaryOrganisation.role}
+                  currentUserId={session.user.id}
+                  onNotify={notify}
+                  initialTab={adminTab}
+                />
+              </LazyStage>
             ) : (
               <Dashboard
                 onNavigate={navigate}
                 onNotify={notify}
                 selectedAssessment={activeAssessment}
                 onSelectAssessment={setSelectedAssessment}
+                activeContext={activeContext}
               />
             ))}
         </main>
@@ -518,7 +686,10 @@ function Sidebar({
   onSelectOrganisation,
 }: SidebarProps) {
   const { mode, session, signOut } = useAuth()
-  const primaryOrganisation = session.organisations[0]
+  const primaryOrganisation =
+    session.organisations.find(
+      (organisation) => organisation.id === selectedOrganisationId,
+    ) ?? session.organisations[0]
   const initials = session.user.displayName
     .split(/\s+/)
     .map((part) => part[0])
@@ -655,27 +826,51 @@ interface TopbarProps {
   onOpenMenu: () => void
   onNotify: (message: string) => void
   onNavigate: (view: ViewId) => void
+  requestActivity: RequestActivitySnapshot
+  activeAssessment: SharedAssessment | null
 }
 
-function Topbar({ onOpenMenu, onNotify, onNavigate }: TopbarProps) {
+function Topbar({
+  onOpenMenu,
+  onNotify,
+  onNavigate,
+  requestActivity,
+  activeAssessment,
+}: TopbarProps) {
   const [query, setQuery] = useState('')
+  const [paletteOpen, setPaletteOpen] = useState(false)
+  const searchResults = useMemo(() => {
+    const clean = query.trim().toLowerCase()
+    if (!clean) return []
+    return navItems
+      .filter((item) => item.label.toLowerCase().includes(clean) || item.id.includes(clean))
+      .slice(0, 5)
+  }, [query])
+  const statusCopy =
+    requestActivity.status === 'dirty'
+      ? 'Unsaved draft'
+      : requestActivity.status === 'saving'
+        ? 'Saving changes'
+        : requestActivity.status === 'saved'
+          ? 'Saved'
+          : requestActivity.status === 'conflict'
+            ? 'Conflict'
+            : requestActivity.status === 'failed'
+              ? 'Save failed'
+              : activeAssessment
+                ? `Assessment v${activeAssessment.version}`
+                : 'No active assessment'
 
   const runSearch = (event: React.FormEvent) => {
     event.preventDefault()
     if (!query.trim()) return
-    const nextView: ViewId = /report|executive/i.test(query)
-      ? 'report'
-      : /roadmap|initiative|quarter/i.test(query)
-        ? 'roadmap'
-        : /opportunit|score/i.test(query)
-          ? 'portfolio'
-          : /value|benefit/i.test(query)
-            ? 'value'
-            : /process|activity/i.test(query)
-              ? 'process'
-          : 'assessment'
-    onNavigate(nextView)
-    onNotify(`Showing the closest results for “${query.trim()}”`)
+    if (searchResults[0]) {
+      onNavigate(searchResults[0].id)
+      setPaletteOpen(false)
+      setQuery('')
+      return
+    }
+    setPaletteOpen(true)
   }
 
   return (
@@ -693,24 +888,53 @@ function Topbar({ onOpenMenu, onNotify, onNavigate }: TopbarProps) {
           aria-label="Search clients, processes and opportunities"
           placeholder="Search clients, processes, opportunities..."
           value={query}
-          onChange={(event) => setQuery(event.target.value)}
+          onChange={(event) => {
+            setQuery(event.target.value)
+            setPaletteOpen(Boolean(event.target.value.trim()))
+          }}
+          onFocus={() => setPaletteOpen(Boolean(query.trim()))}
         />
         <kbd>⌘ K</kbd>
+        {paletteOpen && (
+          <div className="command-results" role="listbox">
+            {searchResults.length ? searchResults.map((item) => {
+              const Icon = item.icon
+              return (
+                <button
+                  key={item.id}
+                  type="button"
+                  role="option"
+                  onMouseDown={(event) => event.preventDefault()}
+                  onClick={() => {
+                    onNavigate(item.id)
+                    setQuery('')
+                    setPaletteOpen(false)
+                  }}
+                >
+                  <Icon size={15} />
+                  <span>{item.label}</span>
+                </button>
+              )
+            }) : (
+              <p>No matching workspace route. Search currently covers navigation only.</p>
+            )}
+          </div>
+        )}
       </form>
       <div className="topbar-actions">
-        <span className="synced-mark">
+        <span className={`synced-mark ${requestActivity.status}`}>
           <i />
-          All changes saved
+          {statusCopy}
         </span>
         <button
           className="icon-button notification-button"
-          onClick={() => onNotify('No new notifications')}
+          onClick={() => onNotify('Notifications are not configured for this workspace yet. Use the work queue for current actions.')}
           aria-label="Notifications"
         >
           <Bell size={18} />
           <span />
         </button>
-        <button className="help-button" onClick={() => onNotify('Help centre opened')}>
+        <button className="help-button" onClick={() => onNotify('Help is in the assessment guide; contextual help links are not configured yet.')}>
           ?
         </button>
       </div>
@@ -760,6 +984,7 @@ interface DashboardProps {
   onNotify: (message: string) => void
   selectedAssessment: SharedAssessment | null
   onSelectAssessment: (assessment: SharedAssessment) => void
+  activeContext: ActiveAssessmentContext | null
 }
 
 function Dashboard({
@@ -767,9 +992,10 @@ function Dashboard({
   onNotify,
   selectedAssessment,
   onSelectAssessment,
+  activeContext,
 }: DashboardProps) {
   const { mode, session } = useAuth()
-  const primaryOrganisation = session.organisations[0]
+  const primaryOrganisation = activeContext?.organisation ?? session.organisations[0]
   const [sharedAssessments, setSharedAssessments] =
     useState<SharedAssessment[]>([])
   const [sharedLoading, setSharedLoading] = useState(mode === 'authenticated')
@@ -779,6 +1005,10 @@ function Dashboard({
   const [newAssessmentDepth, setNewAssessmentDepth] = useState<
     'rapid' | 'standard' | 'deep'
   >('standard')
+  const [newAssessmentBrief, setNewAssessmentBrief] = useState('')
+  const [newAssessmentDecision, setNewAssessmentDecision] = useState('')
+  const [newAssessmentOutcomes, setNewAssessmentOutcomes] = useState('')
+  const [newAssessmentExclusions, setNewAssessmentExclusions] = useState('')
   const canCreateAssessment =
     mode === 'demo' ||
     ['owner', 'admin', 'consultant'].includes(primaryOrganisation?.role ?? '')
@@ -841,12 +1071,21 @@ function Dashboard({
         body: JSON.stringify({
           name: newAssessmentName,
           depth: newAssessmentDepth,
+          brief: newAssessmentBrief.trim() || undefined,
+          intendedDecision: newAssessmentDecision.trim() || undefined,
+          targetOutcomes: newAssessmentOutcomes.split('\n').map((item) => item.trim()).filter(Boolean),
+          scopeExclusions: newAssessmentExclusions.split('\n').map((item) => item.trim()).filter(Boolean),
+          processGranularity: newAssessmentDepth,
         }),
       })
       setSharedAssessments((current) => [result.assessment, ...current])
       onSelectAssessment(result.assessment)
       setCreating(false)
       setNewAssessmentName('')
+      setNewAssessmentBrief('')
+      setNewAssessmentDecision('')
+      setNewAssessmentOutcomes('')
+      setNewAssessmentExclusions('')
       onNotify('Shared assessment created')
       onNavigate('assessment')
     } catch (error) {
@@ -941,6 +1180,44 @@ function Dashboard({
                   <option value="deep">Deep · Consultancy engagement</option>
                 </select>
               </label>
+              <label>
+                Brief
+                <textarea
+                  value={newAssessmentBrief}
+                  onChange={(event) => setNewAssessmentBrief(event.target.value)}
+                  placeholder="What is being assessed, and why now?"
+                  rows={3}
+                />
+              </label>
+              <label>
+                Intended decision
+                <input
+                  value={newAssessmentDecision}
+                  onChange={(event) => setNewAssessmentDecision(event.target.value)}
+                  placeholder="e.g. Decide whether to fund two 90-day pilots"
+                  maxLength={240}
+                />
+              </label>
+              <div className="production-form-grid">
+                <label>
+                  Target outcomes
+                  <textarea
+                    value={newAssessmentOutcomes}
+                    onChange={(event) => setNewAssessmentOutcomes(event.target.value)}
+                    placeholder="One outcome per line"
+                    rows={3}
+                  />
+                </label>
+                <label>
+                  Scope exclusions
+                  <textarea
+                    value={newAssessmentExclusions}
+                    onChange={(event) => setNewAssessmentExclusions(event.target.value)}
+                    placeholder="One exclusion per line"
+                    rows={3}
+                  />
+                </label>
+              </div>
               <button
                 className="primary-button"
                 type="submit"
@@ -1432,40 +1709,42 @@ interface AssessmentProps {
   onNavigate: (view: ViewId) => void
   onManageAccess: () => void
   sharedAssessment: SharedAssessment | null
+  activeContext: ActiveAssessmentContext | null
 }
 
 function Assessment({
   onNavigate,
   onManageAccess,
   sharedAssessment,
+  activeContext,
 }: AssessmentProps) {
   const { mode, session } = useAuth()
-  const primaryOrganisation = session.organisations[0]
+  const primaryOrganisation = activeContext?.organisation ?? session.organisations[0]
   const canEditAssessment =
     mode === 'demo' ||
-    ['owner', 'admin', 'consultant'].includes(primaryOrganisation?.role ?? '')
+    Boolean(activeContext?.capabilities.canEditAssessment)
   const canManageAccess =
     mode === 'authenticated' &&
     ['owner', 'admin'].includes(primaryOrganisation?.role ?? '')
   const [activities, setActivities] = usePersistentState<Activity[]>(
-    'latitude-invoice-activities',
+    `latitude-invoice-activities:${activeContext?.scopeKey ?? 'demo'}`,
     invoiceActivities,
   )
   const [selectedFunction, setSelectedFunction] = useState('finance')
   const [customFunctions, setCustomFunctions] = usePersistentState<string[]>(
-    'latitude-custom-functions',
+    `latitude-custom-functions:${activeContext?.scopeKey ?? 'demo'}`,
     [],
   )
   const [response, setResponse] = usePersistentState(
-    'latitude-exception-response',
+    `latitude-exception-response:${activeContext?.scopeKey ?? 'demo'}`,
     '',
   )
   const [questionResolved, setQuestionResolved] = usePersistentState(
-    'latitude-exception-resolved',
+    `latitude-exception-resolved:${activeContext?.scopeKey ?? 'demo'}`,
     false,
   )
   const [evidenceName, setEvidenceName] = usePersistentState<string | null>(
-    'latitude-evidence-name',
+    `latitude-evidence-name:${activeContext?.scopeKey ?? 'demo'}`,
     null,
   )
   const [libraryOpen, setLibraryOpen] = useState(false)
@@ -1798,15 +2077,17 @@ function Assessment({
       {mode === 'authenticated' &&
         primaryOrganisation &&
         sharedAssessment && (
-          <SharedWorkbench
-            organisationId={primaryOrganisation.id}
-            assessment={sharedAssessment}
-            userId={session.user.id}
-            canContribute={primaryOrganisation.role !== 'viewer'}
-            canResolveAll={['owner', 'admin', 'consultant'].includes(
-              primaryOrganisation.role,
-            )}
-          />
+          <LazyStage>
+            <SharedWorkbench
+              organisationId={primaryOrganisation.id}
+              assessment={sharedAssessment}
+              userId={session.user.id}
+              canContribute={activeContext?.capabilities.canContributeEvidence ?? primaryOrganisation.role !== 'viewer'}
+              canResolveAll={activeContext?.capabilities.canEditAssessment ?? ['owner', 'admin', 'consultant'].includes(
+                primaryOrganisation.role,
+              )}
+            />
+          </LazyStage>
         )}
     </div>
   )
@@ -1866,11 +2147,13 @@ function ProductionAssessmentOverview({
           Edit organisation library
         </button>
       </section>
-      <GuidedDiscovery
-        organisationId={organisationId}
-        assessmentId={assessment.id}
-        canEdit={canEdit}
-      />
+      <LazyStage>
+        <GuidedDiscovery
+          organisationId={organisationId}
+          assessmentId={assessment.id}
+          canEdit={canEdit}
+        />
+      </LazyStage>
     </>
   )
 }

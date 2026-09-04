@@ -10120,6 +10120,325 @@ td small {
   box-sizing: border-box;
 }
 
+.command-results,
+.workflow-review-queue,
+.workflow-case-drawer,
+.workflow-delivery-panel,
+.workflow-attestation-panel,
+.workflow-admin-panel {
+  color: var(--blueprint-ink, #172333);
+}
+
+.command-results {
+  position: absolute;
+  z-index: 40;
+  top: calc(100% + 8px);
+  left: 0;
+  right: 0;
+  display: grid;
+  gap: 4px;
+  padding: 8px;
+  border: 1px solid rgba(35, 55, 78, 0.18);
+  background: var(--paper, #fbf7ed);
+  box-shadow: 0 18px 45px rgba(23, 35, 51, 0.18);
+}
+
+.command-results button,
+.command-results p {
+  display: flex;
+  align-items: center;
+  gap: 8px;
+  margin: 0;
+  padding: 9px 10px;
+  border: 1px solid transparent;
+  background: rgba(255, 255, 255, 0.58);
+  color: var(--blueprint-ink, #172333);
+  font-size: 0.82rem;
+  text-align: left;
+}
+
+.command-results button:hover,
+.command-results button:focus-visible {
+  border-color: rgba(38, 123, 118, 0.35);
+  background: rgba(38, 123, 118, 0.09);
+}
+
+.synced-mark.dirty i,
+.synced-mark.conflict i,
+.synced-mark.failed i {
+  background: var(--ochre, #c4893d);
+}
+
+.synced-mark.saving i {
+  background: var(--blueprint-accent, #2b6f9f);
+}
+
+.synced-mark.saved i {
+  background: var(--teal, #267b76);
+}
+
+.synced-mark.conflict,
+.synced-mark.failed {
+  color: var(--red, #a44134);
+}
+
+.workflow-review-toolbar,
+.workflow-review-bulk,
+.workflow-source-meta,
+.workflow-delivery-grid {
+  display: grid;
+  gap: 10px;
+}
+
+.workflow-review-toolbar {
+  grid-template-columns: minmax(220px, 1fr) auto;
+  align-items: center;
+}
+
+.workflow-review-toolbar label {
+  display: grid;
+  grid-template-columns: auto 1fr;
+  align-items: center;
+  gap: 8px;
+}
+
+.workflow-source-meta {
+  grid-template-columns: repeat(3, minmax(0, 1fr));
+}
+
+.workflow-review-toolbar input,
+.workflow-source-meta input,
+.workflow-launch-brief textarea,
+.workflow-field-row textarea {
+  width: 100%;
+}
+
+.workflow-review-bulk,
+.workflow-apply-results,
+.workflow-review-group,
+.workflow-launch-brief,
+.discovery-atomic-apply,
+.workflow-currency-ledger > div {
+  border: 1px solid rgba(35, 55, 78, 0.16);
+  background: rgba(246, 241, 229, 0.72);
+}
+
+.workflow-review-bulk,
+.workflow-launch-brief,
+.discovery-atomic-apply {
+  padding: 12px;
+}
+
+.workflow-review-bulk {
+  grid-template-columns: 1fr auto;
+  align-items: center;
+}
+
+.workflow-review-bulk span,
+.workflow-review-actions,
+.workflow-field-actions,
+.discovery-atomic-apply span {
+  display: flex;
+  flex-wrap: wrap;
+  gap: 8px;
+}
+
+.workflow-apply-results,
+.workflow-currency-ledger > div {
+  display: grid;
+  grid-template-columns: repeat(auto-fit, minmax(180px, 1fr));
+  gap: 8px;
+  padding: 10px;
+}
+
+.workflow-apply-results span,
+.workflow-currency-ledger span {
+  display: grid;
+  gap: 2px;
+  padding: 8px;
+  background: rgba(255, 255, 255, 0.54);
+}
+
+.workflow-review-group {
+  margin-top: 12px;
+}
+
+.workflow-review-group-heading,
+.workflow-review-item {
+  display: grid;
+  grid-template-columns: 1fr auto;
+  gap: 12px;
+  padding: 12px;
+  border-bottom: 1px solid rgba(35, 55, 78, 0.12);
+}
+
+.workflow-group-strategy,
+.workflow-review-stamps span {
+  border: 1px solid rgba(38, 123, 118, 0.25);
+  padding: 3px 7px;
+  background: rgba(38, 123, 118, 0.08);
+  font-size: 0.68rem;
+  text-transform: uppercase;
+  letter-spacing: 0.08em;
+}
+
+.workflow-review-item {
+  grid-template-columns: auto minmax(0, 1fr) auto;
+  align-items: start;
+}
+
+.workflow-review-summary {
+  display: grid;
+  gap: 8px;
+}
+
+.workflow-review-summary > button {
+  display: grid;
+  gap: 4px;
+  border: 0;
+  background: transparent;
+  color: inherit;
+  text-align: left;
+}
+
+.workflow-review-stamps {
+  display: flex;
+  flex-wrap: wrap;
+  gap: 6px;
+}
+
+.workflow-review-conflicts,
+.workflow-dependency-note {
+  display: flex;
+  gap: 8px;
+  padding: 8px;
+  background: rgba(164, 65, 52, 0.08);
+  color: var(--red, #a44134);
+}
+
+.workflow-field-ledger {
+  display: grid;
+  gap: 0;
+  overflow-x: auto;
+  border: 1px solid rgba(35, 55, 78, 0.14);
+}
+
+.workflow-field-row {
+  display: grid;
+  grid-template-columns: minmax(140px, 0.8fr) minmax(160px, 1fr) minmax(220px, 1.2fr) minmax(180px, 1fr) minmax(180px, auto);
+  gap: 8px;
+  min-width: 920px;
+  padding: 9px;
+  border-bottom: 1px solid rgba(35, 55, 78, 0.1);
+  align-items: start;
+}
+
+.workflow-field-head {
+  background: rgba(35, 55, 78, 0.08);
+  font-size: 0.7rem;
+  text-transform: uppercase;
+  letter-spacing: 0.08em;
+}
+
+.workflow-field-row code {
+  white-space: pre-wrap;
+  color: var(--blueprint-muted, #526071);
+}
+
+.workflow-case-drawer {
+  position: sticky;
+  z-index: 5;
+  top: 88px;
+  display: grid;
+  gap: 14px;
+  margin: 16px 0;
+  padding: 16px;
+  border: 1px solid rgba(35, 55, 78, 0.18);
+  background: linear-gradient(135deg, rgba(252, 249, 240, 0.98), rgba(235, 243, 241, 0.94));
+  box-shadow: 0 16px 42px rgba(23, 35, 51, 0.12);
+}
+
+.workflow-case-drawer header,
+.workflow-case-context,
+.workflow-case-actions,
+.workflow-case-blockers div,
+.workflow-delivery-findings span {
+  display: flex;
+  align-items: center;
+  justify-content: space-between;
+  gap: 10px;
+}
+
+.workflow-case-grid,
+.workflow-delivery-grid {
+  grid-template-columns: repeat(auto-fit, minmax(220px, 1fr));
+}
+
+.workflow-case-grid,
+.workflow-case-blockers,
+.workflow-delivery-findings {
+  display: grid;
+  gap: 8px;
+}
+
+.workflow-case-grid span,
+.workflow-case-blockers div,
+.workflow-delivery-findings span {
+  padding: 10px;
+  border: 1px solid rgba(35, 55, 78, 0.14);
+  background: rgba(255, 255, 255, 0.55);
+}
+
+.workflow-case-blockers .passed {
+  color: var(--teal, #267b76);
+}
+
+.workflow-case-blockers .open,
+.workflow-delivery-findings .warning,
+.workflow-delivery-findings .blocking {
+  color: var(--red, #a44134);
+}
+
+.workflow-delivery-grid {
+  display: grid;
+  margin-bottom: 14px;
+}
+
+.workflow-delivery-panel {
+  display: grid;
+  gap: 10px;
+}
+
+.workflow-delivery-findings .info {
+  color: var(--blueprint-muted, #526071);
+}
+
+.workflow-attestation-panel {
+  margin-top: 12px;
+}
+
+.workflow-admin-panel .integration-row {
+  border-color: rgba(196, 137, 61, 0.35);
+  background: rgba(196, 137, 61, 0.07);
+}
+
+@media (max-width: 780px) {
+  .workflow-review-toolbar,
+  .workflow-review-bulk,
+  .workflow-review-item,
+  .workflow-source-meta {
+    grid-template-columns: 1fr;
+  }
+
+  .workflow-review-actions {
+    justify-content: flex-start;
+  }
+
+  .workflow-case-drawer {
+    position: static;
+  }
+}
+
 .licensing-card-header {
   display: flex;
   justify-content: space-between;
@@ -10327,5 +10646,4 @@ td small {
   font-weight: 600;
   color: #15803d;
 }
-
 

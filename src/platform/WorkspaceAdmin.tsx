@@ -48,6 +48,17 @@ interface Integration {
   lastError: string | null
 }
 
+interface WorkflowSettingsState {
+  settings: {
+    enabled: boolean
+    localWorkflowPilotEnabled: boolean
+    retentionDays: number
+  }
+  consent: {
+    granted: boolean
+  }
+}
+
 type ProfileDraft = OrganisationProfile & {
   name: string
   industry: string
@@ -63,7 +74,7 @@ interface WorkspaceAdminProps {
   initialTab?: AdminTab
 }
 
-export type AdminTab = 'profile' | 'knowledge' | 'access' | 'integrations'
+export type AdminTab = 'profile' | 'knowledge' | 'access' | 'integrations' | 'workflow'
 type KnowledgeDraft = {
   id?: string
   parentId: string
@@ -135,6 +146,11 @@ export function WorkspaceAdmin({
   const [members, setMembers] = useState<Member[]>([])
   const [invitations, setInvitations] = useState<Invitation[]>([])
   const [integrations, setIntegrations] = useState<Integration[]>([])
+  const [workflowSettings, setWorkflowSettings] = useState<WorkflowSettingsState>({
+    settings: { enabled: false, localWorkflowPilotEnabled: false, retentionDays: 30 },
+    consent: { granted: false },
+  })
+  const [workflowSettingsAvailable, setWorkflowSettingsAvailable] = useState(true)
   const [profile, setProfile] = useState<ProfileDraft>(emptyProfile)
   const [draft, setDraft] = useState<KnowledgeDraft | null>(null)
   const [query, setQuery] = useState('')
@@ -151,7 +167,7 @@ export function WorkspaceAdmin({
     setLoading(true)
     setError(null)
     try {
-      const [knowledgeResult, memberResult, integrationResult, invitationResult, profileResult] =
+      const [knowledgeResult, memberResult, integrationResult, invitationResult, profileResult, workflowResult] =
         await Promise.all([
           apiRequest<{ items: KnowledgeItem[] }>(
             `/api/organisations/${organisationId}/knowledge`,
@@ -175,6 +191,9 @@ export function WorkspaceAdmin({
               version: number
             }
           }>(`/api/organisations/${organisationId}/profile`),
+          apiRequest<WorkflowSettingsState>(
+            `/api/organisations/${organisationId}/telemetry/settings`,
+          ).catch(() => null),
         ])
       setKnowledge(knowledgeResult.items)
       setMembers(memberResult.members)
@@ -191,6 +210,12 @@ export function WorkspaceAdmin({
         profileVersion:
           profileResult.profile.profileVersion ?? profileResult.profile.version,
       })
+      if (workflowResult) {
+        setWorkflowSettings(workflowResult)
+        setWorkflowSettingsAvailable(true)
+      } else {
+        setWorkflowSettingsAvailable(false)
+      }
     } catch (loadError) {
       setError(
         loadError instanceof Error
@@ -475,6 +500,34 @@ export function WorkspaceAdmin({
     }
   }
 
+  const toggleWorkflowPilot = async () => {
+    if (!canAdmin) return
+    setSaving(true)
+    setError(null)
+    try {
+      const nextEnabled = !workflowSettings.settings.localWorkflowPilotEnabled
+      const result = await apiRequest<WorkflowSettingsState>(
+        `/api/organisations/${organisationId}/telemetry/settings`,
+        {
+          method: 'PATCH',
+          body: JSON.stringify({ localWorkflowPilotEnabled: nextEnabled }),
+        },
+      )
+      setWorkflowSettings(result)
+      setWorkflowSettingsAvailable(true)
+      onNotify(nextEnabled ? 'Workflow pilot enabled for this organisation' : 'Workflow pilot disabled for this organisation')
+    } catch (workflowError) {
+      setWorkflowSettingsAvailable(false)
+      setError(
+        workflowError instanceof Error
+          ? workflowError.message
+          : 'Workflow pilot settings could not be changed',
+      )
+    } finally {
+      setSaving(false)
+    }
+  }
+
   return (
     <div className="page admin-page">
       <div className="page-heading admin-heading">
@@ -518,6 +571,13 @@ export function WorkspaceAdmin({
         >
           <Cloud size={16} /> Integrations
           <span>{integrations.filter((item) => item.enabled).length}</span>
+        </button>
+        <button
+          className={tab === 'workflow' ? 'active' : ''}
+          onClick={() => setTab('workflow')}
+        >
+          <Gauge size={16} /> Workflow pilot
+          <span>{workflowSettings.settings.localWorkflowPilotEnabled ? 'On' : 'Off'}</span>
         </button>
       </nav>
 
@@ -1010,6 +1070,47 @@ export function WorkspaceAdmin({
           )}
         </div>
         </>
+      ) : tab === 'workflow' ? (
+        <div className="integration-workspace workflow-admin-panel">
+          <section className="integration-row">
+            <span className="integration-glyph">
+              <Gauge size={20} />
+            </span>
+            <div>
+              <span className="integration-title">
+                <strong>Controlled Latitude workflow pilot</strong>
+                <i className={workflowSettings.settings.localWorkflowPilotEnabled ? 'connected' : ''}>
+                  {workflowSettings.settings.localWorkflowPilotEnabled ? 'Enabled' : 'Off by default'}
+                </i>
+              </span>
+              <p>
+                Enables the reviewed accelerator workbench for this organisation. It is separate from telemetry collection and user consent.
+              </p>
+              <dl>
+                <div><dt>Workflow pilot</dt><dd>{workflowSettings.settings.localWorkflowPilotEnabled ? 'Enabled for this organisation' : 'Disabled until an owner/admin opts in'}</dd></div>
+                <div><dt>Telemetry collection</dt><dd>{workflowSettings.settings.enabled ? 'Organisation enabled' : 'Disabled'}</dd></div>
+                <div><dt>Your telemetry consent</dt><dd>{workflowSettings.consent.granted ? 'Granted' : 'Not granted'}</dd></div>
+                <div><dt>Settings endpoint</dt><dd>{workflowSettingsAvailable ? 'Available' : 'Not mounted yet'}</dd></div>
+              </dl>
+            </div>
+            {canAdmin && (
+              <button
+                className={workflowSettings.settings.localWorkflowPilotEnabled ? 'secondary-button' : 'primary-button'}
+                disabled={saving || !workflowSettingsAvailable}
+                onClick={() => void toggleWorkflowPilot()}
+              >
+                {workflowSettings.settings.localWorkflowPilotEnabled ? 'Disable workflow pilot' : 'Enable workflow pilot'}
+              </button>
+            )}
+          </section>
+          <div className="integration-boundary">
+            <ShieldCheck size={16} />
+            <p>
+              <strong>Safe rollout boundary</strong>
+              The pilot flag is organisation-controlled and defaults off. Analytics consent does not enable workflow features, and workflow opt-in does not collect telemetry.
+            </p>
+          </div>
+        </div>
       ) : (
         <>
         <div className="admin-guidance">

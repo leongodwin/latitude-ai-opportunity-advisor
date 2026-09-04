@@ -5,6 +5,29 @@ export type MembershipRole =
   | 'participant'
   | 'viewer'
 
+export interface WorkflowCapabilities {
+  canManageWorkspace: boolean
+  canEditAssessment: boolean
+  canContributeEvidence: boolean
+  canReviewProposals: boolean
+  canRecordGovernance: boolean
+  canGenerateReports: boolean
+  canUseWorkflowWorkbench: boolean
+  analyticsEnabled: boolean
+}
+
+export interface ActiveAssessmentContext {
+  organisation: {
+    id: string
+    name: string
+    slug: string
+    role: MembershipRole
+  }
+  assessment: SharedAssessment | null
+  capabilities: WorkflowCapabilities
+  scopeKey: string
+}
+
 export interface SharedAssessment {
   id: string
   organisationId?: string
@@ -14,8 +37,35 @@ export interface SharedAssessment {
   progress: number
   progressBreakdown?: Record<string, number>
   readiness?: 'not_started' | 'building' | 'decision_ready'
+  processGranularity?: 'rapid' | 'standard' | 'deep'
+  launchConfig?: {
+    brief?: string | null
+    intendedDecision?: string | null
+    targetOutcomes?: string[]
+    scopeExclusions?: string[]
+  } | null
   version: number
   updatedAt: string
+}
+
+export interface ReadinessGate {
+  id: string
+  label: string
+  passed: boolean
+  detail: string
+  scope?: 'assessment' | 'opportunity' | 'roadmap' | string
+  targetId?: string | null
+  reasonCode?: string
+  requiredInputs?: string[]
+  permittedActions?: string[]
+  dependencies?: string[]
+  sourceRevision?: number | string | null
+}
+
+export interface ReadinessState {
+  ready: boolean
+  blockers: string[]
+  gates: ReadinessGate[]
 }
 
 export interface KnowledgeItem {
@@ -259,6 +309,101 @@ export interface AssessmentCockpit {
     level: 'none' | 'light' | 'moderate' | 'substantial'
     label: string
   }
+}
+
+export type AcceleratorReviewDecision = 'pending' | 'accepted' | 'rejected' | 'edited'
+
+export interface AcceleratorProposalField {
+  id?: string
+  fieldPath: string
+  currentValue?: unknown
+  proposedValue: unknown
+  decision?: AcceleratorReviewDecision
+  effectiveValue?: unknown
+  confidence: 'unverified' | 'low' | 'medium' | 'high'
+  sourceArtifactId?: string | null
+  sourceValidationId?: string | null
+  sourceQuote: string
+  provenance?: Record<string, unknown>
+}
+
+export interface AcceleratorProposalDependency {
+  proposalId: string
+  dependsOnProposalId: string
+  dependencyType: string
+  satisfied: boolean
+  metadata?: Record<string, unknown>
+}
+
+export interface AcceleratorProposal {
+  id: string
+  runId: string
+  kind: string
+  title: string
+  summary: string
+  reviewStatus: 'pending' | 'accepted' | 'rejected' | 'superseded'
+  applicationStatus: 'not_applied' | 'applied' | 'failed' | 'skipped'
+  version: number
+  targetType?: string
+  targetId?: string | null
+  proposedChanges: Record<string, unknown>
+  rationale?: string
+  model?: string
+  provenance?: AcceleratorProposalField[]
+  conflicts: Array<{ reason?: string; existingResponse?: string; fieldPath?: string; currentValue?: unknown; proposedValue?: unknown }>
+  fields?: AcceleratorProposalField[]
+  groupId?: string
+  groupKey?: string
+  groupRole?: 'source' | 'evidence' | 'process' | 'roadmap' | 'pilot' | 'governance' | 'primary' | string
+  applicationStrategy?: 'single' | 'atomic' | 'ordered_atomic'
+  companionKey?: string
+  sourceSnapshotHash?: string
+  dependencies?: AcceleratorProposalDependency[]
+  allowedActions?: {
+    review: Array<'accepted' | 'rejected'>
+    apply: boolean
+    undo: boolean
+    requiresProposalExpectedVersion: true
+    requiresTargetExpectedVersion: boolean
+  }
+}
+
+export interface AcceleratorRun {
+  id: string
+  kind: string
+  status: 'pending' | 'running' | 'completed' | 'failed' | 'cancel_requested' | 'cancelled'
+  progress: number
+  proposalCount: number
+  acceptedCount: number
+  rejectedCount: number
+  appliedCount: number
+  failedCount: number
+  durationMs: number | null
+  lastError: string
+  createdAt: string
+  updatedAt: string
+}
+
+export interface AcceleratorApplyResult {
+  itemId: string
+  proposalId: string
+  outcome:
+    | 'created'
+    | 'updated'
+    | 'applied'
+    | 'already_applied'
+    | 'already_matching'
+    | 'update_required'
+    | 'conflict'
+    | 'failed'
+    | 'skipped'
+  code?: string
+  message?: string
+  currentVersion?: number
+  retryable: boolean
+  appliedEntity?: { entityType: string; entityId: string }
+  groupKey?: string
+  groupOutcome?: string
 }
 
 export interface RoadmapInitiativeDraft {

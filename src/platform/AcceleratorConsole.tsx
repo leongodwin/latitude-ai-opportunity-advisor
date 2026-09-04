@@ -1,48 +1,18 @@
 import { useEffect, useMemo, useState } from 'react'
 import { CheckCircle2, CircleAlert, FileText, Sparkles, WandSparkles } from 'lucide-react'
-import { apiRequest } from '../lib/api'
-import type { AssessmentCockpit, SharedAssessment } from './types'
+import { ApiError, apiRequest } from '../lib/api'
+import type {
+  AcceleratorApplyResult,
+  AcceleratorProposal,
+  AcceleratorRun,
+  AssessmentCockpit,
+  SharedAssessment,
+} from './types'
+import { ReviewQueue } from './workflow/ReviewQueue'
 
 interface AcceleratorConsoleProps {
   organisationId: string
   assessment: SharedAssessment
-}
-
-interface AcceleratorRun {
-  id: string
-  kind: string
-  status: 'pending' | 'running' | 'completed' | 'failed' | 'cancel_requested' | 'cancelled'
-  progress: number
-  proposalCount: number
-  acceptedCount: number
-  rejectedCount: number
-  appliedCount: number
-  failedCount: number
-  durationMs: number | null
-  lastError: string
-  createdAt: string
-  updatedAt: string
-}
-
-interface AcceleratorProposalField {
-  fieldPath: string
-  proposedValue: unknown
-  confidence: 'unverified' | 'low' | 'medium' | 'high'
-  sourceQuote: string
-}
-
-interface AcceleratorProposal {
-  id: string
-  runId: string
-  kind: string
-  title: string
-  summary: string
-  reviewStatus: 'pending' | 'accepted' | 'rejected' | 'superseded'
-  applicationStatus: 'not_applied' | 'applied' | 'failed' | 'skipped'
-  version: number
-  conflicts: Array<{ reason?: string; existingResponse?: string }>
-  proposedChanges: Record<string, unknown>
-  fields?: AcceleratorProposalField[]
 }
 
 interface DecisionWorkItem {
@@ -87,25 +57,68 @@ function pathFor(organisationId: string, assessmentId: string) {
   return `/api/organisations/${organisationId}/assessments/${assessmentId}`
 }
 
-function summariseValue(value: unknown) {
-  if (Array.isArray(value)) return value.join(', ')
-  if (typeof value === 'object' && value) return JSON.stringify(value)
-  return String(value ?? '')
-}
-
 export function AcceleratorConsole({ organisationId, assessment }: AcceleratorConsoleProps) {
   const [decisionState, setDecisionState] = useState<DecisionState | null>(null)
+  const [runs, setRuns] = useState<AcceleratorRun[]>([])
+  const [proposals, setProposals] = useState<AcceleratorProposal[]>([])
+  const [proposalTotal, setProposalTotal] = useState(0)
+  const [proposalOffset, setProposalOffset] = useState(0)
+  const [proposalLimit, setProposalLimit] = useState(50)
+  const [showLaunchBrief, setShowLaunchBrief] = useState(false)
+  const [launchGoals, setLaunchGoals] = useState('')
+  const [launchExclusions, setLaunchExclusions] = useState('')
+  const [launchConstraints, setLaunchConstraints] = useState('')
   const [notes, setNotes] = useState('')
+  const [sourceTitle, setSourceTitle] = useState('')
+  const [sourcePerson, setSourcePerson] = useState('')
+  const [sourceDate, setSourceDate] = useState('')
   const [error, setError] = useState<string | null>(null)
   const [working, setWorking] = useState<string | null>(null)
+  const [applyResults, setApplyResults] = useState<AcceleratorApplyResult[]>([])
   const [refreshKey, setRefreshKey] = useState(0)
 
   useEffect(() => {
     let cancelled = false
-    void apiRequest<{ decisionState: DecisionState }>(`${pathFor(organisationId, assessment.id)}/decision-state`)
-      .then((result) => {
+    const path = pathFor(organisationId, assessment.id)
+    const loadProposalPage = async () => {
+      try {
+        return await apiRequest<{
+          items: AcceleratorProposal[]
+          total: number
+          limit: number
+          offset: number
+        }>(`${path}/accelerators/proposals?limit=${proposalLimit}&offset=${proposalOffset}`)
+      } catch (proposalError) {
+        if (proposalError instanceof ApiError && proposalError.status === 404) {
+          const fallback = await apiRequest<{
+            runs: AcceleratorRun[]
+            proposals: AcceleratorProposal[]
+          }>(`${path}/accelerators`)
+          if (!cancelled) setRuns(fallback.runs)
+          return {
+            items: fallback.proposals,
+            total: fallback.proposals.length,
+            limit: fallback.proposals.length || proposalLimit,
+            offset: 0,
+          }
+        }
+        throw proposalError
+      }
+    }
+
+    void Promise.all([
+      apiRequest<{ decisionState: DecisionState }>(`${path}/decision-state`),
+      apiRequest<{ runs: AcceleratorRun[] }>(`${path}/accelerators`).catch(() => ({ runs: [] })),
+      loadProposalPage(),
+    ])
+      .then(([stateResult, runResult, proposalResult]) => {
         if (!cancelled) {
-          setDecisionState(result.decisionState)
+          setDecisionState(stateResult.decisionState)
+          setRuns((current) => runResult.runs.length ? runResult.runs : current)
+          setProposals(proposalResult.items)
+          setProposalTotal(proposalResult.total)
+          setProposalLimit(proposalResult.limit || proposalLimit)
+          setProposalOffset(proposalResult.offset)
           setError(null)
         }
       })
@@ -117,11 +130,11 @@ export function AcceleratorConsole({ organisationId, assessment }: AcceleratorCo
     return () => {
       cancelled = true
     }
-  }, [assessment.id, organisationId, refreshKey])
+  }, [assessment.id, organisationId, proposalLimit, proposalOffset, refreshKey])
 
   const pendingProposals = useMemo(
-    () => decisionState?.pendingProposals ?? [],
-    [decisionState?.pendingProposals],
+    () => proposals.length ? proposals : decisionState?.pendingProposals ?? [],
+    [decisionState?.pendingProposals, proposals],
   )
 
   const refresh = () => setRefreshKey((value) => value + 1)
@@ -143,8 +156,18 @@ export function AcceleratorConsole({ organisationId, assessment }: AcceleratorCo
   const launchBlueprint = () => runAction('launch-blueprint', async () => {
     await apiRequest(`${pathFor(organisationId, assessment.id)}/accelerators/launch-blueprint`, {
       method: 'POST',
-      body: JSON.stringify({ idempotencyKey: createIdempotencyKey('launch-blueprint') }),
+      body: JSON.stringify({
+        idempotencyKey: createIdempotencyKey('launch-blueprint'),
+        goals: launchGoals.split('\n').map((item) => item.trim()).filter(Boolean),
+        exclusions: launchExclusions.split('\n').map((item) => item.trim()).filter(Boolean),
+        technologyConstraints: launchConstraints,
+        depth: assessment.depth,
+      }),
     })
+    setLaunchGoals('')
+    setLaunchExclusions('')
+    setLaunchConstraints('')
+    setShowLaunchBrief(false)
   })
 
   const compilePortfolio = () => runAction('portfolio-compiler', async () => {
@@ -167,10 +190,18 @@ export function AcceleratorConsole({ organisationId, assessment }: AcceleratorCo
       body: JSON.stringify({
         idempotencyKey: createIdempotencyKey('evidence-links'),
         notes,
-        sourceReference: 'Workshop notes pasted in Decision Room',
+        sourceReference: [
+          sourceTitle.trim() || 'Workshop notes',
+          sourcePerson.trim() ? `captured from ${sourcePerson.trim()}` : '',
+          sourceDate ? `on ${sourceDate}` : '',
+        ].filter(Boolean).join(' '),
+        observedOn: sourceDate || undefined,
       }),
     })
     setNotes('')
+    setSourceTitle('')
+    setSourcePerson('')
+    setSourceDate('')
   })
 
   const remediate = (body: Record<string, unknown>, key: string) => runAction(key, async () => {
@@ -181,19 +212,87 @@ export function AcceleratorConsole({ organisationId, assessment }: AcceleratorCo
     setDecisionState(result.decisionState)
   })
 
+  const reviewProposals = (
+    items: AcceleratorProposal[],
+    action: 'accepted' | 'rejected',
+  ) => runAction(`review:${action}`, async () => {
+    const body = {
+      commandId: createIdempotencyKey(`review-${action}`),
+      items: items.map((proposal) => ({
+        proposalId: proposal.id,
+        expectedVersion: proposal.version,
+        action,
+      })),
+    }
+    try {
+      await apiRequest(`${pathFor(organisationId, assessment.id)}/accelerators/proposals/review`, {
+        method: 'POST',
+        body: JSON.stringify(body),
+      })
+    } catch (reviewError) {
+      if (!(reviewError instanceof ApiError && reviewError.status === 404)) throw reviewError
+      await Promise.all(body.items.map((item) =>
+        apiRequest(`${pathFor(organisationId, assessment.id)}/decision-state/remediate`, {
+          method: 'POST',
+          body: JSON.stringify({
+            action: 'review_proposal',
+            proposalId: item.proposalId,
+            expectedVersion: item.expectedVersion,
+            reviewStatus: item.action,
+          }),
+        }),
+      ))
+    }
+  })
+
+  const applyProposals = (items: AcceleratorProposal[]) => runAction('apply-reviewed', async () => {
+    const result = await apiRequest<{
+      results: AcceleratorApplyResult[]
+      failed: AcceleratorApplyResult[]
+    }>(`${pathFor(organisationId, assessment.id)}/accelerators/proposals/apply`, {
+      method: 'POST',
+      body: JSON.stringify({
+        commandId: createIdempotencyKey('apply-reviewed'),
+        items: items.map((proposal) => ({
+          proposalId: proposal.id,
+          expectedVersion: proposal.version,
+        })),
+      }),
+    })
+    setApplyResults([...(result.results ?? []), ...(result.failed ?? [])])
+  })
+
+  const reviewFields = (
+    proposal: AcceleratorProposal,
+    decisions: Array<{ fieldPath: string; decision: 'accepted' | 'rejected' | 'edited'; proposedValue?: unknown }>,
+  ) => runAction(`fields:${proposal.id}`, async () => {
+    await apiRequest(`${pathFor(organisationId, assessment.id)}/accelerators/proposals/${proposal.id}/fields/review`, {
+      method: 'POST',
+      body: JSON.stringify({
+        expectedVersion: proposal.version,
+        decisions,
+      }),
+    })
+  })
+
+  const changeProposalPage = (offset: number, showAll = false) => {
+    setProposalOffset(offset)
+    if (showAll) setProposalLimit(Math.max(proposalTotal, 50))
+  }
+
   return (
     <section className="production-data-sheet decision-room-cockpit">
       <header>
         <div><WandSparkles size={16} /><strong>Consultant acceleration</strong></div>
-        <small>{pendingProposals.length} review item{pendingProposals.length === 1 ? '' : 's'} · {decisionState?.reportJobs.length ?? 0} report job{(decisionState?.reportJobs.length ?? 0) === 1 ? '' : 's'}</small>
+        <small>{pendingProposals.length} visible review item{pendingProposals.length === 1 ? '' : 's'} · {decisionState?.reportJobs.length ?? 0} report job{(decisionState?.reportJobs.length ?? 0) === 1 ? '' : 's'}</small>
       </header>
       {error && <div className="workbench-error" role="alert"><CircleAlert size={14} /> {error}</div>}
       <div className="decision-room-cockpit-body">
         <div className="decision-room-cockpit-actions">
           <span>Generate reviewed accelerators</span>
           <div className="decision-governance-actions">
-            <button className="secondary-button" disabled={Boolean(working)} onClick={() => void launchBlueprint()}>
-              <Sparkles size={14} /> {working === 'launch-blueprint' ? 'Drafting...' : `Draft ${assessment.depth} launch blueprint`}
+            <button className="secondary-button" disabled={Boolean(working)} onClick={() => setShowLaunchBrief((value) => !value)}>
+              <Sparkles size={14} /> Scope launch blueprint
             </button>
             <button className="secondary-button" disabled={Boolean(working)} onClick={() => void compilePortfolio()}>
               <CheckCircle2 size={14} /> {working === 'portfolio-compiler' ? 'Compiling...' : 'Compile portfolio fields'}
@@ -202,12 +301,36 @@ export function AcceleratorConsole({ organisationId, assessment }: AcceleratorCo
               <FileText size={14} /> {working === 'roadmap-bundle' ? 'Previewing...' : 'Preview roadmap, pilot & governance'}
             </button>
           </div>
+          {showLaunchBrief && (
+            <div className="workflow-launch-brief">
+              <label>
+                Goals and intended decision
+                <textarea value={launchGoals} onChange={(event) => setLaunchGoals(event.target.value)} rows={3} placeholder="One goal per line. Example: decide whether finance invoice triage merits a 90-day pilot." />
+              </label>
+              <label>
+                Scope exclusions
+                <textarea value={launchExclusions} onChange={(event) => setLaunchExclusions(event.target.value)} rows={2} placeholder="Areas deliberately out of scope, with rationale." />
+              </label>
+              <label>
+                Profile reuse and technology constraints
+                <textarea value={launchConstraints} onChange={(event) => setLaunchConstraints(event.target.value)} rows={2} placeholder="Reuse the current organisation profile; note known systems, policy limits or unavailable evidence." />
+              </label>
+              <button className="primary-button" disabled={Boolean(working) || launchGoals.trim().length < 4} onClick={() => void launchBlueprint()}>
+                {working === 'launch-blueprint' ? 'Drafting...' : `Create reviewed ${assessment.depth} blueprint proposals`}
+              </button>
+            </div>
+          )}
           <label className="decision-source-form" style={{ display: 'grid', gap: '0.75rem' }}>
             <span>Paste workshop notes or baseline text</span>
+            <div className="workflow-source-meta">
+              <input value={sourceTitle} onChange={(event) => setSourceTitle(event.target.value)} placeholder="Source title" aria-label="Workshop source title" />
+              <input value={sourcePerson} onChange={(event) => setSourcePerson(event.target.value)} placeholder="Person / role quoted" aria-label="Workshop contributor" />
+              <input type="date" value={sourceDate} onChange={(event) => setSourceDate(event.target.value)} aria-label="Workshop date" />
+            </div>
             <textarea
               value={notes}
               onChange={(event) => setNotes(event.target.value)}
-              placeholder="Paste workshop notes here to create review-only linked evidence proposals."
+              placeholder="Paste titled workshop notes with exact quotes. Accepted output remains review-only evidence until separately attested."
               rows={5}
             />
             <div>
@@ -252,70 +375,19 @@ export function AcceleratorConsole({ organisationId, assessment }: AcceleratorCo
         </div>
       )}
 
-      {!!decisionState?.decisionAsks.length && (
-        <div className="decision-room-list" style={{ marginTop: '1rem' }}>
-          {decisionState.decisionAsks.slice(0, 3).map((ask) => (
-            <button key={ask.id} type="button" onClick={() => void remediate({
-              action: 'resolve_decision_ask',
-              askId: ask.id,
-              expectedVersion: ask.version,
-              status: 'decided',
-            }, `ask:${ask.id}`)}>
-              <span className={`decision-signal ${ask.status === 'decided' ? 'ready' : 'attention'}`} />
-              <span><strong>{ask.ask}</strong><small>{ask.status}{ask.dueDate ? ` · due ${ask.dueDate}` : ''}</small></span>
-              <small>{ask.status === 'decided' ? 'Decided' : 'Mark decided'}</small>
-            </button>
-          ))}
-        </div>
-      )}
-
-      <div style={{ marginTop: '1rem', display: 'grid', gap: '0.75rem' }}>
-        {pendingProposals.slice(0, 8).map((proposal) => (
-          <article key={proposal.id} className="decision-proposal">
-            <div>
-              <strong>{proposal.title}</strong>
-              <p>{proposal.summary}</p>
-              <small>{proposal.kind.replaceAll('_', ' ')} · {proposal.reviewStatus} · {proposal.applicationStatus}</small>
-              {!!proposal.fields?.length && (
-                <ul style={{ marginTop: '0.5rem' }}>
-                  {proposal.fields.slice(0, 4).map((field) => (
-                    <li key={`${proposal.id}:${field.fieldPath}`}>
-                      <strong>{field.fieldPath}</strong>: {summariseValue(field.proposedValue)} ({field.confidence})
-                    </li>
-                  ))}
-                </ul>
-              )}
-              {!!proposal.conflicts?.length && (
-                <div className="workbench-error" style={{ marginTop: '0.75rem' }}>
-                  <CircleAlert size={14} />
-                  <span>{proposal.conflicts[0]?.reason ?? 'Conflict detected'}{proposal.conflicts[0]?.existingResponse ? ` Existing record: ${proposal.conflicts[0].existingResponse}` : ''}</span>
-                </div>
-              )}
-            </div>
-            <div className="decision-proposal-actions">
-              <button className="text-button" disabled={Boolean(working)} onClick={() => void remediate({
-                action: 'review_proposal',
-                proposalId: proposal.id,
-                expectedVersion: proposal.version,
-                reviewStatus: 'rejected',
-              }, `reject:${proposal.id}`)}>Reject</button>
-              <button className="secondary-button" disabled={Boolean(working)} onClick={() => void remediate({
-                action: 'review_proposal',
-                proposalId: proposal.id,
-                expectedVersion: proposal.version,
-                reviewStatus: 'accepted',
-              }, `accept:${proposal.id}`)}>Accept</button>
-              <button className="primary-button" disabled={Boolean(working)} onClick={() => void remediate({
-                action: proposal.reviewStatus === 'accepted' ? 'apply_proposal' : 'accept_and_apply_proposal',
-                proposalId: proposal.id,
-                ...(proposal.reviewStatus === 'accepted' ? {} : { expectedVersion: proposal.version }),
-              }, `apply:${proposal.id}`)}>
-                {proposal.reviewStatus === 'accepted' ? 'Apply' : 'Accept & apply'}
-              </button>
-            </div>
-          </article>
-        ))}
-      </div>
+      <ReviewQueue
+        proposals={pendingProposals}
+        runs={runs}
+        total={proposalTotal || pendingProposals.length}
+        offset={proposalOffset}
+        limit={proposalLimit}
+        working={working}
+        results={applyResults}
+        onPage={changeProposalPage}
+        onFieldReview={reviewFields}
+        onReview={reviewProposals}
+        onApply={applyProposals}
+      />
 
       {!!decisionState?.acceleratorRuns.length && (
         <div className="decision-history" style={{ marginTop: '1rem' }}>

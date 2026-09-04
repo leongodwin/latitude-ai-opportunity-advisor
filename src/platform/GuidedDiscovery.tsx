@@ -17,6 +17,13 @@ import {
 import { ApiError, apiRequest } from '../lib/api'
 import type { DiscoveryItem } from './types'
 
+function createOperationId(prefix: string) {
+  const random = typeof crypto !== 'undefined' && 'randomUUID' in crypto
+    ? crypto.randomUUID()
+    : `${Date.now()}-${Math.random().toString(36).slice(2, 10)}`
+  return `${prefix}:${random}`
+}
+
 interface GuidedDiscoveryProps {
   organisationId: string
   assessmentId: string
@@ -68,6 +75,7 @@ export function GuidedDiscovery({
     suggestedQuestion: '',
   })
   const [generatedRole, setGeneratedRole] = useState<GeneratedRole | null>(null)
+  const [selectedGeneratedUseCaseIds, setSelectedGeneratedUseCaseIds] = useState<Set<string>>(new Set())
   const [loading, setLoading] = useState(true)
   const [saving, setSaving] = useState(false)
   const [generating, setGenerating] = useState(false)
@@ -374,38 +382,10 @@ export function GuidedDiscovery({
         })),
       }
       setGeneratedRole(role)
+      setSelectedGeneratedUseCaseIds(new Set(role.useCases.map((useCase) => useCase.id)))
       setSelectedRoleId(role.id)
       setCustomRoleOpen(false)
       setCustomRoleDraft({ name: '', description: '' })
-      await saveItem(role.id, {
-        kind: 'role',
-        functionId: selectedFunction.id,
-        roleId: role.id,
-        name: role.name,
-        description: role.description,
-        pattern: 'AI-drafted starting point for guided discovery',
-        suggestedQuestion: '',
-        opportunityType: null,
-        status: 'selected',
-        notes: '',
-      })
-      for (const [index, suggestion] of role.useCases.entries()) {
-        await saveItem(suggestion.id, {
-          kind: 'use_case',
-          functionId: selectedFunction.id,
-          roleId: role.id,
-          name: suggestion.title,
-          description: suggestion.description,
-          pattern: suggestion.pattern,
-          suggestedQuestion: suggestion.suggestedQuestion,
-          opportunityType: suggestion.type,
-          status: 'dismissed',
-          notes: '',
-        })
-        if (index === role.useCases.length - 1) {
-          setSelectedRoleId(role.id)
-        }
-      }
     } catch (generationError) {
       setError(
         generationError instanceof ApiError || generationError instanceof Error
@@ -418,6 +398,15 @@ export function GuidedDiscovery({
   }
 
   const toggleUseCase = (useCase: DiscoveryUseCase) => {
+    if (generatedRole?.id === selectedRole?.id && generatedRole.useCases.some((item) => item.id === useCase.id)) {
+      setSelectedGeneratedUseCaseIds((current) => {
+        const next = new Set(current)
+        if (next.has(useCase.id)) next.delete(useCase.id)
+        else next.add(useCase.id)
+        return next
+      })
+      return
+    }
     const existing = items.find((item) => item.templateId === useCase.id)
     void saveItem(useCase.id, {
       kind: 'use_case',
@@ -431,6 +420,70 @@ export function GuidedDiscovery({
       status: existing?.status === 'selected' ? 'dismissed' : 'selected',
       notes: existing?.notes ?? '',
     })
+  }
+
+  const applyGeneratedRoleSuggestions = async () => {
+    if (!canEdit || !generatedRole || !selectedFunction || saving) return
+    const selectedSuggestions = generatedRole.useCases.filter((useCase) => selectedGeneratedUseCaseIds.has(useCase.id))
+    if (!selectedSuggestions.length) {
+      setError('Select at least one generated use case before applying the role.')
+      return
+    }
+    setSaving(true)
+    setError(null)
+    try {
+      await apiRequest(
+        `/api/organisations/${organisationId}/assessments/${assessmentId}/discovery/role-suggestions/batch`,
+        {
+          method: 'POST',
+          body: JSON.stringify({
+            operationId: createOperationId('role-suggestions'),
+            role: {
+              templateId: generatedRole.id,
+              kind: 'role',
+              functionId: selectedFunction.id,
+              roleId: generatedRole.id,
+              name: generatedRole.name,
+              description: generatedRole.description,
+              pattern: 'AI-drafted starting point for guided discovery',
+              suggestedQuestion: '',
+              opportunityType: null,
+              status: 'selected',
+              notes: '',
+              expectedVersion: items.find((item) => item.templateId === generatedRole.id)?.version,
+            },
+            suggestions: selectedSuggestions.map((suggestion) => ({
+              templateId: suggestion.id,
+              kind: 'use_case',
+              functionId: selectedFunction.id,
+              roleId: generatedRole.id,
+              name: suggestion.title,
+              description: suggestion.description,
+              pattern: suggestion.pattern,
+              suggestedQuestion: suggestion.suggestedQuestion,
+              opportunityType: suggestion.type,
+              status: 'selected',
+              notes: '',
+              expectedVersion: items.find((item) => item.templateId === suggestion.id)?.version,
+            })),
+          }),
+        },
+      )
+      const refreshed = await apiRequest<{ items: DiscoveryItem[] }>(
+        `/api/organisations/${organisationId}/assessments/${assessmentId}/discovery`,
+      )
+      setItems(refreshed.items)
+      setGeneratedRole(null)
+      setSelectedGeneratedUseCaseIds(new Set())
+    } catch (applyError) {
+      setError(
+        applyError instanceof ApiError || applyError instanceof Error
+          ? applyError.message
+          : 'The generated role and selected suggestions could not be applied atomically.',
+      )
+    } finally {
+      setSaving(false)
+    }
   }
 
   const removeFromShortlist = (item: DiscoveryItem) => {
@@ -716,7 +769,9 @@ export function GuidedDiscovery({
             how your organisation is structured.
           </p>
           {availableRoles.map((role) => {
-            const roleSelected = selectedRoleItems.some(
+            const roleSelected = generatedRole?.id === role.id
+              ? true
+              : selectedRoleItems.some(
               (item) => item.templateId === role.id,
             )
             return (
@@ -735,12 +790,12 @@ export function GuidedDiscovery({
                 <button
                   type="button"
                   className={`discovery-select-button ${roleSelected ? 'selected' : ''}`}
-                  disabled={!canEdit || loading || saving}
-                  onClick={() => saveRole(role)}
+                  disabled={!canEdit || loading || saving || generatedRole?.id === role.id}
+                  onClick={() => generatedRole?.id === role.id ? setSelectedRoleId(role.id) : saveRole(role)}
                   aria-pressed={roleSelected}
                 >
                   {roleSelected ? <Check size={13} /> : <PlusIcon />}
-                  {roleSelected ? 'Remove role' : 'Use this role'}
+                  {generatedRole?.id === role.id ? 'Review role' : roleSelected ? 'Remove role' : 'Use this role'}
                 </button>
               </article>
             )
@@ -842,7 +897,8 @@ export function GuidedDiscovery({
           </p>
           {selectedRoleWithCustomUseCases?.useCases.length ? selectedRoleWithCustomUseCases.useCases.map((useCase) => {
             const saved = items.find((item) => item.templateId === useCase.id)
-            const selected = saved?.status === 'selected'
+            const isGeneratedDraft = generatedRole?.id === selectedRole?.id && generatedRole.useCases.some((item) => item.id === useCase.id)
+            const selected = isGeneratedDraft ? selectedGeneratedUseCaseIds.has(useCase.id) : saved?.status === 'selected'
             return (
               <article
                 key={useCase.id}
@@ -864,7 +920,7 @@ export function GuidedDiscovery({
                   onClick={() => toggleUseCase(useCase)}
                 >
                   {selected ? <Check size={13} /> : <PlusIcon />}
-                  {selected ? 'Added to shortlist' : 'Add to shortlist'}
+                  {isGeneratedDraft ? selected ? 'Selected for apply' : 'Not selected' : selected ? 'Added to shortlist' : 'Add to shortlist'}
                 </button>
               </article>
             )
@@ -876,6 +932,20 @@ export function GuidedDiscovery({
                   ? 'Draft use cases with AI from the role panel, then review and shortlist the ones worth validating.'
                   : 'Choose a role to see the common AI and automation patterns for that work.'}
               </p>
+            </div>
+          )}
+          {generatedRole?.id === selectedRole?.id && (
+            <div className="discovery-atomic-apply">
+              <strong>Generated role is not saved yet</strong>
+              <small>Apply the role and selected use cases with one versioned command, or discard the draft.</small>
+              <span>
+                <button type="button" className="primary-button" disabled={saving || !selectedGeneratedUseCaseIds.size} onClick={() => void applyGeneratedRoleSuggestions()}>
+                  {saving ? 'Applying...' : `Apply role + ${selectedGeneratedUseCaseIds.size} selected use case${selectedGeneratedUseCaseIds.size === 1 ? '' : 's'}`}
+                </button>
+                <button type="button" className="text-button" disabled={saving} onClick={() => { setGeneratedRole(null); setSelectedGeneratedUseCaseIds(new Set()) }}>
+                  Discard generated role
+                </button>
+              </span>
             </div>
           )}
           {selectedRole && canEdit && !customUseCaseOpen && (

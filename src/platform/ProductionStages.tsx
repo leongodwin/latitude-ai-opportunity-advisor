@@ -11,6 +11,7 @@ import {
   Plus,
   Route,
   Save,
+  ShieldCheck,
   Sparkles,
   Target,
 } from 'lucide-react'
@@ -27,6 +28,7 @@ import type {
   ValidationRecord,
   SharedAssessment,
 } from './types'
+import { DeliveryPreviewPanel, type RoadmapValidationFinding, RoadmapValidationPanel } from './workflow/DeliveryPanels'
 
 interface ProductionStageProps {
   organisationId: string
@@ -44,6 +46,27 @@ interface StageData {
   validations: ValidationRecord[]
   initiatives: RoadmapInitiativeRecord[]
   artifacts: Array<{ id: string; title: string; kind: string; status: string }>
+}
+
+const safeOpportunityStatuses: ProductionOpportunity['status'][] = [
+  'candidate',
+  'review',
+  'modelled',
+  'prioritised',
+  'rejected',
+]
+
+function safeOpportunityUpdate(input: Record<string, unknown>) {
+  const next = { ...input }
+  if (next.valueValidated === true) delete next.valueValidated
+  if (
+    next.status === 'validated' ||
+    next.status === 'approved' ||
+    next.status === 'archived'
+  ) {
+    delete next.status
+  }
+  return next
 }
 
 interface RoadmapMember {
@@ -1104,7 +1127,7 @@ export function ProductionProcessStage(props: ProductionStageProps) {
   const [bulkEvidenceIds, setBulkEvidenceIds] = useState<string[]>([])
   const [bulkEvidenceOpen, setBulkEvidenceOpen] = useState(false)
   const [bulkResponse, setBulkResponse] = useState('')
-  const [bulkOutcome, setBulkOutcome] = useState<ValidationRecord['outcome']>('confirmed')
+  const [bulkOutcome, setBulkOutcome] = useState<ValidationRecord['outcome']>('review')
   const [bulkSourceReference, setBulkSourceReference] = useState('')
   const [bulkEvidenceType, setBulkEvidenceType] = useState<ValidationRecord['evidenceType']>('interview')
   const [intakeOpen, setIntakeOpen] = useState(false)
@@ -1166,6 +1189,7 @@ export function ProductionProcessStage(props: ProductionStageProps) {
       }>(`${pathFor(props.organisationId, props.assessment.id)}/validations/bulk`, {
         method: 'POST',
         body: JSON.stringify({
+          operationId: `bulk-evidence:${Date.now()}`,
           shared: {
             subjectType: 'activity',
             response: bulkResponse.trim(),
@@ -1219,10 +1243,11 @@ export function ProductionProcessStage(props: ProductionStageProps) {
       }>(`${pathFor(props.organisationId, props.assessment.id)}/validations/bulk`, {
         method: 'POST',
         body: JSON.stringify({
+          operationId: `workshop-intake:${Date.now()}`,
           shared: {
             subjectType: 'activity',
-            response: intakeText.trim().slice(0, 300) || 'Confirmed through workshop note intake.',
-            outcome: 'confirmed',
+            response: intakeText.trim().slice(0, 300) || 'Recorded through workshop note intake.',
+            outcome: 'review',
             evidenceType: 'workshop',
             sourceReference: intakeSource.trim() || 'Workshop intake',
           },
@@ -1264,7 +1289,7 @@ export function ProductionProcessStage(props: ProductionStageProps) {
         </section>
         <div className="production-stage-metrics">
           <div><small>Processes</small><strong>{processes.length}</strong><span>Organisation-owned work</span></div>
-          <div><small>Validated</small><strong>{validations.filter((item) => item.outcome === 'confirmed').length}</strong><span>Confirmed records</span></div>
+          <div><small>Validated</small><strong>{validations.filter((item) => item.outcome === 'confirmed').length}</strong><span>Attested records</span></div>
           <div><small>Needs review</small><strong>{validations.filter((item) => item.outcome === 'review' || item.outcome === 'partial').length}</strong><span>Open evidence</span></div>
         </div>
         {saveError && <div className="workbench-error" role="alert"><CircleAlert size={14} /> {saveError}</div>}
@@ -1574,14 +1599,13 @@ export function ProductionProcessStage(props: ProductionStageProps) {
                     onChange={(event) => setBulkResponse(event.target.value)}
                     rows={2}
                     minLength={2}
-                    placeholder="e.g. Confirmed with the process owner during a walkthrough on 4 March."
+                    placeholder="e.g. Process owner said invoice exceptions take 2 hours/day during a walkthrough on 4 March."
                   />
                 </label>
                 <div className="production-form-grid">
                   <label>
                     Outcome
                     <select value={bulkOutcome} onChange={(event) => setBulkOutcome(event.target.value as ValidationRecord['outcome'])}>
-                      <option value="confirmed">Confirmed</option>
                       <option value="partial">Partial</option>
                       <option value="review">Needs review</option>
                       <option value="rejected">Rejected</option>
@@ -1652,7 +1676,7 @@ export function ProductionProcessStage(props: ProductionStageProps) {
                         </span>
                         <select
                           className={`validation-select ${validation?.outcome ?? 'review'}`}
-                          aria-label={`Confirmation status for ${activity.name}`}
+                          aria-label={`Review status for ${activity.name}`}
                           value={validation?.outcome ?? 'review'}
                           disabled={!(props.canContribute ?? props.canEdit) || saving}
                           onChange={(event) => {
@@ -1666,7 +1690,7 @@ export function ProductionProcessStage(props: ProductionStageProps) {
                                 body: JSON.stringify({
                                   knowledgeItemId: activity.id,
                                   subjectType: 'activity',
-                                  response: validation?.response ?? `Confirmation status recorded for ${activity.name}.`,
+                                  response: validation?.response ?? `Review status recorded for ${activity.name}.`,
                                   outcome,
                                   question,
                                   evidenceType: validation?.evidenceType ?? 'assumption',
@@ -1677,7 +1701,6 @@ export function ProductionProcessStage(props: ProductionStageProps) {
                             })
                           }}
                         >
-                          <option value="confirmed">Confirmed</option>
                           <option value="partial">Partial</option>
                           <option value="review">Needs review</option>
                           <option value="rejected">Rejected</option>
@@ -1762,6 +1785,25 @@ export function ProductionProcessStage(props: ProductionStageProps) {
                 })
               })}
             />
+            {existingValidation && (
+              <ValidationAttestationPanel
+                validation={existingValidation}
+                saving={saving}
+                canEdit={props.canContribute ?? props.canEdit ?? false}
+                onAttest={(input) => void run(async () => {
+                  await apiRequest(
+                    `${pathFor(props.organisationId, props.assessment.id)}/validations/${existingValidation.id}/attest`,
+                    {
+                      method: 'POST',
+                      body: JSON.stringify({
+                        expectedVersion: existingValidation.version,
+                        ...input,
+                      }),
+                    },
+                  )
+                })}
+              />
+            )}
           </>
         )}
       </StageState>
@@ -1795,19 +1837,73 @@ function ProcessValidationForm({
       onSubmit={(event) => {
         event.preventDefault()
         if (response.trim().length < 2) return
-        onSave({ response, outcome, evidenceType, sourceReference, sourceArtifactId: sourceArtifactId || null, confidence: 'medium', provenance: 'organisation' })
+        onSave({
+          response,
+          outcome: outcome === 'confirmed' ? 'review' : outcome,
+          evidenceType,
+          sourceReference,
+          sourceArtifactId: sourceArtifactId || null,
+          confidence: 'medium',
+          provenance: 'organisation',
+        })
       }}
     >
-      <div><div><Target size={16} /><strong>Validate {process.name}</strong></div><small>{existing ? 'Update the latest validation record' : 'Create the first validation record'}</small></div>
-      <label>What did the team confirm?<textarea value={response} onChange={(event) => setResponse(event.target.value)} rows={3} disabled={!canEdit} placeholder="Describe the current workflow, exception or constraint." /></label>
+      <div><div><Target size={16} /><strong>Evidence for {process.name}</strong></div><small>{existing ? 'Update the open evidence record' : 'Create an open evidence record'}</small></div>
+      <label>What did the team report?<textarea value={response} onChange={(event) => setResponse(event.target.value)} rows={3} disabled={!canEdit} placeholder="Describe the current workflow, exception or constraint." /></label>
       <div className="production-form-grid">
-        <label>Outcome<select value={outcome} onChange={(event) => setOutcome(event.target.value as ValidationRecord['outcome'])} disabled={!canEdit}><option value="confirmed">Confirmed</option><option value="partial">Partial</option><option value="review">Needs review</option><option value="rejected">Rejected</option><option value="not_applicable">Not applicable</option></select></label>
+        <label>Outcome<select value={outcome === 'confirmed' ? 'review' : outcome} onChange={(event) => setOutcome(event.target.value as ValidationRecord['outcome'])} disabled={!canEdit}><option value="partial">Partial</option><option value="review">Needs review</option><option value="rejected">Rejected</option><option value="not_applicable">Not applicable</option></select><small className="field-help">Confirmed/validated evidence is recorded through the attestation command below.</small></label>
         <label>Evidence type<select value={evidenceType} onChange={(event) => setEvidenceType(event.target.value as ValidationRecord['evidenceType'])} disabled={!canEdit}><option value="interview">Interview</option><option value="document">Document</option><option value="system_observation">System observation</option><option value="data_extract">Data extract</option><option value="workshop">Workshop</option><option value="assumption">Assumption</option></select></label>
       </div>
       <label>Source reference<input value={sourceReference} onChange={(event) => setSourceReference(event.target.value)} disabled={!canEdit} placeholder="Document name, meeting, system or link" /></label>
       <label>Registered source (optional but recommended)<select value={sourceArtifactId} onChange={(event) => setSourceArtifactId(event.target.value)} disabled={!canEdit}><option value="">No registered source</option>{artifacts.filter((artifact) => artifact.status === 'active').map((artifact) => <option key={artifact.id} value={artifact.id}>{artifact.title} · {artifact.kind.replace('_', ' ')}</option>)}</select></label>
       {canEdit && <button className="primary-button" type="submit" disabled={saving || response.trim().length < 2}>{saving ? 'Saving validation...' : 'Save validation'} <Save size={14} /></button>}
     </form>
+  )
+}
+
+function ValidationAttestationPanel({
+  validation,
+  canEdit,
+  saving,
+  onAttest,
+}: {
+  validation: ValidationRecord
+  canEdit: boolean
+  saving: boolean
+  onAttest: (input: Record<string, unknown>) => void
+}) {
+  const [rationale, setRationale] = useState('')
+  const [outcome, setOutcome] = useState<'confirmed' | 'partial' | 'rejected' | 'not_applicable'>('confirmed')
+  const [status, setStatus] = useState<'validated' | 'open' | 'superseded'>('validated')
+  const hasActiveSource = Boolean(validation.sourceArtifactId)
+  const canSubmit = canEdit && !saving && rationale.trim().length >= 8 && (outcome !== 'confirmed' || hasActiveSource) && (status !== 'validated' || hasActiveSource)
+  return (
+    <section className="production-validation-sheet workflow-attestation-panel">
+      <div><div><ShieldCheck size={16} /><strong>Evidence attestation</strong></div><small>Explicit command · v{validation.version}</small></div>
+      <p className="production-sheet-note">Attestation is separate from editing an evidence record. Confirmed or validated outcomes require a source and rationale.</p>
+      <div className="production-form-grid">
+        <label>Outcome<select value={outcome} onChange={(event) => setOutcome(event.target.value as typeof outcome)} disabled={!canEdit}><option value="confirmed">Confirmed</option><option value="partial">Partial</option><option value="rejected">Rejected</option><option value="not_applicable">Not applicable</option></select></label>
+        <label>Status<select value={status} onChange={(event) => setStatus(event.target.value as typeof status)} disabled={!canEdit}><option value="validated">Validated</option><option value="open">Open</option><option value="superseded">Superseded</option></select></label>
+      </div>
+      <label>Rationale<textarea rows={2} value={rationale} onChange={(event) => setRationale(event.target.value)} disabled={!canEdit} placeholder="Why this evidence can be relied on, and what source was checked." /></label>
+      {!hasActiveSource && <p className="production-sheet-note">Select an active registered source before confirming or validating this evidence.</p>}
+      <button
+        type="button"
+        className="primary-button"
+        disabled={!canSubmit}
+        onClick={() => onAttest({
+          outcome,
+          status,
+          confidence: validation.confidence === 'unverified' ? 'medium' : validation.confidence,
+          rationale: rationale.trim(),
+          sourceArtifactId: validation.sourceArtifactId,
+          sourceReference: validation.sourceReference,
+          observedOn: validation.observedOn,
+        })}
+      >
+        {saving ? 'Attesting...' : 'Record attestation'} <ShieldCheck size={14} />
+      </button>
+    </section>
   )
 }
 
@@ -1979,7 +2075,7 @@ export function ProductionOpportunitiesStage(props: ProductionStageProps) {
           `${pathFor(props.organisationId, props.assessment.id)}/opportunities/${item.id}`,
           {
             method: 'PATCH',
-            body: JSON.stringify({ ...payload, expectedVersion: item.version }),
+            body: JSON.stringify({ ...safeOpportunityUpdate(payload), expectedVersion: item.version }),
           },
         )
       }))
@@ -2189,10 +2285,8 @@ export function ProductionOpportunitiesStage(props: ProductionStageProps) {
                     <select value={batchStatus} onChange={(event) => setBatchStatus(event.target.value as ProductionOpportunity['status'])} disabled={!canBatchUpdate}>
                       <option value="candidate">Candidate</option>
                       <option value="review">Review</option>
-                      <option value="validated">Validated</option>
                       <option value="modelled">Modelled</option>
                       <option value="prioritised">Prioritised</option>
-                      <option value="approved">Approved</option>
                       <option value="rejected">Rejected</option>
                     </select>
                   </label>
@@ -2499,7 +2593,7 @@ export function ProductionOpportunitiesStage(props: ProductionStageProps) {
                   void run(async () => {
                     await apiRequest(
                       `${pathFor(props.organisationId, props.assessment.id)}/opportunities/${selected.id}`,
-                      { method: 'PATCH', body: JSON.stringify({ ...input, expectedVersion: selected.version }) },
+                      { method: 'PATCH', body: JSON.stringify({ ...safeOpportunityUpdate(input), expectedVersion: selected.version }) },
                     )
                   })
                 }
@@ -2647,7 +2741,7 @@ function OpportunityEditor({
       leadershipRationale: blueprint.leadershipRationale,
       solutionConfidence: blueprint.solutionConfidence,
       priorityBand: curr.priorityBand === 'unscored' ? 'now' : curr.priorityBand,
-      status: curr.status === 'candidate' ? 'validated' : curr.status,
+      status: curr.status === 'candidate' ? 'review' : curr.status,
     }))
   }
 
@@ -2660,7 +2754,7 @@ function OpportunityEditor({
         desiredOutcome: draft.desiredOutcome,
         ownerUserId: draft.ownerUserId,
         opportunityType: draft.opportunityType,
-        status: draft.status,
+        status: safeOpportunityStatuses.includes(draft.status) ? draft.status : 'review',
         microsoftSolutionArea: draft.microsoftSolutionArea,
         microsoftProducts: draft.microsoftProducts,
         microsoftCapability: draft.microsoftCapability,
@@ -2689,7 +2783,6 @@ function OpportunityEditor({
         valueFormula: draft.valueFormula ?? '',
         valueSource: draft.valueSource ?? '',
         valueSourceMetadata: draft.valueSourceMetadata ?? {},
-        valueValidated: draft.valueValidated,
         valueScore: draft.valueScore,
         feasibilityScore: draft.feasibilityScore,
         readinessScore: draft.readinessScore,
@@ -2732,7 +2825,7 @@ function OpportunityEditor({
       <label>Opportunity description<textarea value={draft.description} onChange={(event) => set('description', event.target.value)} rows={3} disabled={!canEdit} /></label>
       <label>Desired outcome<textarea value={draft.desiredOutcome} onChange={(event) => set('desiredOutcome', event.target.value)} rows={2} disabled={!canEdit} placeholder="What measurable change should this create?" /></label>
       <div className="production-form-grid">
-        <label>Status<select value={draft.status} onChange={(event) => set('status', event.target.value as ProductionOpportunity['status'])} disabled={!canEdit}><option value="candidate">Candidate</option><option value="review">Review</option><option value="validated">Validated</option><option value="modelled">Modelled</option><option value="prioritised">Prioritised</option><option value="approved">Approved</option><option value="rejected">Do not pursue</option></select></label>
+        <label>Status<select value={safeOpportunityStatuses.includes(draft.status) ? draft.status : 'review'} onChange={(event) => set('status', event.target.value as ProductionOpportunity['status'])} disabled={!canEdit}><option value="candidate">Candidate</option><option value="review">Review</option><option value="modelled">Modelled</option><option value="prioritised">Prioritised</option><option value="rejected">Do not pursue</option></select><small className="field-help">Validated and approved are explicit attestation/governance commands, not generic edits.</small></label>
         <label>Priority band<select value={draft.priorityBand} onChange={(event) => set('priorityBand', event.target.value as ProductionPriorityBand)} disabled={!canEdit}><option value="unscored">Unscored</option><option value="now">Now</option><option value="next">Next</option><option value="later">Later</option><option value="do_not_pursue">Do not pursue</option></select></label>
       </div>
       <label>Accountable owner<select value={draft.ownerUserId ?? ''} onChange={(event) => set('ownerUserId', event.target.value || null)} disabled={!canEdit}><option value="">Owner to assign</option>{members.map((member) => <option key={member.id} value={member.id}>{member.displayName} · {member.email}</option>)}</select></label>
@@ -2794,14 +2887,119 @@ function OpportunityEditor({
   )
 }
 
+function ValueAttestationPanel({
+  opportunity,
+  artifacts,
+  canEdit,
+  saving,
+  onValueAttest,
+  onScoreAttest,
+}: {
+  opportunity: ProductionOpportunity
+  artifacts: Array<{ id: string; title: string; kind: string; status: string }>
+  canEdit: boolean
+  saving: boolean
+  onValueAttest: (input: Record<string, unknown>) => void
+  onScoreAttest: (input: Record<string, unknown>) => void
+}) {
+  const [valueRationale, setValueRationale] = useState('')
+  const [scoreRationale, setScoreRationale] = useState(opportunity.scoreRationale ?? '')
+  const [sourceArtifactId, setSourceArtifactId] = useState('')
+  const activeArtifacts = artifacts.filter((artifact) => artifact.status === 'active')
+  const hasCompleteValueRange = [
+    opportunity.annualValueLow,
+    opportunity.annualValueBase,
+    opportunity.annualValueHigh,
+    opportunity.investmentRequiredLow,
+    opportunity.investmentRequiredBase,
+    opportunity.investmentRequiredHigh,
+  ].every((value) => value !== null && value !== undefined)
+  const valueReady =
+    canEdit &&
+    !saving &&
+    valueRationale.trim().length >= 8 &&
+    Boolean(sourceArtifactId) &&
+    hasCompleteValueRange &&
+    Boolean(opportunity.valueFormula?.trim()) &&
+    Boolean(opportunity.valueSource?.trim()) &&
+    opportunity.valueAssumptions.length > 0
+  const scoreReady = canEdit && !saving && scoreRationale.trim().length >= 8
+  return (
+    <section className="production-validation-sheet workflow-attestation-panel">
+      <div><div><ShieldCheck size={16} /><strong>Value and scoring attestation</strong></div><small>Explicit commands · v{opportunity.version}</small></div>
+      <p className="production-sheet-note">Draft value and score fields can be edited above. Marking value as attested or priority as formally scored uses explicit endpoints with rationale.</p>
+      <label>Source artifact<select value={sourceArtifactId} onChange={(event) => setSourceArtifactId(event.target.value)} disabled={!canEdit}><option value="">Select active source</option>{activeArtifacts.map((artifact) => <option key={artifact.id} value={artifact.id}>{artifact.title} · {artifact.kind.replace('_', ' ')}</option>)}</select></label>
+      <label>Value attestation rationale<textarea rows={2} value={valueRationale} onChange={(event) => setValueRationale(event.target.value)} disabled={!canEdit} placeholder="Reference the evidence, assumptions and source used for the value range." /></label>
+      <button
+        type="button"
+        className="primary-button"
+        disabled={!valueReady}
+        onClick={() => onValueAttest({
+          rationale: valueRationale.trim(),
+          valueConfidence: opportunity.valueConfidence,
+          annualValueLow: opportunity.annualValueLow ?? opportunity.annualValue ?? null,
+          annualValueBase: opportunity.annualValueBase ?? opportunity.annualValue ?? null,
+          annualValueHigh: opportunity.annualValueHigh ?? opportunity.annualValue ?? null,
+          investmentRequiredLow: opportunity.investmentRequiredLow ?? opportunity.investmentRequired ?? null,
+          investmentRequiredBase: opportunity.investmentRequiredBase ?? opportunity.investmentRequired ?? null,
+          investmentRequiredHigh: opportunity.investmentRequiredHigh ?? opportunity.investmentRequired ?? null,
+          valueFormula: opportunity.valueFormula ?? '',
+          valueSource: opportunity.valueSource ?? '',
+          valueAssumptions: opportunity.valueAssumptions,
+          sourceArtifactIds: [sourceArtifactId],
+        })}
+      >
+        {saving ? 'Attesting...' : 'Attest value'} <ShieldCheck size={14} />
+      </button>
+      <label>Scoring rationale<textarea rows={2} value={scoreRationale} onChange={(event) => setScoreRationale(event.target.value)} disabled={!canEdit} placeholder="Why this score and priority band are appropriate." /></label>
+      <button
+        type="button"
+        className="secondary-button"
+        disabled={!scoreReady}
+        onClick={() => onScoreAttest({
+          rationale: scoreRationale.trim(),
+          valueScore: opportunity.valueScore,
+          feasibilityScore: opportunity.feasibilityScore,
+          readinessScore: opportunity.readinessScore,
+          strategicAlignmentScore: opportunity.strategicAlignmentScore,
+          riskScore: opportunity.riskScore,
+          scoringWeights: opportunity.scoringWeights,
+          weightedScore: opportunity.weightedScore,
+          scoreRationale: scoreRationale.trim(),
+          priorityBand: opportunity.priorityBand,
+          nextStep: opportunity.nextStep,
+        })}
+      >
+        {saving ? 'Recording...' : 'Attest scoring'} <Check size={14} />
+      </button>
+      {!valueReady && <p className="production-sheet-note">Value attestation needs an active source, complete low/base/high value and investment ranges, formula, source, assumptions and rationale.</p>}
+    </section>
+  )
+}
+
 export function ProductionValueStage(props: ProductionStageProps) {
   const { data, error, refresh } = useStageData(props.organisationId, props.assessment.id)
   const { saving, error: saveError, run } = useMutation(refresh)
   const [selectedId, setSelectedId] = useState<string | null>(null)
+  const [members, setMembers] = useState<RoadmapMember[]>([])
   const opportunities = data?.opportunities ?? []
   const selected = opportunities.find((item) => item.id === selectedId) ?? opportunities[0]
   const modelled = opportunities.filter((item) => item.annualValue !== null && item.investmentRequired !== null)
   const totalValue = modelled.reduce((sum, item) => sum + (item.annualValue ?? 0), 0)
+  useEffect(() => {
+    if (!props.canEdit) return
+    let cancelled = false
+    void apiRequest<{ members: RoadmapMember[] }>(
+      `/api/organisations/${props.organisationId}/members`,
+    ).then((result) => {
+      if (!cancelled) setMembers(result.members)
+    }).catch(() => {
+      if (!cancelled) setMembers([])
+    })
+    return () => {
+      cancelled = true
+    }
+  }, [props.canEdit, props.organisationId])
   return (
     <div className="page production-stage-page">
       <StageHeader {...props} title="Value" description="Build conservative, transparent business cases from assumptions the organisation can validate." />
@@ -2809,7 +3007,7 @@ export function ProductionValueStage(props: ProductionStageProps) {
         <section className="production-stage-intro"><div><strong>Value is a model, not a promise</strong><p>Record annual benefit, investment, hours saved, payback, confidence and assumptions. A value estimate is not ready for approval until its evidence and owner are clear.</p></div><button className="secondary-button" onClick={() => props.onNavigate('process')}>Review process evidence <ArrowRight size={15} /></button></section>
         {saveError && <div className="workbench-error" role="alert"><CircleAlert size={14} /> {saveError}</div>}
         <div className="production-stage-metrics"><div><small>Opportunities</small><strong>{opportunities.length}</strong><span>Production records</span></div><div><small>Modelled</small><strong>{modelled.length}</strong><span>Value and investment entered</span></div><div><small>Annual value</small><strong>{totalValue ? `${opportunities[0]?.currency ?? 'GBP'} ${Math.round(totalValue).toLocaleString()}` : 'Not set'}</strong><span>Unvalidated total</span></div></div>
-        {opportunities.length ? <div className="production-opportunity-workspace"><section className="production-data-sheet"><header><div><BarChart3 size={16} /><strong>Value register</strong></div><small>Assumptions remain visible</small></header><div className="production-opportunity-list">{opportunities.map((item) => <button key={item.id} className={`production-opportunity-row ${selected?.id === item.id ? 'active' : ''}`} onClick={() => setSelectedId(item.id)}><span className="production-opportunity-copy"><strong>{item.title}</strong><small>{item.annualValue !== null ? `${item.currency} ${Math.round(item.annualValue).toLocaleString()} annual value` : 'No value estimate'} · {item.valueConfidence}</small></span><span className="production-status">{item.valueValidated ? 'Validated' : 'Hypothesis'}</span></button>)}</div></section>{selected && <OpportunityEditor opportunity={selected} members={[]} canEdit={props.canEdit ?? false} saving={saving} onSave={(input) => void run(async () => { await apiRequest(`${pathFor(props.organisationId, props.assessment.id)}/opportunities/${selected.id}`, { method: 'PATCH', body: JSON.stringify({ ...input, expectedVersion: selected.version }) }) })} />}</div> : <div className="production-stage-empty"><h2>Promote an opportunity before modelling value</h2><p>Use the Opportunities stage to turn a selected discovery use case into a production record.</p><button className="primary-button" onClick={() => props.onNavigate('portfolio')}>Open opportunities <ArrowRight size={15} /></button></div>}
+        {opportunities.length ? <div className="production-opportunity-workspace"><section className="production-data-sheet"><header><div><BarChart3 size={16} /><strong>Value register</strong></div><small>Assumptions remain visible</small></header><div className="production-opportunity-list">{opportunities.map((item) => <button key={item.id} className={`production-opportunity-row ${selected?.id === item.id ? 'active' : ''}`} onClick={() => setSelectedId(item.id)}><span className="production-opportunity-copy"><strong>{item.title}</strong><small>{item.annualValue !== null ? `${item.currency} ${Math.round(item.annualValue).toLocaleString()} annual value` : 'No value estimate'} · {item.valueConfidence}</small></span><span className="production-status">{item.valueValidated ? 'Value attested' : 'Hypothesis'}</span></button>)}</div></section>{selected && <><OpportunityEditor opportunity={selected} members={members} canEdit={props.canEdit ?? false} saving={saving} onSave={(input) => void run(async () => { await apiRequest(`${pathFor(props.organisationId, props.assessment.id)}/opportunities/${selected.id}`, { method: 'PATCH', body: JSON.stringify({ ...safeOpportunityUpdate(input), expectedVersion: selected.version }) }) })} /><ValueAttestationPanel opportunity={selected} artifacts={data?.artifacts ?? []} canEdit={props.canEdit ?? false} saving={saving} onValueAttest={(input) => void run(async () => { await apiRequest(`${pathFor(props.organisationId, props.assessment.id)}/opportunities/${selected.id}/value-attestations`, { method: 'POST', body: JSON.stringify({ expectedVersion: selected.version, ...input }) }) })} onScoreAttest={(input) => void run(async () => { await apiRequest(`${pathFor(props.organisationId, props.assessment.id)}/opportunities/${selected.id}/scoring-attestations`, { method: 'POST', body: JSON.stringify({ expectedVersion: selected.version, ...input }) }) })} /></>}</div> : <div className="production-stage-empty"><h2>Promote an opportunity before modelling value</h2><p>Use the Opportunities stage to turn a selected discovery use case into a production record.</p><button className="primary-button" onClick={() => props.onNavigate('portfolio')}>Open opportunities <ArrowRight size={15} /></button></div>}
       </StageState>
     </div>
   )
@@ -2821,6 +3019,8 @@ export function ProductionRoadmapStage(props: ProductionStageProps) {
   const [creating, setCreating] = useState(false)
   const [editing, setEditing] = useState<RoadmapInitiativeRecord | null>(null)
   const [composing, setComposing] = useState(false)
+  const [validatingRoadmap, setValidatingRoadmap] = useState(false)
+  const [roadmapFindings, setRoadmapFindings] = useState<RoadmapValidationFinding[]>([])
   const [members, setMembers] = useState<RoadmapMember[]>([])
   const initiatives = useMemo(() => data?.initiatives ?? [], [data?.initiatives])
   const opportunities = useMemo(() => data?.opportunities ?? [], [data?.opportunities])
@@ -2836,6 +3036,26 @@ export function ProductionRoadmapStage(props: ProductionStageProps) {
       `/api/organisations/${props.organisationId}/members`,
     ).then((result) => setMembers(result.members))
   }, [props.canEdit, props.organisationId])
+  const validateRoadmap = () => {
+    setValidatingRoadmap(true)
+    void apiRequest<{ findings: RoadmapValidationFinding[] }>(
+      `${pathFor(props.organisationId, props.assessment.id)}/delivery/validate-roadmap`,
+      {
+        method: 'POST',
+        body: JSON.stringify({
+          initiativeIds: initiatives.map((initiative) => initiative.id),
+        }),
+      },
+    ).then((result) => {
+      setRoadmapFindings(result.findings ?? [])
+    }).catch((validationError) => {
+      setRoadmapFindings([{
+        severity: 'blocking',
+        code: 'roadmap_validation_unavailable',
+        message: validationError instanceof Error ? validationError.message : 'Roadmap validation endpoint is unavailable.',
+      }])
+    }).finally(() => setValidatingRoadmap(false))
+  }
   return (
     <div className="page production-stage-page">
       <StageHeader {...props} title="Roadmap" description="Sequence validated opportunities into owned initiatives with timing, measures, dependencies and governance conditions." />
@@ -2843,25 +3063,21 @@ export function ProductionRoadmapStage(props: ProductionStageProps) {
         <section className="production-stage-intro"><div><strong>A roadmap is a set of decisions, not a shortlist sorted by position</strong><p>Each initiative should have an owner, period, success measure and known dependency. Keep unvalidated work in draft until the team agrees what happens next.</p></div>{props.canEdit && <div className="heading-actions"><button className="secondary-button" disabled={saving || composing || !approvedWithoutRoadmap.length} onClick={() => {
           setComposing(true)
           void run(async () => {
-            for (const opportunity of approvedWithoutRoadmap) {
-              await apiRequest(`${pathFor(props.organisationId, props.assessment.id)}/roadmap`, { method: 'POST', body: JSON.stringify({
-                opportunityId: opportunity.id,
-                title: `Pilot: ${opportunity.title}`,
-                description: opportunity.desiredOutcome || opportunity.description,
-                stage: opportunity.priorityBand === 'now' ? 'quick_win' : opportunity.priorityBand === 'later' ? 'strategic' : 'near_term',
-                period: opportunity.priorityBand === 'now' ? 'Next 90 days' : 'Timing to confirm',
-                status: 'draft',
-                expectedValue: opportunity.annualValue,
-                currency: opportunity.currency,
-                successMeasures: ['Confirm measurable baseline and target outcome'],
-                risks: opportunity.valueAssumptions.slice(0, 2),
-                notes: 'Composed from an approved production opportunity; confirm owner, timing and dependencies.',
-                dependencyIds: [],
-              }) })
-            }
+            await apiRequest(`${pathFor(props.organisationId, props.assessment.id)}/accelerators/roadmap-bundle`, {
+              method: 'POST',
+              body: JSON.stringify({
+                idempotencyKey: `roadmap-bundle:${Date.now()}`,
+                opportunityIds: approvedWithoutRoadmap.map((opportunity) => opportunity.id),
+              }),
+            })
+            props.onNotify?.('Reviewed roadmap, pilot and governance proposals were drafted in the Decision Room queue.')
           }).finally(() => setComposing(false))
-        }}><Sparkles size={14} /> {composing ? 'Composing...' : `Compose ${approvedWithoutRoadmap.length || ''} pilots`}</button><button className="primary-button" onClick={() => setCreating((value) => !value)}><Plus size={15} /> Add initiative</button></div>}</section>
+        }}><Sparkles size={14} /> {composing ? 'Drafting...' : `Draft ${approvedWithoutRoadmap.length || ''} delivery companions`}</button><button className="primary-button" onClick={() => setCreating((value) => !value)}><Plus size={15} /> Add initiative</button></div>}</section>
         {saveError && <div className="workbench-error" role="alert"><CircleAlert size={14} /> {saveError}</div>}
+        <div className="workflow-delivery-grid">
+          <RoadmapValidationPanel findings={roadmapFindings} validating={validatingRoadmap} onValidate={validateRoadmap} />
+          <DeliveryPreviewPanel opportunities={opportunities} initiatives={initiatives} />
+        </div>
         {(creating || editing) && <RoadmapForm
           key={editing?.id ?? 'new'}
           initial={editing ?? undefined}

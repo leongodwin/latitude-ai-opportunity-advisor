@@ -43,7 +43,11 @@ const configSchema = z
     }
   })
 
-const parsed = configSchema.safeParse(process.env)
+// Test commands can run in a worktree whose dotenv files contain live provider keys.
+const environment = process.env.NODE_ENV === 'test'
+  ? { ...process.env, OPENROUTER_API_KEY: undefined, OPENROUTER_MODEL: undefined }
+  : process.env
+const parsed = configSchema.safeParse(environment)
 
 if (!parsed.success) {
   const details = parsed.error.issues

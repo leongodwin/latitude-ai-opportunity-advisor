@@ -92,6 +92,9 @@ export function DecisionRoom({ organisationId, assessment, onNavigate }: Decisio
   const [artifactKind, setArtifactKind] = useState<SourceArtifact['kind']>('document')
   const [artifactUri, setArtifactUri] = useState('')
   const [governing, setGoverning] = useState(false)
+  const [selectedOpportunityId, setSelectedOpportunityId] = useState<string | null>(null)
+  const [governanceRationale, setGovernanceRationale] = useState('')
+  const [notice, setNotice] = useState<string | null>(null)
   const [composing, setComposing] = useState(false)
   const [remediating, setRemediating] = useState(false)
 
@@ -130,6 +133,11 @@ export function DecisionRoom({ organisationId, assessment, onNavigate }: Decisio
             decisions: decisions.decisions,
             cockpit: cockpit.cockpit,
           })
+          setSelectedOpportunityId((current) =>
+            current && opportunities.opportunities.some((item) => item.id === current)
+              ? current
+              : opportunities.opportunities[0]?.id ?? null,
+          )
           setError(null)
         }
       })
@@ -222,6 +230,7 @@ export function DecisionRoom({ organisationId, assessment, onNavigate }: Decisio
   )
   const pendingProposals = data?.proposals.filter((item) => item.status === 'pending') ?? []
   const pendingClaims = data?.claims.filter((item) => item.validationStatus === 'pending') ?? []
+  const selectedOpportunity = opportunities.find((item) => item.id === selectedOpportunityId) ?? null
   const overlapPairs = opportunities.flatMap((left, index) =>
     opportunities.slice(index + 1).filter((right) => {
       const leftWords = new Set(left.title.toLowerCase().split(/\W+/).filter((word) => word.length > 4))
@@ -292,9 +301,11 @@ export function DecisionRoom({ organisationId, assessment, onNavigate }: Decisio
 
   const recordGovernanceDecision = async (
     decision: 'approve' | 'validate' | 'defer' | 'reject',
-    opportunityId?: string,
   ) => {
-    if (governing) return
+    if (governing || !selectedOpportunityId || governanceRationale.trim().length < 8) {
+      setError('Select an opportunity and provide at least 8 characters of rationale before recording a decision.')
+      return
+    }
     setGoverning(true)
     try {
       const result = await apiRequest<{
@@ -304,8 +315,8 @@ export function DecisionRoom({ organisationId, assessment, onNavigate }: Decisio
         method: 'POST',
         body: JSON.stringify({
           decision,
-          opportunityId: opportunityId ?? null,
-          rationale: `Leadership recorded ${decision} from the Decision Room.`,
+          opportunityId: selectedOpportunityId,
+          rationale: governanceRationale.trim(),
         }),
       })
       setData((current) => current ? {
@@ -313,8 +324,12 @@ export function DecisionRoom({ organisationId, assessment, onNavigate }: Decisio
         decisions: [result.decision, ...current.decisions],
         readiness: result.readiness,
       } : current)
+      setGovernanceRationale('')
+      setNotice(`${decision[0].toUpperCase()}${decision.slice(1)} recorded for ${opportunities.find((item) => item.id === selectedOpportunityId)?.title ?? 'the selected opportunity'}.`)
+      setRefreshKey((value) => value + 1)
       setError(null)
     } catch (decisionError) {
+      setNotice(null)
       setError(decisionError instanceof Error ? decisionError.message : 'Governance decision could not be saved.')
     } finally {
       setGoverning(false)
@@ -357,6 +372,7 @@ export function DecisionRoom({ organisationId, assessment, onNavigate }: Decisio
       </div>
 
       {error && <div className="workbench-error" role="alert"><CircleAlert size={14} /> {error}</div>}
+      {notice && <div className="workbench-success" role="status">{notice}</div>}
 
       <section className="decision-room-hero">
         <div>
@@ -406,7 +422,15 @@ export function DecisionRoom({ organisationId, assessment, onNavigate }: Decisio
           {opportunities.length ? (
             <div className="decision-room-list">
               {opportunities.slice(0, 5).map((item) => (
-                <button key={item.id} onClick={() => onNavigate('portfolio')}>
+                <button
+                  key={item.id}
+                  className={item.id === selectedOpportunityId ? 'is-selected' : undefined}
+                  aria-pressed={item.id === selectedOpportunityId}
+                  onClick={() => {
+                    setSelectedOpportunityId(item.id)
+                    onNavigate('portfolio')
+                  }}
+                >
                   <span className={`decision-signal ${item.valueValidated ? 'ready' : 'attention'}`} />
                   <span><strong>{item.title}</strong><small>{item.nextStep || 'Confirm owner, evidence and next action.'}{item.annualValueLow != null && item.annualValueHigh != null ? ` · ${item.currency} ${Math.round(item.annualValueLow).toLocaleString()}–${Math.round(item.annualValueHigh).toLocaleString()} range` : ''}</small></span>
                   <ArrowRight size={15} />
@@ -463,12 +487,39 @@ export function DecisionRoom({ organisationId, assessment, onNavigate }: Decisio
       <AcceleratorConsole organisationId={organisationId} assessment={assessment} />
       <section className="production-data-sheet decision-room-governance">
         <header><div><ShieldCheck size={16} /><strong>Governance record</strong></div><small>{data?.readiness.ready ? 'All approval gates passed' : `${data?.readiness.blockers.length ?? 0} approval gate${(data?.readiness.blockers.length ?? 0) === 1 ? '' : 's'} open`}</small></header>
-        <p className="production-sheet-note">Validate, defer or reject incomplete hypotheses. Approve is enabled only when every readiness gate passes.</p>
+        <p className="production-sheet-note">Choose one opportunity and record the leadership rationale. Approve is enabled only when every readiness gate passes.</p>
+        <div className="decision-governance-target">
+          <label>
+            <span>Decision target</span>
+            <select
+              value={selectedOpportunityId ?? ''}
+              onChange={(event) => setSelectedOpportunityId(event.target.value || null)}
+              aria-label="Decision target opportunity"
+            >
+              <option value="" disabled>Select an opportunity</option>
+              {opportunities.map((item) => <option key={item.id} value={item.id}>{item.title}</option>)}
+            </select>
+          </label>
+          <div className="decision-governance-target-summary">
+            <strong>{selectedOpportunity?.title ?? 'No opportunity selected'}</strong>
+            <small>{selectedOpportunity?.nextStep || 'Select an opportunity to see its next step.'}</small>
+          </div>
+        </div>
+        <label className="decision-governance-rationale">
+          <span>Leadership rationale</span>
+          <textarea
+            value={governanceRationale}
+            onChange={(event) => setGovernanceRationale(event.target.value)}
+            placeholder="Record why this opportunity is approved, validated next, deferred or rejected."
+            rows={3}
+            aria-label="Leadership rationale"
+          />
+        </label>
         <div className="decision-governance-actions">
-          <button className="primary-button" disabled={!data?.readiness.ready || governing || !opportunities.length} onClick={() => void recordGovernanceDecision('approve', opportunities[0]?.id)}>Approve</button>
-          <button className="secondary-button" disabled={governing || !opportunities.length} onClick={() => void recordGovernanceDecision('validate', opportunities[0]?.id)}>Validate next</button>
-          <button className="secondary-button" disabled={governing || !opportunities.length} onClick={() => void recordGovernanceDecision('defer', opportunities[0]?.id)}>Defer</button>
-          <button className="text-button" disabled={governing || !opportunities.length} onClick={() => void recordGovernanceDecision('reject', opportunities[0]?.id)}>Reject</button>
+          <button className="primary-button" disabled={!data?.readiness.ready || governing || !selectedOpportunityId || governanceRationale.trim().length < 8} onClick={() => void recordGovernanceDecision('approve')}>Approve</button>
+          <button className="secondary-button" disabled={governing || !selectedOpportunityId || governanceRationale.trim().length < 8} onClick={() => void recordGovernanceDecision('validate')}>Validate next</button>
+          <button className="secondary-button" disabled={governing || !selectedOpportunityId || governanceRationale.trim().length < 8} onClick={() => void recordGovernanceDecision('defer')}>Defer</button>
+          <button className="text-button" disabled={governing || !selectedOpportunityId || governanceRationale.trim().length < 8} onClick={() => void recordGovernanceDecision('reject')}>Reject</button>
         </div>
         {!!data?.decisions.length && <div className="decision-history">{data.decisions.slice(0, 4).map((item) => <span key={item.id}><strong>{item.decision}</strong><small>{new Date(item.createdAt).toLocaleString()}</small></span>)}</div>}
       </section>

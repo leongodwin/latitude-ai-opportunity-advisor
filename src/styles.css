@@ -1423,6 +1423,16 @@ button:disabled {
   background: var(--paper-blue);
 }
 
+.decision-room-list button.is-selected {
+  background: var(--teal-soft);
+  box-shadow: inset 3px 0 0 var(--teal);
+}
+
+.decision-room-list button:focus-visible {
+  position: relative;
+  z-index: 1;
+}
+
 .decision-room-list button > span:nth-child(2) {
   flex: 1;
   min-width: 0;
@@ -1508,6 +1518,75 @@ button:disabled {
   gap: 8px;
   padding: 14px 17px;
   border-top: 1px solid var(--line);
+}
+
+.decision-governance-target {
+  display: grid;
+  grid-template-columns: minmax(220px, .8fr) 1.2fr;
+  gap: 12px;
+  padding: 14px 17px 0;
+}
+
+.decision-governance-target label,
+.decision-governance-rationale {
+  display: grid;
+  gap: 5px;
+}
+
+.decision-governance-target label > span,
+.decision-governance-rationale > span {
+  color: var(--ink-soft);
+  font-size: 10px;
+  font-weight: 700;
+  letter-spacing: .08em;
+  text-transform: uppercase;
+}
+
+.decision-governance-target select,
+.decision-governance-rationale textarea {
+  width: 100%;
+  padding: 9px 10px;
+  color: var(--ink);
+  background: var(--paper-blue);
+  border: 1px solid var(--line);
+  border-radius: 2px;
+  font-size: 12px;
+}
+
+.decision-governance-target-summary {
+  display: grid;
+  align-content: center;
+  gap: 4px;
+  min-height: 38px;
+  padding: 8px 10px;
+  background: var(--paper-blue);
+  border: 1px solid var(--line);
+}
+
+.decision-governance-target-summary small {
+  color: var(--ink-soft);
+  font-size: 11px;
+}
+
+.decision-governance-rationale {
+  padding: 14px 17px 0;
+}
+
+.decision-governance-rationale textarea {
+  min-height: 74px;
+  resize: vertical;
+}
+
+.workbench-success {
+  display: flex;
+  align-items: center;
+  gap: 8px;
+  margin-bottom: 1rem;
+  padding: 10px 12px;
+  color: var(--teal-deep);
+  background: var(--teal-soft);
+  border: 1px solid var(--teal);
+  font-size: 12px;
 }
 
 .decision-room-proposals {
@@ -1638,6 +1717,10 @@ button:disabled {
   }
 
   .decision-source-form {
+    grid-template-columns: 1fr;
+  }
+
+  .decision-governance-target {
     grid-template-columns: 1fr;
   }
 
@@ -10244,7 +10327,5 @@ td small {
   font-weight: 600;
   color: #15803d;
 }
-
-
 
 

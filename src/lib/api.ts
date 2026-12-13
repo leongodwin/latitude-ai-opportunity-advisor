@@ -1,3 +1,15 @@
+import { sharedReads } from './workspaceReads'
+
+const inFlight = sharedReads()
+const channel = typeof window !== 'undefined' && typeof BroadcastChannel !== 'undefined'
+  ? new BroadcastChannel('latitude:workspace') : null
+channel?.addEventListener('message', ({ data }) => {
+  if (typeof data !== 'string' || !data.startsWith('/api/')) return
+  inFlight.clear()
+  window.dispatchEvent(new CustomEvent('latitude:external-save', { detail: data }))
+})
+
+
 export class ApiError extends Error {
   constructor(
     public readonly status: number,
@@ -26,11 +38,27 @@ const requestActivity: RequestActivitySnapshot = {
   lastError: null,
 }
 
+const openDrafts = new Map<symbol,boolean>()
+export function registerOpenDraft(conflict = false) {
+  const id = Symbol()
+  openDrafts.set(id,conflict)
+  publishRequestActivity()
+  return () => { openDrafts.delete(id); publishRequestActivity() }
+}
+
+export function activitySnapshot(): RequestActivitySnapshot {
+  const status = requestActivity.status
+  if (openDrafts.size && !['saving', 'conflict', 'failed'].includes(status)) {
+    return { ...requestActivity, status: [...openDrafts.values()].includes(true) ? 'conflict' : 'dirty' }
+  }
+  return {...requestActivity}
+}
+
 function publishRequestActivity() {
   if (typeof window === 'undefined') return
   window.dispatchEvent(
     new CustomEvent<RequestActivitySnapshot>('latitude:request-activity', {
-      detail: { ...requestActivity },
+      detail: activitySnapshot(),
     }),
   )
 }
@@ -47,16 +75,23 @@ function beginRequest(method?: string) {
   publishRequestActivity()
 }
 
-function finishRequest(method: string | undefined, error?: ApiError) {
+function finishRequest(method: string | undefined, error?: ApiError, path?: string, result?: unknown) {
   const isMutation = Boolean(method && !['GET', 'HEAD'].includes(method.toUpperCase()))
   requestActivity.pending = Math.max(0, requestActivity.pending - 1)
-  if (error) {
+  if (error && isMutation) {
     requestActivity.status = error.status === 409 ? 'conflict' : 'failed'
     requestActivity.lastError = error.message
   } else if (isMutation) {
     requestActivity.status = 'saved'
     requestActivity.lastSavedAt = Date.now()
     requestActivity.lastError = null
+    const preview = path?.endsWith('/delivery/programme') && !(result && typeof result === 'object' && 'created' in result)
+    if (path && !preview && typeof window !== 'undefined' && !/\/(preview|suggest|refresh|export|exports|downloads?|transcribe|validate-roadmap)(?:\/|\?|$)/.test(path)) {
+      inFlight.clear()
+      window.dispatchEvent(new CustomEvent('latitude:record-saved', { detail: path }))
+      // Only broadcast an invalidation path. Never send evidence, responses or credentials.
+      if (path.startsWith('/api/organisations/')) channel?.postMessage(path.split('?')[0])
+    }
   } else if (requestActivity.pending === 0 && requestActivity.status === 'saving') {
     requestActivity.status = 'idle'
   }
@@ -71,7 +106,14 @@ interface ErrorResponse {
   }
 }
 
-export async function apiRequest<T>(
+export function apiRequest<T>(path: string, options: RequestInit = {}): Promise<T> {
+  if (Object.keys(options).length === 0) {
+    return inFlight.get(path, () => request<T>(path, options))
+  }
+  return request<T>(path, options)
+}
+
+async function request<T>(
   path: string,
   options: RequestInit = {},
 ): Promise<T> {
@@ -97,12 +139,18 @@ export async function apiRequest<T>(
   }
 
   if (response.status === 204) {
-    finishRequest(options.method)
+    finishRequest(options.method, undefined, path)
     return undefined as T
   }
 
   const body = (await response.json().catch(() => ({}))) as T & ErrorResponse
   if (!response.ok) {
+    if ([401, 403, 409].includes(response.status)) {
+      inFlight.clear()
+      if (response.status === 409 && typeof window !== 'undefined') {
+        window.dispatchEvent(new CustomEvent('latitude:external-save', { detail: path }))
+      }
+    }
     const error = new ApiError(
       response.status,
       body.error?.code ?? 'request_failed',
@@ -113,6 +161,6 @@ export async function apiRequest<T>(
     throw error
   }
 
-  finishRequest(options.method)
+  finishRequest(options.method, undefined, path, body)
   return body
 }

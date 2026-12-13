@@ -119,6 +119,7 @@ export type ProductionPriorityBand =
   | 'do_not_pursue'
 
 export interface ProductionOpportunity {
+  latestDecision?: 'defer' | 'approve' | 'validate' | 'reject' | null
   id: string
   discoveryItemId: string
   processKnowledgeId: string | null
@@ -493,6 +494,18 @@ export interface ReportBaseline {
 }
 
 export interface ReportValueRange {
+  recordedStatus?: string
+  latestDecision?: string | null
+  governanceDecision?: import('../../server/lib/governance').GovernanceDecision | null
+  id?: string | null
+  description?: string
+  desiredOutcome?: string
+  nextStep?: string
+  priorityBand?: string
+  status?: string
+  valueScore?: number | null
+  feasibilityScore?: number | null
+  calculation?: import('../../server/lib/opportunity-value').OpportunityValueCalculation
   title: string
   currency: string
   annualValue: number | null
@@ -523,6 +536,17 @@ export interface ReportValueRange {
 }
 
 export interface ReportSolutionDetail {
+  recordedStatus?: string
+  latestDecision?: string | null
+  governanceDecision?: import('../../server/lib/governance').GovernanceDecision | null
+  description?:string
+  desiredOutcome?:string
+  activities?:string[]
+  systems?:string[]
+  provenance?:Record<string,unknown>
+  status?:string
+  opportunityType?:string|null
+  id?: string | null
   title: string
   priorityBand: string
   microsoftSolutionArea: string
@@ -554,6 +578,9 @@ export interface ReportMaterialRisk {
 }
 
 export interface ReportEvidenceEntry {
+  id?: string | null
+  version?: number | null
+  quote?: { text: string; offset: number } | null
   subjectType: string
   opportunityId: string | null
   question: string
@@ -563,12 +590,14 @@ export interface ReportEvidenceEntry {
   evidenceType: string
   sourceReference: string
   sourceArtifactId?: string | null
+  sourceArtifactActive?: boolean
   confidence: string
   provenance: string
   observedOn: string | null
 }
 
 export interface ReportSourceArtifact {
+  contributor?: string
   id: string
   kind: string
   title: string
@@ -591,6 +620,11 @@ export interface ReportDecision {
 }
 
 export interface ReportRoadmapSummaryItem {
+  ownerName?:string|null
+  ownerUserId?:string|null
+  notes?:string
+  opportunityId?: string | null
+  startDate?: string | null
   id: string
   title: string
   stage: string
@@ -611,33 +645,47 @@ export interface CurrencyFinancialSummary {
   opportunityCount: number
   validatedCount: number
   provisionalCount: number
-  totalAnnualValue: number
-  totalAnnualValueLow: number
-  totalAnnualValueBase: number
-  totalAnnualValueHigh: number
-  totalInvestmentRequired: number
-  totalInvestmentRequiredLow: number
-  totalInvestmentRequiredBase: number
-  totalInvestmentRequiredHigh: number
-  validatedAnnualValue: number
-  provisionalAnnualValue: number
+  totalAnnualValue: number | null
+  totalAnnualValueLow: number | null
+  totalAnnualValueBase: number | null
+  totalAnnualValueHigh: number | null
+  totalInvestmentRequired: number | null
+  totalInvestmentRequiredLow: number | null
+  totalInvestmentRequiredBase: number | null
+  totalInvestmentRequiredHigh: number | null
+  validatedAnnualValue: number | null
+  provisionalAnnualValue: number | null
 }
 
 export interface ReportContext {
+  recordedActions?: Array<{kind:'task'|'ask';text:string;owner:string;dueDate:string;status:string}>
+  originalProblem?: string
+  intendedDecision?: string
+  scopeExclusions?: string[]
+  financialDisputes?: import('../../server/lib/financial-disputes').FinancialDispute[]
+  pilots?:import('../../server/lib/programme').ProgrammePilot[]
+  governanceDecisions?: Array<{
+    id: string
+    opportunityId?: string | null
+    decision: 'approve' | 'validate' | 'defer' | 'reject'
+    rationale: string
+    createdAt: string
+    decidedByName?: string | null
+  }>
   baseline: ReportBaseline
   decisionRoomMetrics: {
     opportunitiesTotal: number
     opportunitiesByStatus: Record<string, number>
     validatedOpportunities: number
     approvedOpportunities: number
-    totalAnnualValue: number
-    totalAnnualValueLow?: number
-    totalAnnualValueBase?: number
-    totalAnnualValueHigh?: number
-    totalInvestmentRequired: number
-    totalInvestmentRequiredLow?: number
-    totalInvestmentRequiredBase?: number
-    totalInvestmentRequiredHigh?: number
+    totalAnnualValue: number | null
+    totalAnnualValueLow?: number | null
+    totalAnnualValueBase?: number | null
+    totalAnnualValueHigh?: number | null
+    totalInvestmentRequired: number | null
+    totalInvestmentRequiredLow?: number | null
+    totalInvestmentRequiredBase?: number | null
+    totalInvestmentRequiredHigh?: number | null
     evidenceTotal: number
     evidenceConfirmed: number
     evidenceOpen: number
@@ -648,6 +696,7 @@ export interface ReportContext {
     currencySummaries?: CurrencyFinancialSummary[]
   }
   currencySummaries?: CurrencyFinancialSummary[]
+  financialWarnings?: string[]
   isMixedCurrency?: boolean
   valueRanges: ReportValueRange[]
   solutionDetail: ReportSolutionDetail[]
@@ -695,6 +744,9 @@ export interface ReportModelAttempt {
 }
 
 export interface SharedReportSections extends AdvisorResult {
+  changes?: string[]
+  narrativeEdited?: boolean
+  reviewNarrative?: boolean
   reportContext?: ReportContext
   generatedWithFallback?: boolean
   modelAttempts?: ReportModelAttempt[]

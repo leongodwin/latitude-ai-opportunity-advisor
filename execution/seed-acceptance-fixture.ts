@@ -81,20 +81,13 @@ async function seed(options: Options) {
     const assessmentId = assessment.rows[0].id
     if (!isLegacyMode(options)) {
       await pool.query(
-        `INSERT INTO organisation_workflow_telemetry_settings
+        `INSERT INTO organisation_telemetry_settings
           (organisation_id, enabled, local_workflow_pilot_enabled, updated_by)
-         VALUES ($1, true, true, $2)
+         VALUES ($1, false, true, $2)
          ON CONFLICT (organisation_id) DO UPDATE SET
-           enabled = true,
            local_workflow_pilot_enabled = true,
            updated_by = EXCLUDED.updated_by,
            updated_at = now()`,
-        [organisationId, userId],
-      )
-      await pool.query(
-        `INSERT INTO workflow_telemetry_consents (organisation_id, user_id, granted)
-         VALUES ($1, $2, true)
-         ON CONFLICT (organisation_id, user_id) DO UPDATE SET granted = true, updated_at = now()`,
         [organisationId, userId],
       )
     }

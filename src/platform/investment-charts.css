@@ -1,0 +1,242 @@
+.lat-charts {
+  color: #172f41;
+  display: grid;
+  gap: 14px;
+  margin: 22px 0;
+  min-width: 0;
+  grid-template-columns: minmax(0, 1fr);
+  font-size: 14px;
+  font-variant-numeric: tabular-nums;
+  line-height: 1.5;
+}
+.lat-charts :is(h3, h4, p, figure) {
+  margin: 0;
+}
+.lat-charts h3 {
+  font-size: 18px;
+  color: #122e43;
+}
+.lat-charts figure {
+  padding-top: 16px;
+  border-top: 1px solid #c0d1d2;
+  margin: 18px 0;
+}
+.lat-charts figcaption {
+  margin-bottom: 10px;
+  font-size: 16px;
+  font-weight: 650;
+}
+.lat-svg-scroll,
+.lat-table-scroll {
+  overflow-x: auto;
+}
+.lat-svg-scroll > svg {
+  display: block;
+  width: 100%;
+  min-width: 580px;
+  max-width: 860px;
+  margin: auto;
+}
+.lat-svg-scroll text {
+  font-size: 14px;
+  fill: #243e51;
+}
+.lat-svg-scroll .lat-dot-label {
+  font-weight: 650;
+  font-size: 11px;
+  fill: white;
+}
+.lat-svg-scroll .lat-grid {
+  stroke: #d5e0e3;
+  stroke-width: 1;
+}
+.lat-svg-scroll g[role='button'] {
+  cursor: pointer;
+}
+.lat-svg-scroll g[role='button']:is(:hover, :focus-visible) circle:first-of-type {
+  stroke: #122b41;
+  stroke-width: 4;
+}
+.lat-legend {
+  display: flex;
+  flex-wrap: wrap;
+  align-items: center;
+  gap: 4px 16px;
+  margin: 8px 0;
+  font-size: 13px;
+}
+.lat-legend span {
+  display: inline-flex;
+  align-items: center;
+  gap: 6px;
+}
+.lat-legend i {
+  width: 11px;
+  height: 11px;
+  border-radius: 50%;
+}
+.lat-charts table {
+  width: 100%;
+  font-size: 13px;
+  border-collapse: collapse;
+  font-variant-numeric: tabular-nums;
+}
+.lat-charts caption {
+  text-align: left;
+  color: #3f5864;
+  padding: 12px 0;
+}
+.lat-charts thead {
+  background: #ebf1f3;
+}
+.lat-charts :is(th, td) {
+  padding: 7px;
+  border-bottom: 1px solid #d8e1e4;
+  text-align: right;
+}
+.lat-charts th:first-child {
+  text-align: left;
+}
+.lat-charts tr.is-selected {
+  background: #e7f5f1;
+}
+.lat-charts td small,
+.lat-charts th small {
+  display: block;
+  font-weight: 450;
+  color: #415e6e;
+  font-size: 12px;
+}
+.lat-charts th button {
+  font: inherit;
+  color: #0d604f;
+  padding: 0;
+  border: none;
+  background: transparent;
+  text-align: left;
+  text-decoration: underline;
+  text-underline-offset: 2px;
+}
+.lat-charts th button:disabled {
+  text-decoration: none;
+  color: inherit;
+}
+.lat-chart-detail,
+.lat-sensitivity {
+  padding: 14px;
+  background: #eef5f4;
+  border-left: 3px solid #16776b;
+}
+.lat-chart-detail {
+  display: grid;
+  gap: 8px;
+}
+.lat-chart-detail summary {
+  cursor: pointer;
+  color: #0c5f56;
+  font-weight: 600;
+}
+.lat-sensitivity {
+  display: flex;
+  align-items: end;
+  flex-wrap: wrap;
+  gap: 12px;
+}
+.lat-sensitivity label {
+  display: grid;
+  gap: 6px;
+  max-width: 100%;
+  font-size: 13px;
+}
+.lat-sensitivity :is(input, select) {
+  height: 34px;
+  max-width: min(235px, 100%);
+  min-width: 0;
+  accent-color: #0a6559;
+}
+.lat-sensitivity select {
+  background: #fff;
+  border: 1px solid #829a9b;
+  border-radius: 4px;
+  color: inherit;
+  padding-inline: 6px;
+}
+.lat-charts .lat-chart-note {
+  margin-block: 12px;
+  padding: 10px;
+  background: #fff5e3;
+  color: #734614;
+  border-left: 3px solid #aa6d1a;
+}
+.lat-original {
+  display: none;
+}
+@media print {
+  .lat-charts,
+  .lat-original {
+    display: block;
+  }
+  .lat-chart-detail,
+  .lat-sensitivity,
+  .lat-preview {
+    display: none;
+  }
+  .lat-charts figure,
+  .lat-svg-scroll,
+  .lat-charts tr {
+    break-inside: avoid;
+  }
+  .lat-svg-scroll > svg {
+    min-width: 0;
+  }
+  .lat-svg-scroll,
+  .lat-table-scroll {
+    overflow: visible;
+  }
+  .lat-charts table {
+    font-size: 9pt;
+    table-layout: fixed;
+    overflow-wrap: anywhere;
+  }
+  .lat-charts :is(th, td) {
+    padding: 4px;
+  }
+  .lat-charts th button {
+    text-decoration: none;
+  }
+  .lat-charts tr.is-selected {
+    background: none;
+  }
+  .lat-charts circle:first-of-type {
+    stroke-width: 1.5;
+    stroke: #10283b;
+  }
+  .shared-report-document .report-fallback-notice {
+    display: flex !important;
+  }
+}
+.live-charts {
+  margin: 16px 0;
+  padding: 16px 20px;
+  border: 1px solid var(--line);
+  background: white;
+  color: #153347;
+  font-size: 14px;
+  line-height: 1.55;
+}
+.live-charts > summary {
+  font-weight: 650;
+  color: #09655d;
+  cursor: pointer;
+}
+.live-charts[open] > summary {
+  margin-bottom: 18px;
+}
+
+.lat-chart-facts,.lat-overlap{display:flex;align-items:baseline;flex-wrap:wrap;gap:8px 20px;margin:6px 0 12px}
+.lat-chart-facts span{padding:7px 0 7px 9px;border-left:3px solid #abcac5;color:#405968}
+.lat-chart-facts b{color:#102e44;margin-left:3px}
+.lat-overlap button{border:1px solid #a1bcbf;border-radius:6px;background:white;color:#165e63;padding:5px 10px;text-align:left}
+.lat-overlap button[aria-pressed=true]{color:white;background:#145963}
+.lat-line-swatch{display:inline-block;width:24px;margin-right:6px;vertical-align:middle;border-width:3px 0 0}
+@media print{.lat-charts figure{break-inside:avoid}.lat-overlap{display:none}}

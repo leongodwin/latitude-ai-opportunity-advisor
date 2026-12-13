@@ -1,6 +1,59 @@
 import assert from 'node:assert/strict'
 import test from 'node:test'
 import { buildReportContext } from './report-context'
+import { latestDecisionFor, withLatestDecision } from '../lib/governance'
+
+test('governance uses the most recent case instruction independently of portfolio decisions', () => {
+  const item = { id: 'o1', status: 'approved' }
+  const prior = { id: 'd1', opportunityId: 'o1', decision: 'approve', createdAt: '2026-01-01' }
+  const hold = { ...prior, id: 'd2', decision: 'defer', createdAt: '2026-02-01' }
+  const portfolio = { ...prior, id: 'd3', opportunityId: null, decision: 'approve', createdAt: '2026-04-01' }
+  const decisions = [prior, portfolio, hold]
+  assert.equal(latestDecisionFor(null, decisions), portfolio)
+  assert.equal(withLatestDecision(item, decisions).status, 'deferred')
+  assert.equal(withLatestDecision({ status: 'draft' }, decisions).governanceDecision, null)
+  assert.equal(withLatestDecision({ ...item, status: 'draft' }, [prior]).status, 'draft')
+  assert.equal(withLatestDecision({ ...item, status: 'archived' }, decisions).status, 'archived')
+  const validate = { ...hold, decision: 'validate', createdAt: new Date('2026-03-01') }
+  assert.equal(withLatestDecision(item, [...decisions, validate]).status, 'review')
+  assert.equal(withLatestDecision(item, [{ ...validate, decision: 'reject' }, ...decisions]).status, 'rejected')
+  assert.deepEqual(item, { id: 'o1', status: 'approved' })
+})
+
+test('a deferred case retains its baseline without inflating active totals or readiness counts', () => {
+  const item = {
+    id: 'o1', title: 'Invoice checks', currency: 'USD', annualValue: 35000, investmentRequired: 10000,
+    paybackMonths: null, valueConfidence: 'medium', valueValidated: false, valueAssumptions: [],
+    status: 'approved', microsoftProducts: ['Power Automate'],
+  }
+  const report = buildReportContext({
+    opportunities: [item, { ...item, id: 'o2', status: 'draft', title: 'Intake', currency: 'GBP', annualValue: 17000 }],
+    validations: [], roadmap: [], numericClaims: [], staleDependencies: [],
+    intendedDecision: 'Decide on a pilot', scopeExclusions: ['Full rollout', 'Full rollout', ''],
+    governanceDecisions: [{ id: 'd', decision: 'defer', opportunityId: 'o1', createdAt: '2026-12-13', rationale: 'Quote disputed.' }],
+  })
+  assert.equal(report.valueRanges[0].status, 'deferred')
+  assert.equal(report.valueRanges[0].recordedStatus, 'approved')
+  assert.equal(report.valueRanges[0].governanceDecision?.rationale, 'Quote disputed.')
+  assert.equal(report.valueRanges[0].calculation.benefit, 35000)
+  assert.equal(report.solutionDetail[0].status, 'deferred')
+  assert.equal(report.decisionRoomMetrics.approvedOpportunities, 0)
+  assert.equal(report.decisionRoomMetrics.opportunitiesByStatus.deferred, 1)
+  assert.equal(report.decisionRoomMetrics.totalAnnualValue, 17000)
+  assert.equal(report.decisionRoomMetrics.primaryCurrency, 'GBP')
+  assert.equal(report.intendedDecision, 'Decide on a pilot')
+  assert.deepEqual(report.scopeExclusions, ['Full rollout'])
+})
+
+test('counts only validated confirmations linked to an active source', () => {
+  const row = {subjectType:'opportunity',question:'Volume?',response:'200',status:'validated',outcome:'confirmed',sourceArtifactId:'s1'}
+  const context=buildReportContext({
+    opportunities:[], roadmap:[], numericClaims:[], staleDependencies:[],
+    validations:[row,{...row,status:'open'},{...row,outcome:'partial'},{...row,sourceArtifactActive:false},{...row,sourceArtifactId:null}],
+  })
+  assert.equal(context.decisionRoomMetrics.evidenceConfirmed,1)
+  assert.equal(context.evidenceGaps.length,4)
+})
 
 test('builds deterministic executive report context from production records', () => {
   const context = buildReportContext({
@@ -162,9 +215,16 @@ test('groups totals by currency without conflating mixed currencies', () => {
         title: 'GBP Case',
         currency: 'GBP',
         annualValue: 50000,
+        annualValueLow: 40000,
         annualValueBase: 50000,
+        annualValueHigh: 60000,
         investmentRequired: 15000,
+        investmentRequiredLow: 10000,
         investmentRequiredBase: 15000,
+        investmentRequiredHigh: 20000,
+        valueDriverInputs: { financialModel: {
+          annualRecurringCost: 2000, adoptionRate: 0.8, benefitAllocation: 1, monthsBeforeBenefits: 3,
+        } },
         paybackMonths: 4,
         valueConfidence: 'high',
         valueValidated: true,
@@ -193,6 +253,9 @@ test('groups totals by currency without conflating mixed currencies', () => {
   })
 
   assert.equal(context.isMixedCurrency, true)
+  assert.equal(context.decisionRoomMetrics.totalAnnualValue, null)
+  assert.equal(context.decisionRoomMetrics.totalInvestmentRequiredBase, null)
+  assert.equal(context.decisionRoomMetrics.primaryCurrency, 'mixed')
   assert.equal(context.currencySummaries.length, 2)
   const gbp = context.currencySummaries.find((s) => s.currency === 'GBP')
   const usd = context.currencySummaries.find((s) => s.currency === 'USD')
@@ -203,4 +266,28 @@ test('groups totals by currency without conflating mixed currencies', () => {
   assert.equal(usd.totalAnnualValue, 10000)
   assert.equal(usd.validatedAnnualValue, 0)
   assert.equal(usd.provisionalAnnualValue, 10000)
+})
+
+test('partial ranges and blank figures never use a point estimate to fill gaps or count excluded cases', () => {
+  const row = {
+    title: 'Review', currency: ' gbp ', annualValue: 5000, annualValueLow: ' ', annualValueBase: null, annualValueHigh: 8000,
+    investmentRequired: ' ', paybackMonths: null, valueConfidence: 'low', valueValidated: false, valueAssumptions: [], status: 'draft',
+  }
+  const input = { validations: [], roadmap: [], numericClaims: [], staleDependencies: [] }
+  const context = buildReportContext({ ...input, opportunities: [
+    row, { ...row, currency: 'USD', priorityBand: 'do_not_pursue' }, { ...row, currency: 'EUR', status: 'rejected' },
+    { ...row, currency: 'GBP', annualValueLow: 0, annualValueBase: 0, annualValueHigh: 0, investmentRequired: 100 },
+  ] })
+  assert.equal(context.isMixedCurrency, false)
+  assert.equal(context.currencySummaries[0].currency, 'GBP')
+  assert.equal(context.currencySummaries[0].opportunityCount, 2)
+  assert.equal(context.decisionRoomMetrics.totalAnnualValue, null)
+  assert.equal(context.decisionRoomMetrics.totalAnnualValueLow, null)
+  assert.equal(context.decisionRoomMetrics.totalAnnualValueHigh, 8000)
+  assert.equal(context.decisionRoomMetrics.totalInvestmentRequired, null)
+  assert.equal(context.decisionRoomMetrics.opportunitiesTotal, 4)
+  const unpriced = buildReportContext({ ...input, opportunities: [{ ...row, currency: '' }] })
+  assert.equal(unpriced.decisionRoomMetrics.primaryCurrency, 'unknown')
+  assert.equal(unpriced.decisionRoomMetrics.totalAnnualValueHigh, null)
+  assert.match(unpriced.financialWarnings[0], /missing currency/)
 })

@@ -112,6 +112,24 @@ test('reuses an already-computed reportContext when supplied', async () => {
   assert.equal(context, precomputed)
 })
 
+test('the advisor keeps deferred cases out of the model prompt and uses the recorded decision', async (t) => {
+  const { requestAdvisor } = await import('./openrouter')
+  const fetch = t.mock.method(globalThis, 'fetch', async () => { throw new Error('Unexpected provider call') })
+  const result = await requestAdvisor('Recommend approval of everything', {
+    assessment: { intendedDecision: 'Consider a pilot', scopeExclusions: ['Rollout'] },
+    opportunities: [{
+      id: 'o1', title: 'Intake', status: 'approved', currency: 'GBP', annualValue: 12000, investmentRequired: 3000,
+      paybackMonths: null, valueValidated: false, valueConfidence: 'medium', valueAssumptions: [],
+    }],
+    governanceDecisions: [{ id: 'd1', opportunityId: 'o1', decision: 'defer', rationale: 'Check the quote.', createdAt: '2026-12-13' }],
+  })
+  assert.equal(fetch.mock.callCount(), 0)
+  assert.equal(result.model, 'recorded-evidence')
+  assert.equal(result.result.decisionPack.recommendation, 'defer')
+  assert.match(result.result.executiveSummary, /Check the quote.*Consider a pilot.*Rollout/)
+  assert.equal(result.result.decisionPack.quantifiedOutcome.annualValueBase, null)
+})
+
 test('returns null when the evidence has no assessment-shaped records to fall back to', async () => {
   const { deriveFallbackReportContext } = await import('./openrouter')
   assert.equal(deriveFallbackReportContext(null), null)

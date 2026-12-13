@@ -21,7 +21,17 @@ type OrganisationProfileRow = {
 }
 
 type OpportunityContextRow = {
+  updatedAt?: string | Date | null
+  activities?:string[]
+  systems?:string[]
+  provenance?:Record<string,unknown>
+  opportunityType?:string|null
   id?: string
+  description?: string
+  desiredOutcome?: string
+  nextStep?: string
+  feasibilityScore?: number | string | null
+  valueScore?: number | string | null
   discoveryItemId?: string | null
   processKnowledgeId?: string | null
   ownerUserId?: string | null
@@ -63,20 +73,23 @@ export interface CurrencyFinancialSummary {
   opportunityCount: number
   validatedCount: number
   provisionalCount: number
-  totalAnnualValue: number
-  totalAnnualValueLow: number
-  totalAnnualValueBase: number
-  totalAnnualValueHigh: number
-  totalInvestmentRequired: number
-  totalInvestmentRequiredLow: number
-  totalInvestmentRequiredBase: number
-  totalInvestmentRequiredHigh: number
-  validatedAnnualValue: number
-  provisionalAnnualValue: number
+  totalAnnualValue: number | null
+  totalAnnualValueLow: number | null
+  totalAnnualValueBase: number | null
+  totalAnnualValueHigh: number | null
+  totalInvestmentRequired: number | null
+  totalInvestmentRequiredLow: number | null
+  totalInvestmentRequiredBase: number | null
+  totalInvestmentRequiredHigh: number | null
+  validatedAnnualValue: number | null
+  provisionalAnnualValue: number | null
 }
 
 type ValidationContextRow = {
+  updatedAt?: string | Date | null
   id?: string
+  version?: number
+  proposedQuote?: string | null
   knowledgeItemId?: string | null
   discoveryItemId?: string | null
   subjectType: string
@@ -95,6 +108,7 @@ type ValidationContextRow = {
 }
 
 type RoadmapContextRow = {
+  ownerName?:string|null
   id: string
   opportunityId?: string | null
   title: string
@@ -103,6 +117,7 @@ type RoadmapContextRow = {
   sequence?: number
   ownerUserId?: string | null
   targetDate?: string | null
+  startDate?: string | null
   expectedValue?: number | string | null
   currency?: string
   successMeasures: unknown
@@ -135,22 +150,52 @@ type SourceArtifactContextRow = {
   status?: string
   version?: number
   capturedAt?: string | null
+  contributor?: string
+  capturedText?: string
+}
+type GovernanceDecisionRow = {
+  id: string
+  opportunityId?: string | null
+  decision: 'approve' | 'validate' | 'defer' | 'reject'
+  rationale: string
+  createdAt: string
+  decidedByName?: string | null
 }
 type CollaborationNoteContextRow = {
   body: string
   status: string
 }
 import { evaluateDecisionReadiness } from '../lib/readiness'
+import { orderedActivityNames } from '../lib/process-diagrams'
+import { calculateOpportunityValue, hasAttestedFinancialModel } from '../lib/opportunity-value'
+import { confirmedEvidence, excludedFromInvestment, investmentCurrency, summariseInvestment } from '../lib/investment-charts'
+import { evidenceReference, linkedEvidenceReference, locateEvidenceQuote } from '../lib/evidence-trail'
+import { latestDecisionFor, withLatestDecision } from '../lib/governance'
+import { findFinancialDisputes, formatDisputeValue, type FinancialDispute } from '../lib/financial-disputes'
 
 const numberOrNull = (value: number | string | null | undefined) =>
-  value === null || value === undefined ? null : Number(value)
+  value == null || String(value).trim() === '' || !Number.isFinite(Number(value)) ? null : Number(value)
 
 const list = (value: unknown): string[] =>
   Array.isArray(value) ? value.filter((item): item is string => typeof item === 'string') : []
 const compare = (a: string, b: string) => (a < b ? -1 : a > b ? 1 : 0)
 const unique = (values: string[]) => [...new Set(values.filter(Boolean))]
 
+export function describeFinancialDispute(dispute: FinancialDispute) {
+  const differences = dispute.changes.map(change => {
+    const previous = formatDisputeValue(change.saved, change.unit)
+    const proposed = change.proposed == null ? 'needs clarification' : formatDisputeValue(change.proposed, change.unit)
+    return `${change.label} was ${previous}, proposed ${proposed}`
+  })
+  return differences.join('. ') + '.'
+}
+
 export function buildReportContext(input: {
+  originalProblem?: string | null
+  intendedDecision?: string | null
+  scopeExclusions?: string[] | null
+  recordedActions?: Array<{kind:'task'|'ask';text:string;owner:string;dueDate:string;status:string}>
+  pilots?:import('../lib/programme').ProgrammePilot[]
   organisationProfile?: OrganisationProfileRow | null
   opportunities: OpportunityContextRow[]
   validations: ValidationContextRow[]
@@ -158,78 +203,47 @@ export function buildReportContext(input: {
   numericClaims: NumericClaimContextRow[]
   staleDependencies: StaleDependencyContextRow[]
   sourceArtifacts?: SourceArtifactContextRow[]
+  governanceDecisions?: GovernanceDecisionRow[]
   collaborationNotes?: CollaborationNoteContextRow[]
 }) {
   const profile = input.organisationProfile ?? null
+  const governanceDecisions = (input.governanceDecisions ?? []).map(row => ({
+    id: row.id, opportunityId: row.opportunityId ?? null, decision: row.decision, rationale: row.rationale,
+    createdAt: row.createdAt, decidedByName: row.decidedByName ?? null,
+  }))
+  const sources = new Map((input.sourceArtifacts ?? []).filter(item => item.status !== 'archived').map(item => [item.id, item]))
+  const portfolioDecision = latestDecisionFor(null, governanceDecisions)
+  const validations = input.validations.map(item => item.sourceArtifactId && input.sourceArtifacts
+    ? { ...item, sourceArtifactActive: item.sourceArtifactActive !== false && sources.has(item.sourceArtifactId) }
+    : item)
+  const opportunities = input.opportunities.map(item => {
+    const row = withLatestDecision(item, governanceDecisions)
+    const approval = row.governanceDecision ?? portfolioDecision
+    const changed = (date?: string | Date | null) => date && approval
+      && new Date(date).getTime() > new Date(approval.createdAt).getTime()
+    const staleApproval = !excludedFromInvestment(row) && (
+      (row.status === 'approved' && approval?.decision !== 'approve')
+      || (approval?.decision === 'approve' && (row.status !== 'approved' || !!changed(row.updatedAt)
+        || validations.some(record => record.opportunityId === row.id && changed(record.updatedAt))))
+    )
+    return { ...row, staleApproval, status: staleApproval ? 'review' : row.status }
+  })
   const opportunityStatuses = Object.fromEntries(
-    [...new Set(input.opportunities.map((item) => item.status))].sort().map((status) => [
+    [...new Set(opportunities.map((item) => item.status))].sort().map((status) => [
       status,
-      input.opportunities.filter((item) => item.status === status).length,
+      opportunities.filter((item) => item.status === status).length,
     ]),
   )
-  const value = (field: 'annualValue' | 'investmentRequired') =>
-    input.opportunities
-      .map((item) => numberOrNull(item[field]))
-      .filter((item): item is number => item !== null)
-  const sum = (values: number[]) => values.reduce((total, item) => total + item, 0)
-  const sumRange = (
-    field: 'annualValueLow' | 'annualValueBase' | 'annualValueHigh' |
-      'investmentRequiredLow' | 'investmentRequiredBase' | 'investmentRequiredHigh',
-    fallback: 'annualValue' | 'investmentRequired',
-  ) => sum(input.opportunities.map((item) =>
-    numberOrNull(item[field]) ?? numberOrNull(item[fallback]),
-  ).filter((item): item is number => item !== null))
-  const confirmedEvidence = input.validations.filter(
-    (item) => item.status === 'validated' || item.outcome === 'confirmed',
-  ).length
-  const openEvidence = input.validations.filter(
-    (item) => item.status === 'open' || ['partial', 'review'].includes(item.outcome),
-  ).length
+  const evidenceRecords = validations.filter(item => item.subjectType !== 'decision')
+  const confirmedCount = evidenceRecords.filter(confirmedEvidence).length
 
-  const currencies = [...new Set(input.opportunities.map((item) => (item.currency?.trim() || 'GBP')))].sort()
-  const isMixedCurrency = currencies.length > 1
-
-  const currencySummaries: CurrencyFinancialSummary[] = currencies.map((curr) => {
-    const opps = input.opportunities.filter((item) => (item.currency?.trim() || 'GBP') === curr)
-    const val = (field: 'annualValue' | 'investmentRequired') =>
-      opps.map((item) => numberOrNull(item[field])).filter((item): item is number => item !== null)
-    const sumRangeForCurr = (
-      field: 'annualValueLow' | 'annualValueBase' | 'annualValueHigh' |
-        'investmentRequiredLow' | 'investmentRequiredBase' | 'investmentRequiredHigh',
-      fallback: 'annualValue' | 'investmentRequired',
-    ) => sum(opps.map((item) => numberOrNull(item[field]) ?? numberOrNull(item[fallback])).filter((item): item is number => item !== null))
-
-    const validatedOpps = opps.filter((item) => item.valueValidated)
-    const provisionalOpps = opps.filter((item) => !item.valueValidated)
-
-    return {
-      currency: curr,
-      opportunityCount: opps.length,
-      validatedCount: validatedOpps.length,
-      provisionalCount: provisionalOpps.length,
-      totalAnnualValue: sum(val('annualValue')),
-      totalAnnualValueLow: sumRangeForCurr('annualValueLow', 'annualValue'),
-      totalAnnualValueBase: sumRangeForCurr('annualValueBase', 'annualValue'),
-      totalAnnualValueHigh: sumRangeForCurr('annualValueHigh', 'annualValue'),
-      totalInvestmentRequired: sum(val('investmentRequired')),
-      totalInvestmentRequiredLow: sumRangeForCurr('investmentRequiredLow', 'investmentRequired'),
-      totalInvestmentRequiredBase: sumRangeForCurr('investmentRequiredBase', 'investmentRequired'),
-      totalInvestmentRequiredHigh: sumRangeForCurr('investmentRequiredHigh', 'investmentRequired'),
-      validatedAnnualValue: sum(validatedOpps.map((item) => numberOrNull(item.annualValueBase) ?? numberOrNull(item.annualValue) ?? 0)),
-      provisionalAnnualValue: sum(provisionalOpps.map((item) => numberOrNull(item.annualValueBase) ?? numberOrNull(item.annualValue) ?? 0)),
-    }
-  })
-
-  const valueRanges = input.opportunities.map((opportunity) => {
+  const valueRanges = opportunities.map((opportunity) => {
     const claims = input.numericClaims.filter((claim) => {
       const fieldPath = claim.fieldPath.toLowerCase()
       return fieldPath.includes(opportunity.title.toLowerCase())
         || (opportunity.id !== undefined && fieldPath.includes(opportunity.id.toLowerCase()))
     })
-    return {
-      id: opportunity.id ?? null,
-      title: opportunity.title,
-      currency: opportunity.currency,
+    const financialInputs = {
       annualValue: numberOrNull(opportunity.annualValue),
       annualValueLow: numberOrNull(opportunity.annualValueLow),
       annualValueBase: numberOrNull(opportunity.annualValueBase),
@@ -238,24 +252,41 @@ export function buildReportContext(input: {
       investmentRequiredLow: numberOrNull(opportunity.investmentRequiredLow),
       investmentRequiredBase: numberOrNull(opportunity.investmentRequiredBase),
       investmentRequiredHigh: numberOrNull(opportunity.investmentRequiredHigh),
-      paybackMonths: numberOrNull(opportunity.paybackMonths),
+      valueDriverInputs: opportunity.valueDriverInputs && typeof opportunity.valueDriverInputs === 'object'
+        ? opportunity.valueDriverInputs as Record<string, unknown> : {},
+    }
+    const calculation = calculateOpportunityValue(financialInputs)
+    return {
+      id: opportunity.id ?? null,
+      title: opportunity.title,
+      description: opportunity.description ?? '',
+      desiredOutcome: opportunity.desiredOutcome ?? '',
+      nextStep: opportunity.nextStep ?? '',
+      status: opportunity.status,
+      recordedStatus: opportunity.recordedStatus,
+      governanceDecision: opportunity.governanceDecision,
+      staleApproval: opportunity.staleApproval,
+      priorityBand: opportunity.priorityBand ?? 'unscored',
+      feasibilityScore: numberOrNull(opportunity.feasibilityScore),
+      valueScore: numberOrNull(opportunity.valueScore),
+      calculation,
+      currency: investmentCurrency(opportunity.currency),
+      ...financialInputs,
+      paybackMonths: calculation.paybackMonths,
       valueConfidence: opportunity.valueConfidence,
-      valueValidated: opportunity.valueValidated,
+      valueValidated: hasAttestedFinancialModel({ ...financialInputs, valueValidated: opportunity.valueValidated }),
       ownerUserId: opportunity.ownerUserId ?? null,
       valueFormula: opportunity.valueFormula ?? '',
       valueSource: opportunity.valueSource ?? '',
-      valueDriverInputs: opportunity.valueDriverInputs ?? {},
       validationCoverage: (() => {
-        const records = input.validations.filter((item) =>
-          item.opportunityId === opportunity.id,
+        const records = evidenceRecords.filter((item) =>
+          !!opportunity.id && item.opportunityId === opportunity.id,
         )
-        const confirmed = records.filter((item) =>
-          item.status === 'validated' || item.outcome === 'confirmed',
-        ).length
+        const count = records.filter(confirmedEvidence).length
         return {
           total: records.length,
-          confirmed,
-          percent: records.length ? Math.round((confirmed / records.length) * 100) : 0,
+          confirmed: count,
+          percent: records.length ? Math.round((count / records.length) * 100) : 0,
         }
       })(),
       assumptions: list(opportunity.valueAssumptions),
@@ -270,10 +301,17 @@ export function buildReportContext(input: {
     }
   })
 
-  const solutionDetail = input.opportunities
+  const financialDisputes = findFinancialDisputes(valueRanges, validations, input.sourceArtifacts)
+  const disputedIds = new Set(financialDisputes.map(dispute => dispute.opportunityId))
+  for (const row of valueRanges) {
+    if (row.id && disputedIds.has(row.id)) row.valueValidated = false
+  }
+  const { currencySummaries, single, isMixedCurrency, warnings: financialWarnings } = summariseInvestment(valueRanges)
+  const solutionDetail = opportunities
     .filter((opportunity) =>
       Boolean(
         opportunity.microsoftSolutionArea
+        || opportunity.solutionRationale || opportunity.activities?.length
         || opportunity.microsoftCapability
         || list(opportunity.microsoftProducts).length,
       ))
@@ -282,6 +320,15 @@ export function buildReportContext(input: {
       title: opportunity.title,
       priorityBand: opportunity.priorityBand ?? 'unscored',
       microsoftSolutionArea: opportunity.microsoftSolutionArea ?? '',
+      description:opportunity.description ?? '',
+      desiredOutcome:opportunity.desiredOutcome ?? '',
+      opportunityType:opportunity.opportunityType ?? null,
+      status:opportunity.status,
+      recordedStatus:opportunity.recordedStatus,
+      governanceDecision:opportunity.governanceDecision,
+      provenance:{sharedFacts:opportunity.provenance?.sharedFacts ?? {}},
+      activities: orderedActivityNames(list(opportunity.activities), opportunity.provenance?.activitySequence),
+      systems:list(opportunity.systems),
       microsoftProducts: list(opportunity.microsoftProducts),
       microsoftCapability: opportunity.microsoftCapability ?? '',
       solutionRationale: opportunity.solutionRationale ?? '',
@@ -302,9 +349,11 @@ export function buildReportContext(input: {
       ]),
     }))
 
-  const evidenceGaps = input.validations
-    .filter((item) => item.status === 'open' || ['partial', 'review'].includes(item.outcome))
+  const evidenceGaps = evidenceRecords
+    .filter((item) => item.status === 'open' || ['partial', 'review'].includes(item.outcome)
+      || (item.outcome === 'confirmed' && !confirmedEvidence(item)))
     .map((item) => ({
+      validationId: item.id ?? null,
       subjectType: item.subjectType,
       opportunityId: item.opportunityId ?? null,
       question: item.question,
@@ -313,8 +362,13 @@ export function buildReportContext(input: {
     }))
     .sort((a, b) => compare(`${a.subjectType}:${a.question}`, `${b.subjectType}:${b.question}`))
 
-  const evidenceAppendix = input.validations
+  // Retain only a verified passage in the snapshot. Entire source documents stay in the source register.
+  const evidenceAppendix = validations
     .map((item) => ({
+      id: item.id ?? null,
+      version: item.version ?? null,
+      quote: item.sourceArtifactId && item.sourceArtifactActive !== false
+        ? locateEvidenceQuote(sources.get(item.sourceArtifactId)?.capturedText, item.response, item.proposedQuote) : null,
       subjectType: item.subjectType,
       opportunityId: item.opportunityId ?? null,
       question: item.question,
@@ -324,13 +378,15 @@ export function buildReportContext(input: {
       evidenceType: item.evidenceType ?? 'other',
       sourceReference: item.sourceReference ?? '',
       sourceArtifactId: item.sourceArtifactId ?? null,
-      confidence: item.confidence ?? 'unverified',
+      sourceArtifactActive: item.sourceArtifactActive,
+      confidence: item.confidence ?? (confirmedEvidence(item) ? 'low' : 'unverified'),
       provenance: item.provenance ?? 'organisation',
       observedOn: item.observedOn ?? null,
     }))
-    .sort((a, b) => compare(`${a.subjectType}:${a.question}`, `${b.subjectType}:${b.question}`))
+    .sort((a, b) => compare(`${a.subjectType}:${a.question}:${a.id}`, `${b.subjectType}:${b.question}:${b.id}`))
+    .map((record, index) => ({ ...record, reference: evidenceReference(record.id, index + 1) }))
 
-  const decisions = input.validations
+  const decisions = validations
     .filter((item) => item.subjectType === 'decision')
     .map((item) => ({
       opportunityId: item.opportunityId ?? null,
@@ -366,11 +422,16 @@ export function buildReportContext(input: {
   const roadmapSummary = input.roadmap
     .map((item) => ({
       id: item.id,
+      opportunityId: item.opportunityId ?? null,
+      startDate: item.startDate ?? null,
       title: item.title,
       stage: item.stage ?? '',
       sequence: item.sequence ?? 0,
       status: item.status,
       ownerAssigned: Boolean(item.ownerUserId),
+      ownerName:item.ownerName ?? null,
+      ownerUserId:item.ownerUserId ?? null,
+      notes:item.notes ?? '',
       expectedValue: numberOrNull(item.expectedValue ?? null),
       currency: item.currency ?? '',
       dependencyCount: item.dependencyIds?.length ?? 0,
@@ -379,14 +440,20 @@ export function buildReportContext(input: {
       risks: list(item.risks),
       dependencyIds: item.dependencyIds ?? [],
     }))
-    .sort((a, b) => compare(a.title, b.title))
+    .sort((a, b) => a.sequence-b.sequence || compare(a.title, b.title))
 
   const decisionReadiness = evaluateDecisionReadiness({
-    opportunities: input.opportunities.map((item) => ({
+    opportunities: opportunities.map((item) => ({
       id: item.id ?? item.title,
       title: item.title,
+      currency: investmentCurrency(item.currency),
+      priorityBand: item.priorityBand,
+      status: item.status,
       ownerUserId: item.ownerUserId,
       valueValidated: item.valueValidated,
+      valueDriverInputs: item.valueDriverInputs as Record<string, unknown> | undefined,
+      annualValue: numberOrNull(item.annualValue),
+      investmentRequired: numberOrNull(item.investmentRequired),
       annualValueLow: numberOrNull(item.annualValueLow),
       annualValueBase: numberOrNull(item.annualValueBase),
       annualValueHigh: numberOrNull(item.annualValueHigh),
@@ -408,14 +475,7 @@ export function buildReportContext(input: {
       pilotPlan: item.pilotPlan,
       leadershipRationale: item.leadershipRationale,
     })),
-    validations: input.validations.map((item) => ({
-      opportunityId: item.opportunityId,
-      status: item.status,
-      outcome: item.outcome,
-      sourceArtifactId: item.sourceArtifactId,
-      sourceArtifactActive: item.sourceArtifactActive,
-      sourceReference: item.sourceReference,
-    })),
+    validations,
     roadmap: input.roadmap.map((item) => ({
       opportunityId: item.opportunityId,
       ownerUserId: item.ownerUserId,
@@ -426,6 +486,43 @@ export function buildReportContext(input: {
   })
 
   const materialRisks = [
+    ...financialDisputes.map(dispute => ({
+      id: `dispute:${dispute.opportunityId}:${dispute.validationId}`,
+      title: `Conflicting financial evidence for ${dispute.title}`,
+      description: describeFinancialDispute(dispute),
+      impact: 'The recorded costs or benefits may change the investment decision.',
+      likelihood: 'high' as const,
+      severity: 'high' as const,
+      mitigation: 'Reconcile the source with the case owner and recalculate the forecast before committing funds.',
+      ownerUserId: valueRanges.find(row => row.id === dispute.opportunityId)?.ownerUserId ?? null,
+      evidenceReferences: [linkedEvidenceReference(evidenceAppendix, dispute.validationId), dispute.sourceReference, dispute.quote]
+        .filter((text): text is string => !!text),
+      status: 'open' as const,
+    })),
+    ...opportunities.filter(item => item.staleApproval).map(item => ({
+      id: `governance:${item.id ?? item.title}`,
+      title: `Approval needs review for ${item.title}`,
+      description: 'There is no current approval covering this version of the case and its evidence.',
+      impact: 'The previous decision may no longer apply.',
+      likelihood: 'medium' as const,
+      severity: 'high' as const,
+      mitigation: 'Review the changes and record a fresh decision.',
+      ownerUserId: item.ownerUserId ?? null,
+      evidenceReferences: [],
+      status: 'open' as const,
+    })),
+    ...financialWarnings.map((description, index) => ({
+      id: 'portfolio:' + index,
+      title: 'Portfolio value requires reconciliation',
+      description,
+      impact: 'The portfolio benefit and payback cannot be established.',
+      likelihood: 'high' as const,
+      severity: 'high' as const,
+      mitigation: 'Confirm the currency and the share of each shared benefit with its accountable owner.',
+      ownerUserId: null,
+      evidenceReferences: [],
+      status: 'open' as const,
+    })),
     ...evidenceGaps.map((gap) => ({
       id: `evidence:${gap.opportunityId ?? gap.subjectType}:${gap.question}`,
       title: `${gap.subjectType} evidence is not closed`,
@@ -435,10 +532,11 @@ export function buildReportContext(input: {
       severity: 'high' as const,
       mitigation: gap.question || 'Assign a reviewer, capture the source and record the outcome.',
       ownerUserId: null,
-      evidenceReferences: [gap.question, gap.response].filter(Boolean),
+      evidenceReferences: [linkedEvidenceReference(evidenceAppendix, gap.validationId), gap.question, gap.response]
+        .filter((text): text is string => !!text),
       status: 'open' as const,
     })),
-    ...input.opportunities.filter((item) => !item.valueValidated && (
+    ...valueRanges.filter((item) => !excludedFromInvestment(item) && !item.valueValidated && (
       numberOrNull(item.annualValue) !== null || numberOrNull(item.annualValueBase) !== null
     )).map((item) => ({
       id: `value:${item.id ?? item.title}`,
@@ -449,10 +547,10 @@ export function buildReportContext(input: {
       severity: 'high' as const,
       mitigation: 'Confirm the baseline, formula, range and source with the accountable owner.',
       ownerUserId: item.ownerUserId ?? null,
-      evidenceReferences: list(item.valueAssumptions),
+      evidenceReferences: item.assumptions,
       status: 'open' as const,
     })),
-    ...input.opportunities.filter((item) => !item.ownerUserId).map((item) => ({
+    ...opportunities.filter((item) => !excludedFromInvestment(item) && !item.ownerUserId).map((item) => ({
       id: `owner:${item.id ?? item.title}`,
       title: `${item.title} has no accountable owner`,
       description: 'No owner is recorded for the opportunity.',
@@ -464,8 +562,8 @@ export function buildReportContext(input: {
       evidenceReferences: [],
       status: 'open' as const,
     })),
-    ...input.opportunities.filter((item) =>
-      !item.microsoftSolutionArea && !list(item.microsoftProducts).length && !item.microsoftCapability,
+    ...opportunities.filter((item) =>
+      !excludedFromInvestment(item) && !item.microsoftSolutionArea && !list(item.microsoftProducts).length && !item.microsoftCapability,
     ).map((item) => ({
       id: `solution:${item.id ?? item.title}`,
       title: `Solution fit for ${item.title} is not mapped`,
@@ -508,6 +606,10 @@ export function buildReportContext(input: {
   })
 
   return {
+    originalProblem: input.originalProblem?.trim() ?? '',
+    intendedDecision: input.intendedDecision?.trim() ?? '',
+    scopeExclusions: unique(list(input.scopeExclusions).map(text => text.trim())),
+    financialDisputes,
     baseline: {
       id: profile?.id ?? null,
       name: profile?.name ?? '',
@@ -532,28 +634,29 @@ export function buildReportContext(input: {
       maturityNotes: profile?.maturityNotes ?? '',
     },
     decisionRoomMetrics: {
-      opportunitiesTotal: input.opportunities.length,
+      opportunitiesTotal: opportunities.length,
       opportunitiesByStatus: opportunityStatuses,
-      validatedOpportunities: input.opportunities.filter((item) => ['validated', 'modelled', 'prioritised', 'approved'].includes(item.status)).length,
-      approvedOpportunities: input.opportunities.filter((item) => item.status === 'approved').length,
+      validatedOpportunities: opportunities.filter((item) => !excludedFromInvestment(item) && ['validated', 'modelled', 'prioritised', 'approved'].includes(item.status)).length,
+      approvedOpportunities: opportunities.filter((item) => !excludedFromInvestment(item) && item.status === 'approved').length,
       isMixedCurrency,
-      primaryCurrency: currencies[0] ?? 'GBP',
+      primaryCurrency: isMixedCurrency ? 'mixed' : single?.currency ?? 'unknown',
       currencySummaries,
-      totalAnnualValue: sum(value('annualValue')),
-      totalAnnualValueLow: sumRange('annualValueLow', 'annualValue'),
-      totalAnnualValueBase: sumRange('annualValueBase', 'annualValue'),
-      totalAnnualValueHigh: sumRange('annualValueHigh', 'annualValue'),
-      totalInvestmentRequired: sum(value('investmentRequired')),
-      totalInvestmentRequiredLow: sumRange('investmentRequiredLow', 'investmentRequired'),
-      totalInvestmentRequiredBase: sumRange('investmentRequiredBase', 'investmentRequired'),
-      totalInvestmentRequiredHigh: sumRange('investmentRequiredHigh', 'investmentRequired'),
-      evidenceTotal: input.validations.length,
-      evidenceConfirmed: confirmedEvidence,
-      evidenceOpen: openEvidence,
+      totalAnnualValue: single?.totalAnnualValue ?? null,
+      totalAnnualValueLow: single?.totalAnnualValueLow ?? null,
+      totalAnnualValueBase: single?.totalAnnualValueBase ?? null,
+      totalAnnualValueHigh: single?.totalAnnualValueHigh ?? null,
+      totalInvestmentRequired: single?.totalInvestmentRequired ?? null,
+      totalInvestmentRequiredLow: single?.totalInvestmentRequiredLow ?? null,
+      totalInvestmentRequiredBase: single?.totalInvestmentRequiredBase ?? null,
+      totalInvestmentRequiredHigh: single?.totalInvestmentRequiredHigh ?? null,
+      evidenceTotal: evidenceRecords.length,
+      evidenceConfirmed: confirmedCount,
+      evidenceOpen: evidenceGaps.length,
       roadmapTotal: input.roadmap.length,
       roadmapReady: readyRoadmap.length,
     },
     currencySummaries,
+    financialWarnings,
     isMixedCurrency,
     valueRanges,
     solutionDetail,
@@ -561,6 +664,7 @@ export function buildReportContext(input: {
     evidenceGaps,
     evidenceAppendix,
     decisions,
+    governanceDecisions,
     roadmapReadiness: {
       total: input.roadmap.length,
       ready: input.roadmap.filter((item) => item.status === 'ready').length,
@@ -571,6 +675,8 @@ export function buildReportContext(input: {
       gaps: roadmapGaps,
     },
     roadmapSummary,
+    pilots:input.pilots ?? [],
+    recordedActions:input.recordedActions ?? [],
     decisionReadiness,
     staleDependencyWarnings: input.staleDependencies
       .filter((item) => item.staleSince !== null)
@@ -589,6 +695,7 @@ export function buildReportContext(input: {
         uri: item.uri ?? '',
         version: item.version ?? null,
         capturedAt: item.capturedAt ?? null,
+        contributor: item.contributor ?? '',
       })),
     collaborationNotes: (input.collaborationNotes ?? [])
       .map((item) => ({ body: item.body, status: item.status }))

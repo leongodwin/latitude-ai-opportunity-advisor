@@ -4,6 +4,9 @@ import { pool } from '../db'
 import { AppError } from '../lib/errors'
 import { buildDeterministicAdvisorReport } from './deterministic-report'
 import { buildReportContext, type ReportContext } from './report-context'
+import { requiresStrategicJustification } from '../lib/opportunity-value'
+import { excludedFromInvestment } from '../lib/investment-charts'
+import { latestDecisionFor } from '../lib/governance'
 
 const evidenceListSchema = z.preprocess((value) => {
   if (typeof value === 'string') return [value]
@@ -419,7 +422,7 @@ export interface ModelAttempt {
   error?: string
 }
 
-async function requestStructured<T>(
+export async function requestStructured<T>(
   task: string,
   evidence: unknown,
   systemPrompt: string,
@@ -522,10 +525,31 @@ async function requestStructured<T>(
   )
 }
 
+/** A generated narrative can contradict the structured recommendation even when
+ * its decision field is replaced. Keep the whole report grounded in these cases. */
+export function requiresRecordedDecision(context: ReportContext) {
+  const portfolio = latestDecisionFor(null, context.governanceDecisions ?? [])
+  return !!(portfolio && portfolio.decision !== 'approve')
+    || !!context.financialDisputes?.length
+    || !!context.staleDependencyWarnings?.length
+    || context.valueRanges.some(item => excludedFromInvestment(item) || item.staleApproval
+      || item.governanceDecision?.decision === 'validate'
+      || requiresStrategicJustification(item) || item.calculation.netValue === 0)
+}
+
 export async function requestAdvisor(
   task: string,
   evidence: unknown,
+  recordedContext?: ReportContext,
 ): Promise<{ result: AdvisorResponse; model: string; fallback?: boolean; attempts: ModelAttempt[] }> {
+  const context = recordedContext ?? deriveFallbackReportContext(evidence)
+  if (context && requiresRecordedDecision(context)) {
+    return {
+      result: buildDeterministicAdvisorReport(context, { assessmentName: extractAssessmentName(evidence) }),
+      model: 'recorded-evidence',
+      attempts: [],
+    }
+  }
   try {
     const response = await requestStructured(
       task,
@@ -535,14 +559,14 @@ export async function requestAdvisor(
     )
     // Keep the decision pack traceability-safe even when a model returns a
     // syntactically valid but weakly quantified narrative.
-    const context = deriveFallbackReportContext(evidence)
     if (context) {
       const deterministic = buildDeterministicAdvisorReport(context, {
         assessmentName: extractAssessmentName(evidence),
       })
       return {
         ...response,
-        result: {
+        result: response.result.decisionPack.recommendation !== deterministic.decisionPack.recommendation
+          ? deterministic : {
           ...response.result,
           decisionPack: deterministic.decisionPack,
           materialRisks: response.result.materialRisks.length
@@ -560,10 +584,9 @@ export async function requestAdvisor(
     const attempts = error && typeof error === 'object' && 'attempts' in error
       ? (error as { attempts: ModelAttempt[] }).attempts
       : []
-    const fallbackContext = deriveFallbackReportContext(evidence)
-    if (!fallbackContext) throw error
+    if (!context) throw error
     return {
-      result: buildDeterministicAdvisorReport(fallbackContext, {
+      result: buildDeterministicAdvisorReport(context, {
         assessmentName: extractAssessmentName(evidence),
       }),
       model: 'deterministic-fallback',
@@ -591,20 +614,26 @@ export function deriveFallbackReportContext(evidence: unknown): ReportContext | 
   const roadmap = Array.isArray(record.roadmapInitiatives) ? record.roadmapInitiatives : []
   if (!opportunities.length && !validations.length && !roadmap.length) return null
   try {
+    const assessment = record.assessment as Record<string, unknown> | undefined
+    const intendedDecision = record.intendedDecision ?? assessment?.intendedDecision
+    const scopeExclusions = record.scopeExclusions ?? assessment?.scopeExclusions
     return buildReportContext({
+      intendedDecision: typeof intendedDecision === 'string' ? intendedDecision : undefined,
+      scopeExclusions: Array.isArray(scopeExclusions) ? scopeExclusions : [],
+      governanceDecisions: Array.isArray(record.governanceDecisions) ? record.governanceDecisions : [],
       organisationProfile:
         (record.organisationProfile as Parameters<typeof buildReportContext>[0]['organisationProfile']) ?? null,
       opportunities: opportunities as Parameters<typeof buildReportContext>[0]['opportunities'],
       validations: validations as Parameters<typeof buildReportContext>[0]['validations'],
       roadmap: roadmap as Parameters<typeof buildReportContext>[0]['roadmap'],
       numericClaims: [],
-      staleDependencies: [],
+      staleDependencies: Array.isArray(record.staleDependencies) ? record.staleDependencies : [],
       collaborationNotes: Array.isArray(record.collaborationNotes)
         ? record.collaborationNotes as Parameters<typeof buildReportContext>[0]['collaborationNotes']
         : [],
       sourceArtifacts: Array.isArray(record.sourceArtifacts)
         ? record.sourceArtifacts as Parameters<typeof buildReportContext>[0]['sourceArtifacts']
-        : [],
+        : undefined,
     })
   } catch {
     return null

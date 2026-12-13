@@ -1,0 +1,47 @@
+name: Validate Latitude
+
+on:
+  push:
+    branches: [main]
+  pull_request:
+
+permissions:
+  contents: read
+
+jobs:
+  validate:
+    runs-on: ubuntu-latest
+    services:
+      postgres:
+        image: postgres:17-alpine
+        env:
+          POSTGRES_DB: latitude_ci_test
+          POSTGRES_USER: latitude
+          POSTGRES_PASSWORD: latitude
+        ports:
+          - 5432:5432
+        options: >-
+          --health-cmd "pg_isready -U latitude -d latitude_ci_test"
+          --health-interval 5s
+          --health-timeout 5s
+          --health-retries 12
+    env:
+      NODE_ENV: test
+      DATABASE_URL: postgres://latitude:latitude@localhost:5432/latitude_ci_test
+      APP_ORIGIN: http://localhost:5173
+      IP_HASH_SECRET: latitude-ci-synthetic-secret-at-least-32-characters
+      LOG_LEVEL: error
+    steps:
+      - uses: actions/checkout@v4
+      - uses: actions/setup-node@v4
+        with:
+          node-version: 24
+          cache: npm
+      - run: npm ci
+      - run: npm run db:migrate
+      - run: npm run db:migrate
+      - run: npm run lint -- --max-warnings=0
+      - run: npm run build
+        env:
+          NODE_ENV: production
+      - run: npm test

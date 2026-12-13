@@ -43,7 +43,7 @@ export function buildRoadmapBundleProposals(args: {
   const governanceCovered = new Set(args.governanceCoveredOpportunityIds)
 
   return args.opportunities
-    .filter((opportunity) => ['validated', 'modelled', 'prioritised', 'approved'].includes(opportunity.status))
+    .filter((opportunity) => opportunity.priorityBand !== 'do_not_pursue' && ['validated', 'modelled', 'prioritised', 'approved'].includes(opportunity.status))
     .flatMap((opportunity) => {
       const proposals: AcceleratorProposalInput[] = []
       const groupKey = `delivery:${opportunity.id}`

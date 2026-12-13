@@ -37,7 +37,7 @@ function splitPassages(notes: string) {
   let match: RegExpExecArray | null
   while ((match = matcher.exec(notes))) {
     const text = match[0].trim().replace(/^[-*•]\s*/, '')
-    if (text.length >= 12) {
+    if (text.length >= 12 && !text.endsWith('?') && !/^Question\s*[—:]/i.test(text)) {
       passages.push({
         text,
         start: match.index,
@@ -169,10 +169,20 @@ export function buildEvidenceProposalItems(args: {
   sourceReference: string
   sourceArtifactId?: string | null
   observedOn?: string | null
+  sourceText?: string
+  evidenceType?: 'document' | 'interview' | 'workshop'
+  generationMode?: 'ai_assisted' | 'deterministic_fallback'
 }) {
   const proposals: AcceleratorProposalInput[] = []
   const seen = new Set<string>()
   for (const suggestion of args.suggestions) {
+    // Generated quotes must occur in the captured source. Offsets are computed locally.
+    if (args.sourceText !== undefined) {
+      const start = args.sourceText.indexOf(suggestion.sourceQuote)
+      if (!suggestion.sourceQuote.trim() || start < 0) continue
+      suggestion.sourceOffsetStart = start
+      suggestion.sourceOffsetEnd = start + suggestion.sourceQuote.length
+    }
     const target = findTarget(suggestion.targetName, suggestion.targetType, args.targets)
     if (!target) continue
     const itemKey = `evidence:${target.targetType}:${target.targetId}:${suggestion.sourceQuote.slice(0, 80).toLowerCase()}`
@@ -187,7 +197,7 @@ export function buildEvidenceProposalItems(args: {
     proposals.push({
       kind: 'evidence_link',
       itemKey,
-      title: `Link workshop evidence to ${target.title}`,
+      title: `Link source evidence to ${target.title}`,
       summary: suggestion.rationale || 'Review this linked evidence before it becomes part of the shared record.',
       targetType: 'validation',
       operation: 'create',
@@ -198,7 +208,7 @@ export function buildEvidenceProposalItems(args: {
         question: suggestion.question || targetQuestion(target),
         response: suggestion.response,
         outcome: 'review',
-        evidenceType: 'workshop',
+        evidenceType: args.evidenceType ?? 'workshop',
         sourceReference: args.sourceReference,
         sourceArtifactId: args.sourceArtifactId ?? null,
         sourceExcerpt: suggestion.sourceQuote,
@@ -219,8 +229,9 @@ export function buildEvidenceProposalItems(args: {
         sourceOffsetEnd: suggestion.sourceOffsetEnd ?? null,
         chunkIndex: suggestion.chunkIndex ?? null,
         completionFeedback: {
-          processedPassageLimit: 80,
-          deterministicFallback: true,
+          processedPassageLimit: args.generationMode === 'ai_assisted' ? null : 80,
+          generationMode: args.generationMode ?? 'deterministic_fallback',
+          sourceQuoteVerified: args.sourceText !== undefined,
         },
       },
       group: {

@@ -1,7 +1,8 @@
 import { Router } from 'express'
 import { rateLimit } from 'express-rate-limit'
 import { z } from 'zod'
-import { pool } from '../db'
+import { pool, withTransaction } from '../db'
+import { loadReportEvidence } from '../services/report-jobs'
 import { asyncHandler } from '../lib/http'
 import { authenticate } from '../middleware/auth'
 import { requireOrganisationRole } from '../services/authorisation'
@@ -18,6 +19,26 @@ const advisorSchema = z.object({
   question: z.string().trim().min(3).max(2000),
   evidence: z.record(z.string(), z.unknown()).default({}),
 })
+
+// The shared report snapshot also contains internal IDs, activities, system
+// names and owner names. Keep the existing advisor disclosure scope.
+const advisorOpportunityFields = [
+  'title', 'description', 'desiredOutcome', 'opportunityType', 'status', 'microsoftSolutionArea',
+  'microsoftProducts', 'microsoftCapability', 'solutionRationale', 'solutionConfidence',
+  'solutionArchitecture', 'solutionPrerequisites', 'solutionControls', 'licensingConsiderations',
+  'implementationConsiderations', 'pilotPlan', 'leadershipRationale', 'currency',
+  'annualValue', 'annualValueLow', 'annualValueBase', 'annualValueHigh', 'investmentRequired',
+  'investmentRequiredLow', 'investmentRequiredBase', 'investmentRequiredHigh', 'annualHoursSaved',
+  'paybackMonths', 'valueConfidence', 'valueAssumptions', 'valueDriverInputs', 'valueFormula',
+  'valueSource', 'valueSourceMetadata', 'valueValidated', 'valueScore', 'feasibilityScore',
+  'readinessScore', 'strategicAlignmentScore', 'riskScore', 'weightedScore', 'priorityBand', 'nextStep', 'provenance',
+]
+const advisorRoadmapFields = [
+  'title', 'description', 'stage', 'period', 'startDate', 'targetDate', 'status', 'expectedValue',
+  'currency', 'successMeasures', 'risks', 'notes',
+]
+const selectFields = (fields: string[]) => (row: Record<string, unknown>) =>
+  Object.fromEntries(fields.map(field => [field, row[field]]))
 
 const advisorLimiter = rateLimit({
   windowMs: 60_000,
@@ -48,27 +69,9 @@ router.post(
     const assessment = await requireAssessment(organisationId, assessmentId)
     await requireOpenRouterEnabled(organisationId)
 
-    const [organisation, knowledge, comments, opportunities, validations, roadmap] = await Promise.all([
-      pool.query(
-        `SELECT id, name, industry, employee_count AS "employeeCount",
-                profile_version AS "profileVersion", updated_at AS "updatedAt",
-                profile_summary AS "profileSummary",
-                operating_model AS "operatingModel",
-                primary_location AS "primaryLocation",
-                annual_revenue_band AS "annualRevenueBand",
-                technology_landscape AS "technologyLandscape",
-                strategic_priorities AS "strategicPriorities",
-                business_constraints AS "businessConstraints",
-                microsoft_context AS "microsoftContext",
-                ai_maturity AS "aiMaturity",
-                data_maturity AS "dataMaturity",
-                automation_maturity AS "automationMaturity",
-                governance_maturity AS "governanceMaturity",
-                maturity_notes AS "maturityNotes"
-         FROM organisations
-         WHERE id = $1`,
-        [organisationId],
-      ),
+    // Evaluate the same complete snapshot used for reports. Keep the bounded
+    // advisor prompt separate so private source passages and decisions stay local.
+    const [knowledge, evidence] = await Promise.all([
       pool.query(
         `SELECT kind, name, description
          FROM knowledge_items
@@ -77,97 +80,27 @@ router.post(
          LIMIT 120`,
         [organisationId],
       ),
-      pool.query(
-        `SELECT body, status
-         FROM assessment_comments
-         WHERE organisation_id = $1 AND assessment_id = $2
-         ORDER BY created_at DESC
-         LIMIT 30`,
-        [organisationId, assessmentId],
-      ),
-      pool.query(
-        `SELECT title, description, desired_outcome AS "desiredOutcome",
-                opportunity_type AS "opportunityType", status,
-                microsoft_solution_area AS "microsoftSolutionArea",
-                microsoft_products AS "microsoftProducts",
-                microsoft_capability AS "microsoftCapability",
-                solution_rationale AS "solutionRationale",
-                solution_confidence AS "solutionConfidence",
-                solution_architecture AS "solutionArchitecture",
-                solution_prerequisites AS "solutionPrerequisites",
-                solution_controls AS "solutionControls",
-                licensing_considerations AS "licensingConsiderations",
-                implementation_considerations AS "implementationConsiderations",
-                pilot_plan AS "pilotPlan",
-                leadership_rationale AS "leadershipRationale",
-                currency, annual_value AS "annualValue",
-                annual_value_low AS "annualValueLow",
-                annual_value_base AS "annualValueBase",
-                annual_value_high AS "annualValueHigh",
-                investment_required AS "investmentRequired",
-                investment_required_low AS "investmentRequiredLow",
-                investment_required_base AS "investmentRequiredBase",
-                investment_required_high AS "investmentRequiredHigh",
-                annual_hours_saved AS "annualHoursSaved",
-                payback_months AS "paybackMonths",
-                value_confidence AS "valueConfidence",
-                value_assumptions AS "valueAssumptions",
-                value_driver_inputs AS "valueDriverInputs",
-                value_formula AS "valueFormula",
-                value_source AS "valueSource",
-                value_source_metadata AS "valueSourceMetadata",
-                value_validated AS "valueValidated",
-                value_score AS "valueScore",
-                feasibility_score AS "feasibilityScore",
-                readiness_score AS "readinessScore",
-                strategic_alignment_score AS "strategicAlignmentScore",
-                risk_score AS "riskScore",
-                weighted_score AS "weightedScore",
-                priority_band AS "priorityBand",
-                next_step AS "nextStep",
-                provenance
-         FROM assessment_opportunities
-         WHERE organisation_id = $1 AND assessment_id = $2
-           AND status <> 'archived'
-         ORDER BY weighted_score DESC NULLS LAST, updated_at DESC
-         LIMIT 80`,
-        [organisationId, assessmentId],
-      ),
-      pool.query(
-        `SELECT subject_type AS "subjectType", question, response, outcome,
-                evidence_type AS "evidenceType",
-                source_reference AS "sourceReference",
-                source_artifact_id AS "sourceArtifactId", confidence, provenance,
-                observed_on AS "observedOn", status
-         FROM assessment_validation_records
-         WHERE organisation_id = $1 AND assessment_id = $2
-         ORDER BY updated_at DESC
-         LIMIT 100`,
-        [organisationId, assessmentId],
-      ),
-      pool.query(
-        `SELECT title, description, stage, period, start_date AS "startDate",
-                target_date AS "targetDate", status, expected_value AS "expectedValue",
-                currency, success_measures AS "successMeasures",
-                risks, notes
-         FROM roadmap_initiatives
-         WHERE organisation_id = $1 AND assessment_id = $2
-         ORDER BY sequence, target_date NULLS LAST, updated_at DESC
-         LIMIT 80`,
-        [organisationId, assessmentId],
-      ),
+      withTransaction(async client => {
+        await client.query('SET TRANSACTION ISOLATION LEVEL REPEATABLE READ READ ONLY')
+        return loadReportEvidence(organisationId, assessmentId, client)
+      }),
     ])
 
     const advisor = await requestAdvisor(input.question, {
       assessment,
-      organisationProfile: organisation.rows[0] ?? null,
+      organisationProfile: evidence.organisation,
       organisationKnowledge: knowledge.rows,
-      collaborationNotes: comments.rows,
-      opportunities: opportunities.rows,
-      validationRecords: validations.rows,
-      roadmapInitiatives: roadmap.rows,
+      collaborationNotes: evidence.comments.slice(0, 30),
+      opportunities: evidence.opportunities.slice(0, 80).map(selectFields(advisorOpportunityFields)),
+      validationRecords: evidence.validations.slice(0, 100).map(record => ({
+        subjectType: record.subjectType, question: record.question, response: record.response,
+        outcome: record.outcome, evidenceType: record.evidenceType, sourceReference: record.sourceReference,
+        sourceArtifactId: record.sourceArtifactId, confidence: record.confidence, provenance: record.provenance,
+        observedOn: record.observedOn, status: record.status,
+      })),
+      roadmapInitiatives: evidence.roadmap.slice(0, 80).map(selectFields(advisorRoadmapFields)),
       suppliedEvidence: input.evidence,
-    })
+    }, evidence.reportContext)
 
     await pool.query(
       `INSERT INTO audit_events

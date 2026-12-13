@@ -56,6 +56,7 @@ export const defaultProcessStarterPack: ProcessStarterPack = {
 export interface ProcessStarterPackExistingActivity {
   id: string
   name: string
+  sortOrder?: number
 }
 
 /**
@@ -67,9 +68,12 @@ export interface ProcessStarterPackExistingActivity {
 export function planStarterPackActivities(
   requested: ProcessStarterPackActivityInput[],
   existing: ProcessStarterPackExistingActivity[],
-): { toCreate: ProcessStarterPackActivityInput[]; alreadyPresent: number } {
+): { toCreate: Array<ProcessStarterPackActivityInput & { sortOrder: number }>; alreadyPresent: number } {
   const existingNames = new Set(existing.map((item) => item.name.trim().toLowerCase()))
-  const toCreate: ProcessStarterPackActivityInput[] = []
+  // A process can be shared across assessments. Respect its existing positions
+  // and append genuinely new activities in the supplied business order.
+  let position = existing.reduce((max, item) => Math.max(max, item.sortOrder ?? 0), 0)
+  const toCreate: Array<ProcessStarterPackActivityInput & { sortOrder: number }> = []
   let alreadyPresent = 0
   const seen = new Set<string>()
   for (const activity of requested) {
@@ -80,7 +84,7 @@ export function planStarterPackActivities(
       alreadyPresent += 1
       continue
     }
-    toCreate.push(activity)
+    toCreate.push({ ...activity, sortOrder: ++position })
   }
   return { toCreate, alreadyPresent }
 }

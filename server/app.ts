@@ -20,6 +20,8 @@ import { organisationRouter } from './routes/organisations'
 import { reportRouter } from './routes/reports'
 import { telemetryRouter } from './routes/telemetry'
 import { trustRouter } from './routes/trust'
+import { inboxRouter } from './routes/inbox'
+import { interviewsRouter } from './routes/interviews'
 
 export function createApp() {
   const app = express()
@@ -70,6 +72,8 @@ export function createApp() {
   )
   app.use('/api/auth', authRouter)
   app.use('/api', organisationRouter)
+  app.use('/api', inboxRouter)
+  app.use('/api', interviewsRouter)
   app.use('/api', acceleratorRouter)
   app.use('/api', assessmentRouter)
   app.use('/api', knowledgeRouter)

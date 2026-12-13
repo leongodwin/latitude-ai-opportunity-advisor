@@ -1,6 +1,42 @@
 import assert from 'node:assert/strict'
 import test from 'node:test'
-import { buildLaunchBlueprint } from './launch-blueprints'
+import { applyProcessPackBlueprintItem, buildLaunchBlueprint } from './launch-blueprints'
+
+test('applying a blueprint writes supplied activity positions and preserves a shared process on replay', async () => {
+  const stored: Array<{ name: string; id: string; sortOrder: number }> = []
+  const query = async (sql: string, parameters: unknown[]) => {
+    if (sql.includes("kind = 'function'")) return { rows: [{ id: 'function' }] }
+    if (sql.includes("kind = 'process'")) return { rows: [{ id: 'process' }] }
+    if (sql.includes("kind = 'activity'")) {
+      assert.match(sql, /sort_order AS "sortOrder"/)
+      return { rows: stored.slice() }
+    }
+    if (sql.includes('INSERT INTO knowledge_items')) {
+      assert.match(sql, /description, sort_order, created_by/)
+      assert.match(sql, /'activity', \$3, \$4, \$5, \$6, \$6/)
+      const record = { id: String(stored.length), name: String(parameters[2]), sortOrder: Number(parameters[4]) }
+      stored.push(record)
+      return { rows: [record] }
+    }
+    return { rows: [] }
+  }
+  const client = { query } as unknown as Parameters<typeof applyProcessPackBlueprintItem>[0]
+  const activities = ['Receive invoice', 'Validate invoice', 'Approve', 'Archive']
+  const apply = () => applyProcessPackBlueprintItem(client, {
+    organisationId: 'org', assessmentId: 'assessment', userId: 'owner',
+    proposal: { proposedChanges: {
+      functionName: 'Finance', processName: 'Invoice handling', evidencePrompts: [],
+      activities: activities.map(name => ({ name, description: name })),
+    } },
+  })
+  await apply()
+  await apply()
+  assert.deepEqual(stored.map(row => row.name), activities)
+  assert.deepEqual(stored.map(row => row.sortOrder), [1, 2, 3, 4])
+  activities.push('Notify supplier')
+  await apply()
+  assert.equal(stored.at(-1)?.sortOrder, 5)
+})
 
 test('buildLaunchBlueprint tailors reviewed launch seeds to assessment depth', () => {
   const rapid = buildLaunchBlueprint({

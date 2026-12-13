@@ -1,0 +1,86 @@
+.financial-disputes {
+  min-width: 0;
+  border: 1px solid #dfc497;
+  border-radius: 8px;
+  color: #19394c;
+  background: #fff;
+  overflow-wrap: anywhere;
+  font-size: 14px;
+  line-height: 1.45;
+}
+
+.financial-disputes > header {
+  display: flex;
+  align-items: flex-start;
+  gap: 10px;
+  padding: 16px 18px;
+  background: #fff7e6;
+  border-radius: 8px 8px 0 0;
+  color: #724308;
+}
+
+.financial-disputes > header svg { flex-shrink: 0; margin-top: 2px; }
+.financial-disputes h2 { margin: 0; font-size: 18px; color: inherit; }
+.financial-disputes h3 { margin: 0; font-size: 16px; color: inherit; }
+.financial-disputes p { margin: 5px 0 0; }
+.financial-dispute {
+  display: grid;
+  grid-template-columns: minmax(0, 1fr) auto;
+  padding: 18px;
+  border-top: 1px solid #dfc497;
+  gap: 20px;
+}
+
+.financial-dispute-action {
+  display: flex;
+  flex-direction: column;
+  gap: 12px;
+  align-items: flex-start;
+  color: #824900;
+}
+
+.financial-comparison summary {
+  color: #11675e;
+  cursor: pointer;
+  padding: 6px 0;
+}
+
+.financial-comparison blockquote {
+  margin: 4px 0 12px;
+  padding: 8px 12px;
+  border-left: 3px solid #177369;
+  background: #f3f8fa;
+  white-space: pre-wrap;
+}
+
+.financial-comparison table {
+  width: 100%;
+  table-layout: fixed;
+  margin-top: 6px;
+  font: inherit;
+  font-variant-numeric: tabular-nums;
+  border-collapse: collapse;
+}
+
+.financial-comparison :is(th, td) {
+  padding: 7px 10px;
+  border-bottom: 1px solid #dbe5e9;
+  text-align: right;
+  white-space: normal;
+}
+.financial-comparison th:first-child { text-align: left; width: 38%; }
+.financial-comparison tbody th { font-weight: 500; }
+.financial-comparison thead, .financial-comparison tbody + tbody { background: #f2f6f7; }
+.financial-comparison td:last-child { font-weight: 650; }
+.financial-comparison p { color: #724308; }
+
+@media (max-width: 850px) {
+  .financial-dispute { grid-template-columns: minmax(0, 1fr); padding: 12px; gap: 12px; }
+  .financial-dispute-action { flex-direction: row; flex-wrap: wrap; align-items: center; justify-content: space-between; }
+  .financial-comparison :is(th, td) { padding: 7px 4px; font-size: 13px; }
+}
+
+@media print {
+  .financial-dispute { break-inside: avoid; }
+  .financial-dispute-action button { display: none; }
+}

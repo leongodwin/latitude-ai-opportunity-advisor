@@ -1,3 +1,6 @@
+import { evidenceReference } from '../lib/evidence-trail'
+import { findFinancialDisputes, financialRevisionPatch } from '../lib/financial-disputes'
+import { latestDecisionSql, readinessOpportunitiesSql, readinessValidationsSql } from '../services/readiness-queries'
 import { Router } from 'express'
 import { z } from 'zod'
 import { pool, withTransaction } from '../db'
@@ -7,7 +10,7 @@ import { authenticate } from '../middleware/auth'
 import { requireOrganisationRole } from '../services/authorisation'
 import { requireAssessment } from '../services/tenancy'
 import type { AuthenticatedRequest, MembershipRole } from '../types'
-import { calculateOpportunityValue } from '../lib/opportunity-value'
+import { calculateOpportunityValue, hasAttestedFinancialModel, operationalValueMatches, sharedBenefitPool, summariseBenefitPools } from '../lib/opportunity-value'
 import {
   calculateAssessmentProgress,
   type AssessmentProgressCounts,
@@ -54,6 +57,44 @@ const stringListSchema = z.array(
   z.string().trim().min(1).max(500),
 ).max(100)
 const jsonRecordSchema = z.record(z.string(), z.unknown())
+const financialModelSchema = z.object({
+  annualRecurringCost: z.number().finite().min(0).nullable(),
+  adoptionRate: z.number().finite().min(0).max(1).nullable(),
+  benefitAllocation: z.number().finite().min(0).max(1).nullable(),
+  monthsBeforeBenefits: z.number().finite().min(0).max(120).nullable(),
+})
+const operatingMetric = z.number().finite().nonnegative().max(Number.MAX_SAFE_INTEGER).nullable().optional()
+const fraction = z.number().finite().min(0).max(1).nullable().optional()
+const operationalDriversSchema = z.object({
+  annualVolume: operatingMetric,
+  minutesPerItem: operatingMetric,
+  hourlyRate: operatingMetric,
+  automationRate: fraction,
+  exceptionRate: fraction,
+  cashableShare: fraction,
+})
+const driverInputsSchema = jsonRecordSchema.superRefine((value, context) => {
+  if (value.strategicJustification !== undefined && (typeof value.strategicJustification !== 'string' || value.strategicJustification.length > 2000)) {
+    context.addIssue({ code: 'custom', message: 'Use up to 2,000 characters for the strategic justification.' })
+  }
+  if (value.benefitPool !== undefined && (typeof value.benefitPool !== 'string' || value.benefitPool.length > 120)) {
+    context.addIssue({ code: 'custom', message: 'Choose a shared benefit pool name up to 120 characters.' })
+  }
+  if (value.useOperationalValue !== undefined && typeof value.useOperationalValue !== 'boolean') {
+    context.addIssue({ code: 'custom', message: 'The calculation link must be true or false.' })
+  }
+  if ((value.operationalDrivers !== undefined || value.useOperationalValue) && !operationalDriversSchema.safeParse(value.operationalDrivers).success) {
+    context.addIssue({ code: 'custom', message: 'Operational inputs require nonnegative volumes, times and rates. Enter fractions from 0 to 1 or leave unknown.' })
+  }
+  if (value.useOperationalValue && value.financialModel === undefined) {
+    context.addIssue({ code: 'custom', message: 'Include a realisation model when linking cash savings. Leave unknown inputs null.' })
+  }
+  if (value.financialModel === undefined) return
+  const parsed = financialModelSchema.safeParse(value.financialModel)
+  if (!parsed.success) {
+    context.addIssue({ code: 'custom', message: 'Financial inputs require a nonnegative cost, adoption and allocation between 0 and 1, and a benefit delay between 0 and 120 months. Unknown inputs must be null.' })
+  }
+})
 
 const createAssessmentSchema = z.object({
   name: z.string().trim().min(2).max(160),
@@ -126,7 +167,7 @@ const opportunityFieldsSchema = z.object({
   paybackMonths: z.number().finite().min(0).nullable().optional(),
   valueConfidence: z.enum(['unvalidated', 'low', 'medium', 'high']).optional(),
   valueAssumptions: stringListSchema.optional(),
-  valueDriverInputs: jsonRecordSchema.optional(),
+  valueDriverInputs: driverInputsSchema.optional(),
   valueFormula: z.string().trim().max(2000).optional(),
   valueSource: z.string().trim().max(1000).optional(),
   valueSourceMetadata: jsonRecordSchema.optional(),
@@ -147,6 +188,11 @@ const createOpportunitySchema = opportunityFieldsSchema.extend({
   discoveryItemId: uuidSchema,
 })
 const updateOpportunitySchema = opportunityFieldsSchema.extend({
+  financialReview: z.object({
+    validationId: uuidSchema,
+    validationVersion: z.number().int().positive(),
+    reason: z.string().trim().min(8).max(2000),
+  }).optional(),
   expectedVersion: z.number().int().positive(),
 }).refine(
   (value) => Object.keys(value).some((key) => key !== 'expectedVersion'),
@@ -320,6 +366,12 @@ const expectedVersionSchema = z.object({
   expectedVersion: z.coerce.number().int().positive(),
 })
 
+function requireConsistentOperationalValue(input: Parameters<typeof operationalValueMatches>[0]) {
+  if (!operationalValueMatches(input)) {
+    throw new AppError(400, 'operational_value_mismatch', 'Refresh linked hours, annual benefit and formula from the current operational inputs or unlink the model before editing them.')
+  }
+}
+
 function requireCompleteValueModel(input: {
   valueValidated?: boolean
   annualValueLow?: number | null
@@ -331,16 +383,10 @@ function requireCompleteValueModel(input: {
   valueFormula?: string
   valueSource?: string
   valueAssumptions?: string[]
+  valueDriverInputs?: Record<string, unknown>
 }) {
   if (input.valueValidated !== true) return
-  const complete = [
-    input.annualValueLow,
-    input.annualValueBase,
-    input.annualValueHigh,
-    input.investmentRequiredLow,
-    input.investmentRequiredBase,
-    input.investmentRequiredHigh,
-  ].every((value) => value !== null && value !== undefined)
+  const complete = hasAttestedFinancialModel(input)
     && Boolean(input.valueFormula?.trim())
     && Boolean(input.valueSource?.trim())
     && Boolean(input.valueAssumptions?.length)
@@ -348,7 +394,7 @@ function requireCompleteValueModel(input: {
     throw new AppError(
       400,
       'incomplete_value_model',
-      'A validated value case requires low, base and high value and investment, a formula, source and assumptions',
+      'Complete ordered ranges, running costs, adoption, allocation, delay, formula, source and assumptions before attestation.',
     )
   }
 }
@@ -415,6 +461,7 @@ function decorateOpportunity<T extends Record<string, unknown>>(opportunity: T) 
       investmentRequiredBase: opportunity.investmentRequiredBase as number | null,
       investmentRequiredHigh: opportunity.investmentRequiredHigh as number | null,
       valueConfidence: opportunity.valueConfidence as 'unvalidated' | 'low' | 'medium' | 'high',
+      valueDriverInputs: opportunity.valueDriverInputs as Record<string, unknown> | undefined,
     }),
   }
 }
@@ -691,19 +738,16 @@ function requireValidDateRange(
   }
 }
 
-async function loadAssessmentProgress(
-  client: { query: <R extends import('pg').QueryResultRow = import('pg').QueryResultRow>(text: string, values?: readonly unknown[]) => Promise<import('pg').QueryResult<R>> },
-  organisationId: string,
-  assessmentId: string,
-) {
-  const result = await client.query<AssessmentProgressCounts>(
-    `WITH opportunities AS (
+// Expressions are fixed SQL identifiers or bind parameters from the two call sites.
+// Compute each register row using the same scoped counts as the open assessment.
+function progressQuery(org: string, assessment: string) {
+  return `WITH opportunities AS (
        SELECT id, discovery_item_id, process_knowledge_id, title, description,
               desired_outcome, owner_user_id, next_step, annual_value,
               annual_value_low, annual_value_base, annual_value_high,
               microsoft_solution_area, microsoft_products, microsoft_capability
        FROM assessment_opportunities
-       WHERE organisation_id = $1 AND assessment_id = $2 AND status <> 'archived'
+       WHERE organisation_id = ${org} AND assessment_id = ${assessment} AND status <> 'archived'
      ),
      validations AS (
        SELECT v.*,
@@ -716,19 +760,19 @@ async function loadAssessmentProgress(
                 LIMIT 1
               ) AS linked
        FROM assessment_validation_records v
-       WHERE v.organisation_id = $1 AND v.assessment_id = $2 AND v.status <> 'superseded'
+       WHERE v.organisation_id = ${org} AND v.assessment_id = ${assessment} AND v.status <> 'superseded'
      ),
      roadmap AS (
        SELECT DISTINCT r.opportunity_id
        FROM roadmap_initiatives r
-       WHERE r.organisation_id = $1 AND r.assessment_id = $2
+       WHERE r.organisation_id = ${org} AND r.assessment_id = ${assessment}
          AND r.opportunity_id IS NOT NULL AND r.status <> 'cancelled'
          AND r.owner_user_id IS NOT NULL AND r.target_date IS NOT NULL
          AND jsonb_array_length(r.success_measures) > 0
      )
      SELECT
        (SELECT count(*)::int FROM assessment_discovery_items
-        WHERE organisation_id = $1 AND assessment_id = $2
+        WHERE organisation_id = ${org} AND assessment_id = ${assessment}
           AND kind = 'use_case' AND status = 'selected') AS "selectedDiscovery",
        (SELECT count(*)::int FROM opportunities) AS opportunities,
        (SELECT count(*)::int FROM opportunities
@@ -780,7 +824,16 @@ async function loadAssessmentProgress(
               AND artifact.organisation_id = validations.organisation_id
               AND artifact.assessment_id = validations.assessment_id
               AND artifact.status = 'active'
-          )) AS "confirmedDecisions"`,
+          )) AS "confirmedDecisions"`
+}
+
+async function loadAssessmentProgress(
+  client: { query: <R extends import('pg').QueryResultRow = import('pg').QueryResultRow>(text: string, values?: readonly unknown[]) => Promise<import('pg').QueryResult<R>> },
+  organisationId: string,
+  assessmentId: string,
+) {
+  const result = await client.query<AssessmentProgressCounts>(
+    progressQuery('$1','$2'),
     [organisationId, assessmentId],
   )
   const counts = result.rows[0] ?? {
@@ -826,26 +879,20 @@ router.get(
     ])
 
     const assessments = await pool.query(
-      `SELECT
-         id, organisation_id AS "organisationId", name, depth, status,
-         process_granularity AS "processGranularity",
-         launch_config AS "launchConfig",
-         progress, methodology_version AS "methodologyVersion",
-         created_by AS "createdBy", assigned_to AS "assignedTo",
-         version, created_at AS "createdAt", updated_at AS "updatedAt"
-       FROM assessments
-       WHERE organisation_id = $1
-       ORDER BY updated_at DESC`,
+      `SELECT a.id, a.organisation_id AS "organisationId", a.name, a.depth, a.status,
+         a.process_granularity AS "processGranularity", a.launch_config AS "launchConfig",
+         a.methodology_version AS "methodologyVersion", a.created_by AS "createdBy",
+         a.assigned_to AS "assignedTo", a.version, a.created_at AS "createdAt", a.updated_at AS "updatedAt",
+         row_to_json(tallies) AS counts
+       FROM assessments a
+       CROSS JOIN LATERAL (${progressQuery('a.organisation_id','a.id')}) tallies
+       WHERE a.organisation_id = $1 ORDER BY a.updated_at DESC`,
       [organisationId],
     )
-    const enriched = assessments.rows.map((assessment) => ({
-      ...assessment,
-      readiness: assessment.progress >= 80
-        ? 'decision_ready'
-        : assessment.progress >= 35
-          ? 'building'
-          : 'not_started',
-    }))
+    const enriched = assessments.rows.map(({counts, ...assessment}) => {
+      const {progress,readiness,breakdown}=calculateAssessmentProgress(counts)
+      return {...assessment,progress,readiness,progressBreakdown:breakdown}
+    })
     response.json({ assessments: enriched })
   }),
 )
@@ -1107,30 +1154,11 @@ router.get(
     const [progress, opportunities, validations, roadmap, preparationTasks, decisionAsks] = await Promise.all([
       loadAssessmentProgress(pool, organisationId, assessmentId),
       pool.query(
-        `SELECT id, title, owner_user_id AS "ownerUserId", value_validated AS "valueValidated",
-           annual_value_low::float8 AS "annualValueLow", annual_value_base::float8 AS "annualValueBase",
-           annual_value_high::float8 AS "annualValueHigh", investment_required_low::float8 AS "investmentRequiredLow",
-           investment_required_base::float8 AS "investmentRequiredBase", investment_required_high::float8 AS "investmentRequiredHigh",
-           value_formula AS "valueFormula", value_source AS "valueSource", value_assumptions AS "valueAssumptions",
-           microsoft_solution_area AS "microsoftSolutionArea", microsoft_products AS "microsoftProducts",
-           microsoft_capability AS "microsoftCapability", solution_rationale AS "solutionRationale",
-           solution_architecture AS "solutionArchitecture", solution_prerequisites AS "solutionPrerequisites",
-           solution_controls AS "solutionControls", licensing_considerations AS "licensingConsiderations",
-           implementation_considerations AS "implementationConsiderations", pilot_plan AS "pilotPlan",
-           leadership_rationale AS "leadershipRationale"
-         FROM assessment_opportunities
-         WHERE organisation_id = $1 AND assessment_id = $2 AND status <> 'archived'`,
+        readinessOpportunitiesSql,
         [organisationId, assessmentId],
       ),
       pool.query(
-        `SELECT opportunity_id AS "opportunityId", status, outcome,
-           source_artifact_id AS "sourceArtifactId", source_reference AS "sourceReference",
-           (source_artifact_id IS NULL OR EXISTS (
-             SELECT 1 FROM source_artifacts artifact
-             WHERE artifact.id = validation.source_artifact_id AND artifact.status = 'active'
-           )) AS "sourceArtifactActive"
-         FROM assessment_validation_records validation
-         WHERE organisation_id = $1 AND assessment_id = $2 AND status <> 'superseded'`,
+        readinessValidationsSql,
         [organisationId, assessmentId],
       ),
       pool.query(
@@ -1182,7 +1210,7 @@ router.get(
       readRoles,
     )
     const result = await pool.query(
-      `SELECT ${opportunitySelect}
+      `SELECT ${opportunitySelect}, ${latestDecisionSql} AS "latestDecision"
        FROM assessment_opportunities opportunity
        WHERE opportunity.organisation_id = $1
          AND opportunity.assessment_id = $2
@@ -1209,7 +1237,7 @@ router.get(
       readRoles,
     )
     const result = await pool.query(
-      `SELECT ${opportunitySelect}
+      `SELECT ${opportunitySelect}, ${latestDecisionSql} AS "latestDecision"
        FROM assessment_opportunities opportunity
        WHERE opportunity.id = $1 AND opportunity.organisation_id = $2
          AND opportunity.assessment_id = $3
@@ -1249,6 +1277,7 @@ router.post(
       source: 'human',
     })
     requireCompleteValueModel(input)
+    requireConsistentOperationalValue(input)
     const discovery = await pool.query<{
       name: string
       description: string
@@ -1419,6 +1448,7 @@ router.post(
             source: 'human',
           })
           requireCompleteValueModel(item)
+          requireConsistentOperationalValue(item)
           await Promise.all([
             requireMemberReference(organisationId, item.ownerUserId),
             requireWorkflowReferences(organisationId, assessmentId, {
@@ -1621,6 +1651,58 @@ const updateOpportunityHandler = asyncHandler(async (request, response) => {
     }
 
     const opportunity = await withTransaction(async (client) => {
+      // A reviewer can apply only the specific source and case versions they compared.
+      // Recalculate from locked rows, never from values posted by the browser.
+      const review = input.financialReview
+      if (review) {
+        if (Object.keys(input).some(key=>!['expectedVersion','financialReview'].includes(key))) {
+          throw new AppError(400,'invalid_revision','Review a financial revision separately from other edits.')
+        }
+        const snapshot = await client.query(
+          `SELECT ${opportunitySelect} FROM assessment_opportunities opportunity
+           WHERE opportunity.id=$1 AND opportunity.organisation_id=$2 AND opportunity.assessment_id=$3
+           AND opportunity.version=$4 AND opportunity.status<>'archived' FOR UPDATE`,
+          [opportunityId,organisationId,assessmentId,input.expectedVersion],
+        )
+        const evidence = await client.query(
+          `SELECT ${validationSelect} FROM assessment_validation_records validation
+           JOIN source_artifacts artifact ON artifact.id=validation.source_artifact_id
+             AND artifact.organisation_id=validation.organisation_id AND artifact.assessment_id=validation.assessment_id
+           WHERE validation.id=$1 AND validation.organisation_id=$2 AND validation.assessment_id=$3
+             AND validation.opportunity_id=$4 AND validation.version=$5 AND artifact.status='active'
+           FOR SHARE OF validation,artifact`,
+          [review.validationId,organisationId,assessmentId,opportunityId,review.validationVersion],
+        )
+        const current = snapshot.rows[0]
+        const record = evidence.rows[0]
+        const dispute = current && record && findFinancialDisputes([current],[record])[0]
+        const patch = dispute && financialRevisionPatch(current,dispute)
+        if (!patch || !dispute) throw new AppError(409,'stale_revision','The source or case changed. Refresh and compare the figures again.')
+        const history = current.valueSourceMetadata?.revisions
+        const revision = {...review,sourceArtifactId:record.sourceArtifactId,changes:dispute.changes,
+          previousVersion:current.version,previousSource:current.valueSource,reviewedBy:auth.user.id,reviewedAt:new Date().toISOString()}
+        Object.assign(input,patch,{
+          valueSource:(evidenceReference(record.id,1)+' · '+dispute.sourceReference).slice(0,1000),
+          valueSourceMetadata:{...current.valueSourceMetadata,revisions:[...(Array.isArray(history)?history:[]),revision]},
+        })
+      }
+      if (input.valueDriverInputs !== undefined || input.annualValueBase !== undefined || input.annualValue !== undefined
+        || input.annualHoursSaved !== undefined || input.valueFormula !== undefined) {
+        const saved = await client.query(
+          `SELECT annual_value::float8 AS "annualValue", annual_value_base::float8 AS "annualValueBase",
+                  annual_hours_saved::float8 AS "annualHoursSaved", value_formula AS "valueFormula",
+                  value_driver_inputs AS "valueDriverInputs"
+           FROM assessment_opportunities
+           WHERE id = $1 AND organisation_id = $2 AND assessment_id = $3 AND version = $4 FOR UPDATE`,
+          [opportunityId, organisationId, assessmentId, input.expectedVersion],
+        )
+        if (saved.rowCount) {
+          if (input.valueDriverInputs) {
+            input.valueDriverInputs = { ...saved.rows[0].valueDriverInputs, ...input.valueDriverInputs }
+          }
+          requireConsistentOperationalValue({ ...saved.rows[0], ...input })
+        }
+      }
       const assignments: string[] = []
       const values: unknown[] = []
       if (input.processKnowledgeId !== undefined) addUpdate(assignments, values, 'process_knowledge_id', input.processKnowledgeId, '::uuid')
@@ -1714,6 +1796,7 @@ const updateOpportunityHandler = asyncHandler(async (request, response) => {
             assessmentId,
             fields: Object.keys(input).filter((key) => key !== 'expectedVersion'),
             fromVersion: input.expectedVersion,
+            ...(review && {financialReview: review}),
           }),
         ],
       )
@@ -1752,7 +1835,7 @@ router.post(
          AND validation.opportunity_id = $3
          AND validation.id = ANY($4::uuid[])
          AND validation.status = 'validated'
-         AND validation.outcome = 'confirmed'
+         AND validation.outcome = 'confirmed' AND validation.subject_type <> 'decision' AND validation.confidence <> 'unverified'
          AND validation.source_artifact_id IS NOT NULL
          AND EXISTS (
            SELECT 1 FROM source_artifacts artifact
@@ -1772,7 +1855,7 @@ router.post(
     }
     const result = await withTransaction(async (client) => {
       const updated = await client.query(
-        `UPDATE assessment_opportunities
+        `UPDATE assessment_opportunities AS opportunity
          SET status = $1, version = version + 1,
            updated_by = $2, updated_at = now()
          WHERE id = $3 AND organisation_id = $4 AND assessment_id = $5
@@ -1852,6 +1935,9 @@ router.post(
       workflowWriteRoles,
     )
     const currentValue = await pool.query<{
+      currency: string
+      annual_value: number | null
+      annual_hours_saved: number | null
       annual_value_low: number | null
       annual_value_base: number | null
       annual_value_high: number | null
@@ -1865,8 +1951,8 @@ router.post(
       value_driver_inputs: Record<string, unknown>
       provenance: Record<string, unknown>
     }>(
-      `SELECT annual_value_low, annual_value_base, annual_value_high,
-              investment_required_low, investment_required_base, investment_required_high,
+      `SELECT currency, annual_value::float8, annual_hours_saved::float8, annual_value_low::float8, annual_value_base::float8, annual_value_high::float8,
+              investment_required_low::float8, investment_required_base::float8, investment_required_high::float8,
               value_formula, value_source, value_assumptions, value_source_metadata,
               value_driver_inputs, provenance
        FROM assessment_opportunities
@@ -1902,7 +1988,9 @@ router.post(
          WHERE validation.organisation_id = $1 AND validation.assessment_id = $2
            AND validation.opportunity_id = $3 AND validation.id = ANY($4::uuid[])
            AND validation.outcome = 'confirmed' AND validation.status = 'validated'
-           AND validation.source_artifact_id IS NOT NULL`,
+           AND validation.subject_type <> 'decision' AND validation.confidence <> 'unverified'
+           AND EXISTS (SELECT 1 FROM source_artifacts a WHERE a.id=validation.source_artifact_id
+             AND a.status='active' AND a.organisation_id=validation.organisation_id AND a.assessment_id=validation.assessment_id)`,
         [organisationId, assessmentId, opportunityId, input.sourceValidationIds],
       )
       if (validations.rows[0].count !== input.sourceValidationIds.length) {
@@ -1914,6 +2002,15 @@ router.post(
       }
     }
     const current = currentValue.rows[0]
+    const mergedInputs = { ...current.value_driver_inputs, ...input.valueDriverInputs }
+    driverInputsSchema.parse(mergedInputs)
+    requireConsistentOperationalValue({
+      annualValue: input.annualValue ?? current.annual_value,
+      annualValueBase: input.annualValueBase ?? current.annual_value_base,
+      annualHoursSaved: input.annualHoursSaved ?? current.annual_hours_saved,
+      valueFormula: input.valueFormula ?? current.value_formula,
+      valueDriverInputs: mergedInputs,
+    })
     requireCompleteValueModel({
       valueValidated: true,
       annualValueLow: input.annualValueLow ?? current.annual_value_low,
@@ -1925,6 +2022,7 @@ router.post(
       valueFormula: input.valueFormula ?? current.value_formula,
       valueSource: input.valueSource ?? current.value_source,
       valueAssumptions: input.valueAssumptions ?? current.value_assumptions,
+      valueDriverInputs: mergedInputs,
     })
 
     const result = await withTransaction(async (client) => {
@@ -1939,10 +2037,41 @@ router.post(
           attestedBy: auth.user.id,
         },
       }
+      const linked = await client.query(readinessValidationsSql + ' AND validation.opportunity_id=$3', [organisationId,assessmentId,opportunityId])
+      const issues = findFinancialDisputes([{
+        id: opportunityId, currency: current.currency, valueDriverInputs: mergedInputs,
+        annualValueBase: input.annualValueBase ?? current.annual_value_base,
+        investmentRequiredBase: input.investmentRequiredBase ?? current.investment_required_base,
+      }], linked.rows)
+      if (issues.length) throw new AppError(409,'financial_dispute_unresolved','Resolve the conflicting financial evidence in Decision Room before attesting these figures.')
       const driverInputs = {
         ...current.value_driver_inputs,
+        ...input.valueDriverInputs,
         benefitKind: input.benefitKind ?? current.value_driver_inputs.benefitKind,
         allocation: input.allocation ?? current.value_driver_inputs.allocation,
+      }
+      const poolName = sharedBenefitPool(mergedInputs)
+      if (poolName) {
+        if (!mergedInputs.financialModel) {
+          throw new AppError(400, 'missing_allocation', 'Record the share of this benefit before attesting a pooled case.')
+        }
+        // Serialise approvals of different cases drawing on the same benefit.
+        await client.query('SELECT pg_advisory_xact_lock(hashtextextended($1, 0))', [assessmentId + ':' + poolName])
+        const siblings = await client.query(
+          `SELECT currency, value_driver_inputs AS "valueDriverInputs", value_validated AS "valueValidated"
+           FROM assessment_opportunities opportunity
+           WHERE organisation_id = $1 AND assessment_id = $2 AND id <> $3
+             AND COALESCE(${latestDecisionSql},'') NOT IN ('defer','reject')
+             AND value_validated AND status NOT IN ('archived', 'rejected') AND priority_band<>'do_not_pursue'`,
+          [organisationId, assessmentId, opportunityId],
+        )
+        const group = summariseBenefitPools([
+          { currency: current.currency, valueDriverInputs: mergedInputs, valueValidated: true },
+          ...siblings.rows,
+        ]).find(item => item.label === poolName)
+        if (group && (group.overAllocated || group.currencyMismatch || group.missing)) {
+          throw new AppError(409, 'benefit_pool_conflict', 'Check the shared benefit pool. Attested cases must use a single currency and total at most 100% of the available benefit.')
+        }
       }
       const provenance = {
         ...current.provenance,
@@ -1952,8 +2081,9 @@ router.post(
           attestedBy: auth.user.id,
         },
       }
+      await client.query("SELECT set_config('latitude.value_attestation', 'true', true)")
       const updated = await client.query(
-        `UPDATE assessment_opportunities
+        `UPDATE assessment_opportunities AS opportunity
          SET annual_value = COALESCE($1, annual_value),
              annual_value_low = COALESCE($2, annual_value_low),
              annual_value_base = COALESCE($3, annual_value_base),
@@ -2073,8 +2203,9 @@ router.post(
       workflowWriteRoles,
     )
     const fields = Object.keys(input).filter((key) => !['expectedVersion', 'rationale'].includes(key))
-    if (!fields.length) {
-      throw new AppError(400, 'scoring_field_required', 'Scoring attestation requires at least one scoring field.')
+    if (![input.valueScore, input.feasibilityScore, input.readinessScore, input.strategicAlignmentScore,
+      input.riskScore, input.weightedScore].some(score => score != null)) {
+      throw new AppError(400, 'scoring_field_required', 'Scoring attestation requires at least one numeric score.')
     }
     const result = await withTransaction(async (client) => {
       const assignments: string[] = []
@@ -2093,7 +2224,7 @@ router.post(
       values.push(opportunityId, organisationId, assessmentId, input.expectedVersion)
       const offset = values.length - 3
       const updated = await client.query(
-        `UPDATE assessment_opportunities
+        `UPDATE assessment_opportunities AS opportunity
          SET ${assignments.join(', ')}, version = version + 1, updated_at = now()
          WHERE id = $${offset} AND organisation_id = $${offset + 1}
            AND assessment_id = $${offset + 2} AND version = $${offset + 3}
@@ -2159,7 +2290,7 @@ router.delete(
     )
     await withTransaction(async (client) => {
       const archived = await client.query(
-        `UPDATE assessment_opportunities
+        `UPDATE assessment_opportunities AS opportunity
          SET status = 'archived', version = version + 1,
            updated_by = $1, updated_at = now()
          WHERE id = $2 AND organisation_id = $3 AND assessment_id = $4
@@ -2718,7 +2849,7 @@ router.post(
 
     const result = await withTransaction(async (client) => {
       const updated = await client.query(
-        `UPDATE assessment_validation_records
+        `UPDATE assessment_validation_records AS validation
          SET outcome = $1, status = $2, confidence = COALESCE($3, confidence),
              source_artifact_id = $4, source_reference = $5,
              observed_on = COALESCE($6, observed_on),
@@ -3197,28 +3328,11 @@ async function loadOpportunitiesForComposer(
 async function loadReadinessForComposer(organisationId: string, assessmentId: string) {
   const [opportunities, validations, roadmap] = await Promise.all([
     pool.query(
-      `SELECT id, title, owner_user_id AS "ownerUserId", value_validated AS "valueValidated",
-         annual_value_low::float8 AS "annualValueLow", annual_value_base::float8 AS "annualValueBase",
-         annual_value_high::float8 AS "annualValueHigh", investment_required_low::float8 AS "investmentRequiredLow",
-         investment_required_base::float8 AS "investmentRequiredBase", investment_required_high::float8 AS "investmentRequiredHigh",
-         value_formula AS "valueFormula", value_source AS "valueSource", value_assumptions AS "valueAssumptions",
-         microsoft_solution_area AS "microsoftSolutionArea", microsoft_products AS "microsoftProducts",
-         microsoft_capability AS "microsoftCapability", solution_rationale AS "solutionRationale",
-         solution_architecture AS "solutionArchitecture", solution_prerequisites AS "solutionPrerequisites",
-         solution_controls AS "solutionControls", licensing_considerations AS "licensingConsiderations",
-         implementation_considerations AS "implementationConsiderations", pilot_plan AS "pilotPlan",
-         leadership_rationale AS "leadershipRationale"
-       FROM assessment_opportunities WHERE organisation_id = $1 AND assessment_id = $2 AND status <> 'archived'`,
+      readinessOpportunitiesSql,
       [organisationId, assessmentId],
     ),
     pool.query(
-      `SELECT opportunity_id AS "opportunityId", status, outcome,
-         source_artifact_id AS "sourceArtifactId", source_reference AS "sourceReference",
-         (source_artifact_id IS NULL OR EXISTS (
-           SELECT 1 FROM source_artifacts artifact
-           WHERE artifact.id = validation.source_artifact_id AND artifact.status = 'active'
-         )) AS "sourceArtifactActive"
-       FROM assessment_validation_records validation WHERE organisation_id = $1 AND assessment_id = $2 AND status <> 'superseded'`,
+      readinessValidationsSql,
       [organisationId, assessmentId],
     ),
     pool.query(

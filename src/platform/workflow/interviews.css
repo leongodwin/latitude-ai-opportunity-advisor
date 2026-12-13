@@ -1,0 +1,111 @@
+.latitude-interviews {
+  margin: 14px 0;
+  scroll-margin-top: 96px;
+  border: 1px solid #c9d6da;
+  border-left: 4px solid #27567a;
+  background: white;
+  color: #10283b;
+  font-size: 14px;
+  line-height: 1.55;
+  overflow-wrap: anywhere;
+}
+.latitude-interviews summary {
+  cursor: pointer;
+  color: #18496c;
+  font-weight: 650;
+  padding: 14px;
+  font-size: 15px;
+}
+.latitude-interviews summary svg {
+  vertical-align: middle;
+  margin-right: 8px;
+}
+.latitude-interviews summary small {
+  margin-left: 12px;
+  font-weight: 500;
+}
+.latitude-interviews fieldset,
+.latitude-interviews article,
+.interview-choices {
+  display: grid;
+  gap: 12px;
+  min-width: 0;
+  grid-template-columns: minmax(0, 1fr);
+  border: 0;
+  padding: 0;
+}
+.latitude-interviews fieldset {
+  padding: 0 18px 18px;
+}
+.latitude-interviews label {
+  display: grid;
+  gap: 4px;
+  min-width: 0;
+}
+.latitude-interviews :is(textarea, select) {
+  max-width: 100%;
+  min-width: 0;
+  width: 100%;
+  font: inherit;
+  background: white;
+  color: #10283b;
+  border: 1px solid #94abb3;
+  border-radius: 5px;
+  padding: 9px;
+}
+.latitude-interviews p {
+  margin: 0;
+}
+.latitude-interviews small {
+  color: #415b6b;
+  font-size: 13px;
+}
+.latitude-interviews article {
+  padding: 14px;
+  background: #f2f7f9;
+  border: 1px solid #c9d6da;
+}
+.latitude-interviews article section {
+  background: white;
+  border: 1px solid #d7e4e6;
+  padding: 12px;
+}
+.latitude-interviews article summary {
+  padding: 0 0 8px;
+}
+.latitude-interviews blockquote {
+  white-space: pre-wrap;
+  margin: 8px 0;
+  padding-left: 12px;
+  border-left: 3px solid #177369;
+}
+.interview-choices button {
+  justify-content: flex-start;
+  text-align: left;
+  white-space: normal;
+  height: auto;
+}
+.interview-question {
+  font-size: 17px;
+  font-weight: 600;
+}
+.interview-actions {
+  display: flex;
+  flex-wrap: wrap;
+  gap: 10px;
+}
+.interview-fields {
+  display: grid;
+  gap: 12px;
+  grid-template-columns: repeat(auto-fit, minmax(min(260px, 100%), 1fr));
+}
+.latitude-interviews [role='alert'],
+.latitude-interviews .interview-warning {
+  background: #fff0e8;
+  color: #872714;
+  padding: 8px;
+}
+.latitude-interviews [role='status'] {
+  background: #e1f2ed;
+  padding: 10px;
+}

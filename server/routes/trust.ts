@@ -1,3 +1,4 @@
+import { readinessOpportunitiesSql, readinessValidationsSql } from '../services/readiness-queries'
 import { Router } from 'express'
 import { z } from 'zod'
 import { pool, withTransaction } from '../db'
@@ -45,7 +46,7 @@ const reviewSchema = z.object({ expectedVersion: z.number().int().positive() })
 const governanceSchema = z.object({
   opportunityId: uuid.nullable().optional(),
   decision: z.enum(['approve', 'validate', 'defer', 'reject']),
-  rationale: z.string().trim().max(4000).default(''),
+  rationale: z.string().trim().min(8).max(4000),
   expectedVersion: z.number().int().positive().optional(),
 })
 const preparationTaskSchema = z.object({
@@ -338,26 +339,9 @@ router.get('/organisations/:organisationId/assessments/:assessmentId/readiness',
   const auth = (req as AuthenticatedRequest).auth
   await access(org, assessment, auth.user.id, readRoles)
   const [opportunities, validations, roadmap] = await Promise.all([
-    pool.query(`SELECT id, title, owner_user_id AS "ownerUserId", value_validated AS "valueValidated",
-      annual_value_low::float8 AS "annualValueLow", annual_value_base::float8 AS "annualValueBase",
-      annual_value_high::float8 AS "annualValueHigh", investment_required_low::float8 AS "investmentRequiredLow",
-      investment_required_base::float8 AS "investmentRequiredBase", investment_required_high::float8 AS "investmentRequiredHigh",
-      value_formula AS "valueFormula", value_source AS "valueSource", value_assumptions AS "valueAssumptions",
-      microsoft_solution_area AS "microsoftSolutionArea", microsoft_products AS "microsoftProducts",
-      microsoft_capability AS "microsoftCapability", solution_rationale AS "solutionRationale",
-      solution_architecture AS "solutionArchitecture", solution_prerequisites AS "solutionPrerequisites",
-      solution_controls AS "solutionControls", licensing_considerations AS "licensingConsiderations",
-      implementation_considerations AS "implementationConsiderations", pilot_plan AS "pilotPlan",
-      leadership_rationale AS "leadershipRationale"
-      FROM assessment_opportunities WHERE organisation_id=$1 AND assessment_id=$2 AND status <> 'archived'`,
+    pool.query(readinessOpportunitiesSql,
       [org, assessment]),
-    pool.query(`SELECT opportunity_id AS "opportunityId", status, outcome,
-      source_artifact_id AS "sourceArtifactId", source_reference AS "sourceReference",
-      (source_artifact_id IS NULL OR EXISTS (
-        SELECT 1 FROM source_artifacts artifact
-        WHERE artifact.id = validation.source_artifact_id AND artifact.status = 'active'
-      )) AS "sourceArtifactActive"
-      FROM assessment_validation_records validation WHERE organisation_id=$1 AND assessment_id=$2 AND status <> 'superseded'`,
+    pool.query(readinessValidationsSql,
       [org, assessment]),
     pool.query(`SELECT opportunity_id AS "opportunityId", owner_user_id AS "ownerUserId",
       target_date AS "targetDate", success_measures AS "successMeasures", status
@@ -382,7 +366,7 @@ router.get('/organisations/:organisationId/assessments/:assessmentId/governance-
     FROM assessment_governance_decisions decision
     LEFT JOIN users user_record ON user_record.id = decision.decided_by
     WHERE decision.organisation_id=$1 AND decision.assessment_id=$2
-    ORDER BY decision.created_at DESC LIMIT 100`, [org, assessment])
+    ORDER BY decision.created_at DESC, decision.id ASC`, [org, assessment])
   res.json({ decisions: result.rows })
 }))
 
@@ -392,52 +376,41 @@ router.post('/organisations/:organisationId/assessments/:assessmentId/governance
   const auth = (req as AuthenticatedRequest).auth
   await access(org, assessment, auth.user.id, governanceWriteRoles)
   await requireWorkflowReferences(org, assessment, { opportunityId: input.opportunityId })
-  const readiness = await (async () => {
-    const [opportunities, validations, roadmap] = await Promise.all([
-      pool.query(`SELECT id, title, owner_user_id AS "ownerUserId", value_validated AS "valueValidated",
-        annual_value_low::float8 AS "annualValueLow", annual_value_base::float8 AS "annualValueBase",
-        annual_value_high::float8 AS "annualValueHigh", investment_required_low::float8 AS "investmentRequiredLow",
-        investment_required_base::float8 AS "investmentRequiredBase", investment_required_high::float8 AS "investmentRequiredHigh",
-        value_formula AS "valueFormula", value_source AS "valueSource", value_assumptions AS "valueAssumptions",
-        microsoft_solution_area AS "microsoftSolutionArea", microsoft_products AS "microsoftProducts",
-        microsoft_capability AS "microsoftCapability", solution_rationale AS "solutionRationale",
-        solution_architecture AS "solutionArchitecture", solution_prerequisites AS "solutionPrerequisites",
-        solution_controls AS "solutionControls", licensing_considerations AS "licensingConsiderations",
-        implementation_considerations AS "implementationConsiderations", pilot_plan AS "pilotPlan",
-        leadership_rationale AS "leadershipRationale"
-        FROM assessment_opportunities WHERE organisation_id=$1 AND assessment_id=$2 AND status <> 'archived'`,
+  const {decision, readiness} = await withTransaction(async client => {
+    // Related writes advance the assessment revision in the same transaction.
+    await client.query('SELECT id FROM assessments WHERE id=$1 AND organisation_id=$2 FOR UPDATE',[assessment,org])
+    const [opportunities, validations, roadmap] = [
+      await client.query(readinessOpportunitiesSql,
         [org, assessment]),
-      pool.query(`SELECT opportunity_id AS "opportunityId", status, outcome,
-        source_artifact_id AS "sourceArtifactId", source_reference AS "sourceReference",
-        (source_artifact_id IS NULL OR EXISTS (
-          SELECT 1 FROM source_artifacts artifact
-          WHERE artifact.id = validation.source_artifact_id AND artifact.status = 'active'
-        )) AS "sourceArtifactActive"
-        FROM assessment_validation_records validation WHERE organisation_id=$1 AND assessment_id=$2 AND status <> 'superseded'`,
+      await client.query(readinessValidationsSql,
         [org, assessment]),
-      pool.query(`SELECT opportunity_id AS "opportunityId", owner_user_id AS "ownerUserId",
+      await client.query(`SELECT opportunity_id AS "opportunityId", owner_user_id AS "ownerUserId",
         target_date AS "targetDate", success_measures AS "successMeasures", status
         FROM roadmap_initiatives WHERE organisation_id=$1 AND assessment_id=$2`, [org, assessment]),
-    ])
-    return evaluateDecisionReadiness({ opportunities: opportunities.rows, validations: validations.rows, roadmap: roadmap.rows })
-  })()
-  if (input.decision === 'approve' && !readiness.ready) {
-    throw new AppError(409, 'approval_gates_incomplete', `Approval is blocked by: ${readiness.blockers.join(', ')}`)
-  }
-  const decision = await withTransaction(async (client) => {
+    ] as const
+    if (input.decision==='approve' && input.opportunityId && !opportunities.rows.some(item =>
+      item.id===input.opportunityId && item.status!=='rejected' && item.status!=='deferred' && item.priorityBand!=='do_not_pursue')) {
+      throw new AppError(409,'opportunity_excluded','Reassess this excluded opportunity before requesting approval.')
+    }
+    const readiness = evaluateDecisionReadiness({ opportunities: opportunities.rows, validations: validations.rows, roadmap: roadmap.rows })
+
+    if (input.decision === 'approve' && !readiness.ready) {
+      throw new AppError(409, 'approval_gates_incomplete', `Approval requires review of ${readiness.blockers.join(', ')}`)
+    }
+
     const row = await client.query(`INSERT INTO assessment_governance_decisions
       (organisation_id, assessment_id, opportunity_id, decision, rationale, gate_snapshot, decided_by)
       VALUES ($1,$2,$3,$4,$5,$6::jsonb,$7)
       RETURNING id, opportunity_id AS "opportunityId", decision, rationale,
         gate_snapshot AS "gateSnapshot", decided_by AS "decidedBy", created_at AS "createdAt"`,
       [org, assessment, input.opportunityId ?? null, input.decision, input.rationale, JSON.stringify(readiness), auth.user.id])
-    if (input.opportunityId && ['approve', 'reject'].includes(input.decision)) {
+    if (input.opportunityId) {
       if (!input.expectedVersion) {
-        throw new AppError(400, 'expected_version_required', 'Approving or rejecting an opportunity requires its expected version.')
+        throw new AppError(400, 'expected_version_required', 'Recording a decision requires the latest case version.')
       }
-      const updated = await client.query(`UPDATE assessment_opportunities SET status=$1, version=version+1, updated_by=$2, updated_at=now()
+      const updated = await client.query(`UPDATE assessment_opportunities SET status=COALESCE($1, CASE WHEN status IN ('approved','rejected') THEN 'review' ELSE status END), version=version+1, updated_by=$2, updated_at=now()
         WHERE id=$3 AND organisation_id=$4 AND assessment_id=$5 AND version=$6`,
-        [input.decision === 'approve' ? 'approved' : 'rejected', auth.user.id, input.opportunityId, org, assessment, input.expectedVersion])
+        [input.decision === 'approve' ? 'approved' : input.decision === 'reject' ? 'rejected' : null, auth.user.id, input.opportunityId, org, assessment, input.expectedVersion])
       if (!updated.rowCount) {
         throw new AppError(409, 'version_conflict', 'This opportunity changed elsewhere. Refresh before recording the governance decision.')
       }
@@ -446,7 +419,10 @@ router.post('/organisations/:organisationId/assessments/:assessmentId/governance
       (organisation_id, actor_user_id, action, entity_type, entity_id, metadata)
       VALUES ($1,$2,'governance.decision_recorded','governance_decision',$3,$4::jsonb)`,
       [org, auth.user.id, row.rows[0].id, JSON.stringify({ assessmentId: assessment, decision: input.decision, blockers: readiness.blockers })])
-    return row.rows[0]
+    const after = await client.query(readinessOpportunitiesSql, [org, assessment])
+    return {decision:row.rows[0],readiness:evaluateDecisionReadiness({
+      opportunities:after.rows, validations:validations.rows, roadmap:roadmap.rows,
+    })}
   })
   res.status(201).json({ decision, readiness })
 }))
@@ -472,10 +448,10 @@ router.put('/organisations/:organisationId/assessments/:assessmentId/scoring-con
 
 const preparationTaskSelect = `id, opportunity_id AS "opportunityId", task,
  owner_user_id AS "ownerUserId", owner_label AS "ownerLabel", status,
- due_date AS "dueDate", source, version, created_by AS "createdBy",
+ due_date::text AS "dueDate", source, version, created_by AS "createdBy",
  updated_by AS "updatedBy", created_at AS "createdAt", updated_at AS "updatedAt"`
 const decisionAskSelect = `id, ask, owner_user_id AS "ownerUserId",
- owner_label AS "ownerLabel", status, due_date AS "dueDate", source, version,
+ owner_label AS "ownerLabel", status, due_date::text AS "dueDate", source, version,
  created_by AS "createdBy", updated_by AS "updatedBy",
  created_at AS "createdAt", updated_at AS "updatedAt"`
 

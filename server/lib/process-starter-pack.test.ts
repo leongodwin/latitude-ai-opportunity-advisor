@@ -39,6 +39,19 @@ test('de-duplicates repeated activity names within the same request', () => {
   assert.equal(plan.alreadyPresent, 0)
 })
 
+test('new activities keep the supplied order and append to the last existing position', () => {
+  const steps = defaultProcessStarterPack.activities
+  const fresh = planStarterPackActivities(steps, [])
+  assert.deepEqual(fresh.toCreate.map(item => item.sortOrder), [1, 2, 3, 4])
+  assert.deepEqual(fresh.toCreate.map(item => item.name), steps.map(item => item.name))
+  const extended = planStarterPackActivities([steps[0], steps[1], steps[1], steps[2], steps[3]], [
+    { id: 'first', name: steps[0].name, sortOrder: 20 },
+    { id: 'earlier', name: 'Request received', sortOrder: 5 },
+  ])
+  assert.deepEqual(extended.toCreate.map(item => item.sortOrder), [21, 22, 23])
+  assert.equal(extended.alreadyPresent, 1)
+})
+
 test('ignores blank activity names', () => {
   const plan = planStarterPackActivities([{ name: '   ' }], [])
   assert.deepEqual(plan.toCreate, [])

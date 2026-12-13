@@ -6,6 +6,18 @@ import {
   detectEvidenceConflicts,
 } from './evidence-proposals'
 
+test('source captures reject fabricated quotes and compute offsets from original text', () => {
+  const sourceText = 'Alice 10:30\nAccounts payable handles 300 invoices weekly.'
+  const suggestions = buildDeterministicEvidenceSuggestions({ notes: sourceText, targets: [{ targetType: 'process', targetId: 'proc-1', title: 'Accounts payable' }] })
+  const proposals = buildEvidenceProposalItems({ suggestions: [...suggestions, { ...suggestions[0], sourceQuote: 'Fabricated claim' }], targets: [{ targetType: 'process', targetId: 'proc-1', title: 'Accounts payable' }], existingRecords: [], sourceReference: 'Finance interview', sourceArtifactId: 'source-1', sourceText, evidenceType: 'document' })
+  assert.equal(proposals.length, 1)
+  const changes = proposals[0].proposedChanges
+  assert.equal(changes.evidenceType, 'document')
+  assert.equal(changes.sourceArtifactId, 'source-1')
+  assert.equal(changes.status, 'open')
+  assert.equal(sourceText.slice(Number(changes.sourceOffsetStart), Number(changes.sourceOffsetEnd)), changes.sourceExcerpt)
+})
+
 test('deterministic evidence suggestions match workshop passages to named records', () => {
   const suggestions = buildDeterministicEvidenceSuggestions({
     notes: `Accounts payable remains manual and the team rekeys invoice data twice.\nProposal knowledge copilot would save the bid team from searching old documents.`,

@@ -1,5 +1,6 @@
 import type { PoolClient } from 'pg'
 import { AppError } from '../lib/errors'
+import { planStarterPackActivities } from '../lib/process-starter-pack'
 import type { AcceleratorProposalInput } from './accelerators'
 
 interface BlueprintProcessPackTemplate {
@@ -548,24 +549,24 @@ export async function applyProcessPackBlueprintItem(
     processId = created.rows[0].id
   }
 
-  const existingActivities = await client.query<{ id: string; name: string }>(
-    `SELECT id, name
+  const existingActivities = await client.query<{ id: string; name: string; sortOrder: number }>(
+    `SELECT id, name, sort_order AS "sortOrder"
      FROM knowledge_items
      WHERE organisation_id = $1 AND parent_id = $2 AND kind = 'activity'
-       AND status = 'active'`,
+       AND status = 'active' ORDER BY sort_order, created_at, id`,
     [args.organisationId, processId],
   )
   const existingByName = new Map(existingActivities.rows.map((row) => [row.name.trim().toLowerCase(), row.id]))
   const activityIds = [...existingActivities.rows.map((row) => row.id)]
-  for (const activity of pack.activities) {
+  const plan = planStarterPackActivities(pack.activities, existingActivities.rows)
+  for (const activity of plan.toCreate) {
     const key = activity.name.trim().toLowerCase()
-    if (!key || existingByName.has(key)) continue
     const created = await client.query<{ id: string }>(
       `INSERT INTO knowledge_items
-        (organisation_id, parent_id, kind, name, description, created_by, updated_by)
-       VALUES ($1, $2, 'activity', $3, $4, $5, $5)
+        (organisation_id, parent_id, kind, name, description, sort_order, created_by, updated_by)
+       VALUES ($1, $2, 'activity', $3, $4, $5, $6, $6)
        RETURNING id`,
-      [args.organisationId, processId, activity.name, activity.description, args.userId],
+      [args.organisationId, processId, activity.name, activity.description ?? '', activity.sortOrder, args.userId],
     )
     activityIds.push(created.rows[0].id)
     existingByName.set(key, created.rows[0].id)

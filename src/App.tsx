@@ -1,4 +1,7 @@
+import { useRemoteRefresh } from './hooks/useWorkspaceReads'
+import { changedReads } from './lib/workspaceReads'
 import { Component, Suspense, lazy, useEffect, useMemo, useState, type ErrorInfo, type ReactNode } from 'react'
+import { readWorkspaceLink,writeWorkspaceLink } from './lib/workspace-link'
 import {
   ArrowRight,
   ArrowUpRight,
@@ -30,7 +33,7 @@ import {
   X,
 } from 'lucide-react'
 import { useAuth } from './auth/authContext'
-import { ApiError, apiRequest, type RequestActivitySnapshot } from './lib/api'
+import { activitySnapshot, ApiError, apiRequest, type RequestActivitySnapshot } from './lib/api'
 
 interface ReportErrorBoundaryState {
   error: Error | null
@@ -134,14 +137,14 @@ const assessmentSteps = [
   'Roadmap',
 ]
 
-const flightPathStages: Array<{ id: ViewId; label: string; key: string; step: number; nextAction: string }> = [
-  { id: 'assessment', label: 'Discovery', key: 'discovery', step: 1, nextAction: 'Proceed to Process Evidence' },
-  { id: 'process', label: 'Process & Evidence', key: 'process', step: 2, nextAction: 'Proceed to Opportunities' },
-  { id: 'portfolio', label: 'Opportunities', key: 'opportunities', step: 3, nextAction: 'Proceed to Value' },
-  { id: 'value', label: 'Value', key: 'value', step: 4, nextAction: 'Proceed to Roadmap' },
-  { id: 'roadmap', label: 'Roadmap', key: 'roadmap', step: 5, nextAction: 'Proceed to Decision Room' },
-  { id: 'decision', label: 'Decision Room', key: 'decision', step: 6, nextAction: 'Proceed to Executive Report' },
-  { id: 'report', label: 'Executive Report', key: 'report', step: 7, nextAction: 'Review publication snapshot' },
+const flightPathStages: Array<{ id: ViewId; label: string }> = [
+  { id: 'decision', label: 'Decision Room' },
+  { id: 'assessment', label: 'Discovery' },
+  { id: 'process', label: 'Process' },
+  { id: 'portfolio', label: 'Opportunities' },
+  { id: 'value', label: 'Value' },
+  { id: 'roadmap', label: 'Roadmap' },
+  { id: 'report', label: 'Executive report' },
 ]
 
 function buildCapabilities(
@@ -158,7 +161,7 @@ function buildCapabilities(
     canReviewProposals: canConsult,
     canRecordGovernance: canConsult,
     canGenerateReports: canConsult,
-    canUseWorkflowWorkbench: Boolean(flags?.workflowWorkbench),
+    canUseWorkflowWorkbench: canConsult && Boolean(flags?.workflowWorkbench),
     analyticsEnabled: Boolean(flags?.analytics),
   }
 }
@@ -173,18 +176,14 @@ function isWorkflowFlagEnabled(context: unknown, key: string) {
 }
 
 function useRequestActivity() {
-  const [activity, setActivity] = useState<RequestActivitySnapshot>({
-    status: 'idle',
-    pending: 0,
-    lastSavedAt: null,
-    lastError: null,
-  })
+  const [activity, setActivity] = useState<RequestActivitySnapshot>(activitySnapshot)
 
   useEffect(() => {
     const listener = (event: Event) => {
       setActivity((event as CustomEvent<RequestActivitySnapshot>).detail)
     }
     window.addEventListener('latitude:request-activity', listener)
+    window.queueMicrotask(()=>setActivity(activitySnapshot()))
     return () => window.removeEventListener('latitude:request-activity', listener)
   }, [])
 
@@ -209,68 +208,26 @@ function LazyStage({ children }: { children: ReactNode }) {
   )
 }
 
-function AssessmentFlightPath({
-  currentView,
-  assessmentName,
-  progressBreakdown,
-  onNavigate,
-}: {
+function AssessmentFlightPath({ currentView, assessmentName, onNavigate }: {
   currentView: ViewId
   assessmentName: string
-  progressBreakdown?: Record<string, number>
   onNavigate: (view: ViewId) => void
 }) {
-  const currentIndex = flightPathStages.findIndex((s) => s.id === currentView)
-  if (currentIndex === -1) return null
-
-  const currentStage = flightPathStages[currentIndex]
-  const nextStage = flightPathStages[currentIndex + 1]
-  const prevStage = flightPathStages[currentIndex - 1]
-
   return (
-    <nav className="assessment-flight-path" aria-label="Assessment flight path">
+    <nav className="assessment-flight-path" aria-label="Assessment workspace">
       <div className="flight-path-assessment-tag">
         <Compass size={14} />
-        <span>Flight path · <strong>{assessmentName}</strong></span>
+        <strong title={assessmentName}>{assessmentName}</strong>
       </div>
       <div className="flight-path-steps">
-        {flightPathStages.map((stage, idx) => {
-          const isActive = idx === currentIndex
-          const completion = Math.round(progressBreakdown?.[stage.key] ?? 0)
-          const isCompleted = completion >= 100
-          return (
-            <button
-              key={stage.id}
-              type="button"
-              className={`flight-path-step ${isActive ? 'active' : ''} ${isCompleted ? 'completed' : ''}`}
-              onClick={() => onNavigate(stage.id)}
-            >
-              <span className="step-num">{isCompleted ? <Check size={12} /> : stage.step}</span>
-              <span className="step-text">{stage.label}</span>
-              {progressBreakdown && <em>{completion}%</em>}
-            </button>
-          )
-        })}
-      </div>
-      <div className="flight-path-actions">
-        {prevStage && (
-          <button
-            type="button"
-            className="secondary-button"
-            onClick={() => onNavigate(prevStage.id)}
-          >
-            ← {prevStage.label}
+        {flightPathStages.map(stage => (
+          <button key={stage.id} type="button"
+            aria-current={stage.id === currentView ? 'page' : undefined}
+            className={'flight-path-step' + (stage.id === currentView ? ' active' : '')}
+            onClick={() => onNavigate(stage.id)}>
+            {stage.label}
           </button>
-        )}
-        {nextStage && (
-          <button
-            type="button"
-            className="primary-button"
-            onClick={() => onNavigate(nextStage.id)}
-          >
-            {currentStage.nextAction} <ArrowRight size={14} />
-          </button>
-        )}
+        ))}
       </div>
     </nav>
   )
@@ -278,6 +235,8 @@ function AssessmentFlightPath({
 
 function App() {
   const { mode, session } = useAuth()
+  const [entry,setEntry]=useState(()=>mode==='authenticated'?readWorkspaceLink(window.location.search):null)
+  const [linkError,setLinkError]=useState('')
   const [view, setView] = usePersistentState<ViewId>(
     'latitude-current-view',
     'dashboard',
@@ -287,11 +246,11 @@ function App() {
   const [toast, setToast] = useState<string | null>(null)
   const [selectedAssessment, setSelectedAssessment] =
     usePersistentState<SharedAssessment | null>(
-      'latitude-selected-shared-assessment',
+      'latitude-selected-shared-assessment:'+session.user.id,
       null,
     )
   const [selectedOrganisationId, setSelectedOrganisationId] =
-    usePersistentState<string | null>('latitude-selected-organisation', null)
+    usePersistentState<string | null>('latitude-selected-organisation:'+session.user.id, null)
   const [workflowSettingsFlags, setWorkflowSettingsFlags] = useState({
     workflowPilot: false,
     analytics: false,
@@ -338,6 +297,75 @@ function App() {
     }
   }, [activeAssessment, capabilities, primaryOrganisation])
   const requestActivity = useRequestActivity()
+  const [focusField,setFocusField]=useState<string>()
+  const route=readWorkspaceLink(window.location.search)
+  const targetCaseId=route && !route.invalid && route.assessmentId===activeAssessment?.id
+    && route.organisationId===primaryOrganisation?.id && route.view===view ? route.caseId : null
+  const assessmentPath=activeAssessment && primaryOrganisation
+    ? `/api/organisations/${primaryOrganisation.id}/assessments/${activeAssessment.id}` : ''
+
+  const progressRefresh = useRemoteRefresh(assessmentPath, "progress")
+  useEffect(()=>{
+    if (!assessmentPath || entry) return
+    let generation=0
+    let timer:number|undefined
+    const refresh=()=>{
+      const request=++generation
+      void apiRequest<{progress:number;breakdown:Record<string,number>;readiness:SharedAssessment['readiness']}>(assessmentPath+'/progress')
+        .then(result=>{
+          if(request!==generation) return
+          setSelectedAssessment(previous=>{
+            if(!previous || assessmentPath!==`/api/organisations/${previous.organisationId}/assessments/${previous.id}`) return previous
+            if(previous.progress===result.progress && previous.readiness===result.readiness &&
+              JSON.stringify(previous.progressBreakdown)===JSON.stringify(result.breakdown))return previous
+            return {...previous,progress:result.progress,progressBreakdown:result.breakdown,readiness:result.readiness}
+          })
+        }).catch(()=>{if(request===generation)setToast('Progress could not refresh. Showing the last recorded value.')})
+    }
+    const saved=(event:Event)=>{
+      const path=(event as CustomEvent<string>).detail
+      const changed = changedReads(assessmentPath, path)
+      if(changed === 'all' || changed.includes('progress')){
+        generation++
+        window.clearTimeout(timer)
+        timer=window.setTimeout(refresh,120)
+      }
+    }
+    refresh()
+    window.addEventListener('latitude:record-saved',saved)
+    return ()=>{generation++;window.clearTimeout(timer);window.removeEventListener('latitude:record-saved',saved)}
+  },[assessmentPath,entry,progressRefresh,activeAssessment?.version,setSelectedAssessment])
+
+  useEffect(()=>{
+    if(mode!=='authenticated')return
+    const back=()=>{
+      const link=readWorkspaceLink(window.location.search)
+      setLinkError('')
+      setEntry(link)
+      if(!link)setView('dashboard')
+    }
+    window.addEventListener('popstate',back)
+    return ()=>window.removeEventListener('popstate',back)
+  },[mode,setView])
+
+  useEffect(()=>{
+    if(!entry)return
+    let cancelled=false
+    const open=async()=>{
+      if(entry.invalid || !session.organisations.some(o=>o.id===entry.organisationId))throw new Error('Unavailable workspace')
+      const {assessments}=await apiRequest<{assessments:SharedAssessment[]}>(`/api/organisations/${entry.organisationId}/assessments`)
+      const selected=assessments.find(item=>item.id===entry.assessmentId && item.organisationId===entry.organisationId)
+      if(!selected)throw new Error('Unavailable assessment')
+      if(cancelled)return
+      setSelectedOrganisationId(entry.organisationId)
+      setSelectedAssessment(selected)
+      setFocusField(entry.field)
+      setView(entry.view)
+      setEntry(null)
+    }
+    void open().catch(()=>{if(!cancelled)setLinkError('This link is invalid or you no longer have access to this assessment.')})
+    return ()=>{cancelled=true}
+  },[entry,session.organisations,setSelectedAssessment,setSelectedOrganisationId,setView])
 
   useEffect(() => {
     if (
@@ -376,7 +404,7 @@ function App() {
   }, [mode, primaryOrganisation])
 
   useEffect(() => {
-    if (mode !== 'authenticated' || !primaryOrganisation) {
+    if (entry || mode !== 'authenticated' || !primaryOrganisation) {
       return
     }
     let cancelled = false
@@ -391,7 +419,7 @@ function App() {
             ) ??
             result.assessments[0] ??
             null
-          if (nextAssessment?.id !== selectedAssessment?.id) {
+          if (nextAssessment?.id !== selectedAssessment?.id || nextAssessment?.version !== selectedAssessment?.version) {
             setSelectedAssessment(nextAssessment)
           }
         }
@@ -411,24 +439,31 @@ function App() {
       cancelled = true
     }
   }, [
+    entry,
     mode,
     primaryOrganisation,
     selectedAssessment?.id,
+    selectedAssessment?.version,
     setSelectedAssessment,
   ])
 
-  const navigate = (nextView: ViewId) => {
+  const navigate = (nextView: ViewId, caseId?:string, targetOrField:SharedAssessment|string|null=activeAssessment) => {
+    const target=typeof targetOrField==='string'?activeAssessment:targetOrField
+    const field=typeof targetOrField==='string'?targetOrField:undefined
+    setFocusField(field)
+    if(mode==='authenticated')writeWorkspaceLink(nextView,primaryOrganisation?.id,target?.id,caseId,false,field)
     if (nextView === 'admin') setAdminTab('profile')
     setView(nextView)
     setMobileNavOpen(false)
-    window.scrollTo({ top: 0, behavior: 'smooth' })
+    window.scrollTo({ top: 0, behavior: 'instant' })
   }
 
   const navigateToAdmin = (tab: AdminTab) => {
+    if(mode==='authenticated')writeWorkspaceLink('admin',primaryOrganisation?.id,activeAssessment?.id)
     setAdminTab(tab)
     setView('admin')
     setMobileNavOpen(false)
-    window.scrollTo({ top: 0, behavior: 'smooth' })
+    window.scrollTo({ top: 0, behavior: 'instant' })
   }
 
   const notify = (message: string) => {
@@ -436,6 +471,9 @@ function App() {
     window.setTimeout(() => setToast(null), 2600)
   }
 
+  if(entry)return <main className="page" aria-live="polite"><h1>{linkError || 'Opening your assessment…'}</h1>
+    {linkError&&<button className="primary-button" onClick={()=>{setLinkError('');setEntry(null);navigate('dashboard')}}>Return to client portfolio</button>}
+  </main>
   return (
     <>
       <div
@@ -454,7 +492,7 @@ function App() {
           onClose={() => setMobileNavOpen(false)}
           assessmentProgress={activeAssessment?.progress}
           selectedOrganisationId={primaryOrganisation?.id ?? null}
-          onSelectOrganisation={setSelectedOrganisationId}
+          onSelectOrganisation={id=>{setSelectedOrganisationId(id);setSelectedAssessment(null);writeWorkspaceLink('dashboard');setView('dashboard')}}
         />
         <main className="main-canvas">
           <Topbar
@@ -468,7 +506,6 @@ function App() {
             <AssessmentFlightPath
               currentView={view}
               assessmentName={activeAssessment.name}
-              progressBreakdown={activeAssessment.progressBreakdown}
               onNavigate={navigate}
             />
           )}
@@ -502,6 +539,7 @@ function App() {
             (mode === 'authenticated' && primaryOrganisation && activeAssessment ? (
               <LazyStage>
                 <ProductionProcessStage
+                  key={`${session.user.id}:${activeContext?.scopeKey}`}
                   organisationId={primaryOrganisation.id}
                   assessment={activeAssessment}
                   onNavigate={navigate}
@@ -531,6 +569,8 @@ function App() {
             ) : primaryOrganisation && activeAssessment ? (
               <LazyStage>
                 <ProductionOpportunitiesStage
+                  targetCaseId={targetCaseId} targetField={focusField}
+                  key={`${session.user.id}:${activeContext?.scopeKey}`}
                   organisationId={primaryOrganisation.id}
                   assessment={activeAssessment}
                   onNavigate={navigate}
@@ -551,6 +591,7 @@ function App() {
             (mode === 'authenticated' && primaryOrganisation && activeAssessment ? (
               <LazyStage>
                 <DecisionRoom
+                  key={`${session.user.id}:${activeContext?.scopeKey}`}
                   organisationId={primaryOrganisation.id}
                   assessment={activeAssessment}
                   onNavigate={navigate}
@@ -571,6 +612,8 @@ function App() {
             (mode === 'authenticated' && primaryOrganisation && activeAssessment ? (
               <LazyStage>
                 <ProductionValueStage
+                  targetCaseId={targetCaseId} targetField={focusField}
+                  key={`${session.user.id}:${activeContext?.scopeKey}`}
                   organisationId={primaryOrganisation.id}
                   assessment={activeAssessment}
                   onNavigate={navigate}
@@ -593,6 +636,8 @@ function App() {
             ) : primaryOrganisation && activeAssessment ? (
               <LazyStage>
                 <ProductionRoadmapStage
+                  targetCaseId={targetCaseId} targetField={focusField}
+                  key={`${session.user.id}:${activeContext?.scopeKey}`}
                   organisationId={primaryOrganisation.id}
                   assessment={activeAssessment}
                   onNavigate={navigate}
@@ -767,7 +812,7 @@ function Sidebar({
                 <span>{item.label}</span>
                 {item.id === 'assessment' &&
                   assessmentProgress !== undefined && (
-                    <em>{assessmentProgress}%</em>
+                    <em title="Overall assessment completion" aria-label={assessmentProgress+'% assessment complete'}>{assessmentProgress}%</em>
                   )}
               </button>
             )
@@ -852,9 +897,9 @@ function Topbar({
       : requestActivity.status === 'saving'
         ? 'Saving changes'
         : requestActivity.status === 'saved'
-          ? 'Saved'
+          ? 'Last change saved'
           : requestActivity.status === 'conflict'
-            ? 'Conflict'
+            ? 'Review changes'
             : requestActivity.status === 'failed'
               ? 'Save failed'
               : activeAssessment
@@ -980,7 +1025,7 @@ function ProductionStageNotice({
 }
 
 interface DashboardProps {
-  onNavigate: (view: ViewId) => void
+  onNavigate: (view: ViewId,caseId?:string,target?:SharedAssessment) => void
   onNotify: (message: string) => void
   selectedAssessment: SharedAssessment | null
   onSelectAssessment: (assessment: SharedAssessment) => void
@@ -996,8 +1041,10 @@ function Dashboard({
 }: DashboardProps) {
   const { mode, session } = useAuth()
   const primaryOrganisation = activeContext?.organisation ?? session.organisations[0]
-  const [sharedAssessments, setSharedAssessments] =
+  const [records, setSharedAssessments] =
     useState<SharedAssessment[]>([])
+  const sharedAssessments=records.map(row=>row.id===selectedAssessment?.id && row.organisationId===selectedAssessment.organisationId
+    ? {...row,progress:selectedAssessment.progress} : row)
   const [sharedLoading, setSharedLoading] = useState(mode === 'authenticated')
   const [sharedError, setSharedError] = useState<string | null>(null)
   const [creating, setCreating] = useState(false)
@@ -1087,7 +1134,7 @@ function Dashboard({
       setNewAssessmentOutcomes('')
       setNewAssessmentExclusions('')
       onNotify('Shared assessment created')
-      onNavigate('assessment')
+      onNavigate('decision',undefined,result.assessment)
     } catch (error) {
       setSharedError(
         error instanceof ApiError
@@ -1241,7 +1288,7 @@ function Dashboard({
                   {sharedError}
                 </div>
               ) : sharedAssessments.length ? (
-                sharedAssessments.slice(0, 4).map((assessment) => (
+                sharedAssessments.map((assessment) => (
                   <button
                     key={assessment.id}
                     className={
@@ -1249,13 +1296,13 @@ function Dashboard({
                     }
                     onClick={() => {
                       onSelectAssessment(assessment)
-                      onNavigate('assessment')
+                      onNavigate('decision',undefined,assessment)
                     }}
                   >
                     <span className="shared-depth">{assessment.depth}</span>
                     <strong>{assessment.name}</strong>
                     <small>
-                      {assessment.status} · {assessment.progress}% · version{' '}
+                      {assessment.status.replaceAll('_',' ')} · {assessment.progress}% · version{' '}
                       {assessment.version}
                     </small>
                     <ChevronRight size={15} />
@@ -1284,7 +1331,7 @@ function Dashboard({
           onCreate={() => setCreating(true)}
           onOpen={(assessment) => {
             onSelectAssessment(assessment)
-            onNavigate('assessment')
+            onNavigate('decision',undefined,assessment)
           }}
           onManageWorkspace={() => onNavigate('admin')}
         />
@@ -1609,7 +1656,7 @@ function ProductionPortfolio({
                   </td>
                   <td>
                     <span className="assessment-status">
-                      {assessment.status}
+                      {assessment.status.replaceAll('_',' ')}
                     </span>
                   </td>
                   <td>
@@ -2117,7 +2164,7 @@ function ProductionAssessmentOverview({
         </div>
         <div>
           <small>Status</small>
-          <strong>{assessment.status}</strong>
+          <strong>{assessment.status.replaceAll('_',' ')}</strong>
           <span>Current workflow state</span>
         </div>
         <div>

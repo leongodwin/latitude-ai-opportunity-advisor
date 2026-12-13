@@ -3,8 +3,22 @@ import { createApp } from './app'
 import { config } from './config'
 import { pool } from './db'
 import { reclaimExpiredReportJobs } from './services/report-jobs'
+import { refreshWatchedPacks } from './services/working-pack'
 
 const server = createServer(createApp())
+let refreshing = false
+const refreshTimer = setInterval(async () => {
+  if (refreshing) return
+  refreshing = true
+  try {
+    await refreshWatchedPacks()
+  } catch (error) {
+    console.error('Could not check for pack changes', error)
+  } finally {
+    refreshing = false
+  }
+}, 30_000)
+refreshTimer.unref()
 
 server.listen(config.port, '0.0.0.0', () => {
   console.log(`Latitude API listening on port ${config.port}`)
@@ -14,6 +28,7 @@ server.listen(config.port, '0.0.0.0', () => {
 })
 
 async function shutdown(signal: string) {
+  clearInterval(refreshTimer)
   console.log(`${signal} received; closing server`)
   server.close(async (error) => {
     await pool.end()

@@ -1,6 +1,9 @@
+import { validObservationDate } from '../lib/programme'
 import { Router } from 'express'
 import { z } from 'zod'
 import { pool, withTransaction } from '../db'
+import { deliveryPlan, type ProgrammeCase } from '../lib/delivery-plan'
+import { hashAcceleratorInput } from '../services/accelerators'
 import { AppError } from '../lib/errors'
 import { asyncHandler } from '../lib/http'
 import { authenticate } from '../middleware/auth'
@@ -12,13 +15,17 @@ const router = Router()
 const uuid = z.string().uuid()
 const readRoles: MembershipRole[] = ['owner', 'admin', 'consultant', 'participant', 'viewer']
 const writeRoles: MembershipRole[] = ['owner', 'admin', 'consultant']
-const dateSchema = z.string().regex(/^\d{4}-\d{2}-\d{2}$/)
+const dateSchema = z.string().date()
 const stringListSchema = z.array(z.string().trim().min(1).max(500)).max(100)
 const measuredOutcomeSchema = z.array(z.object({
   measure: z.string().trim().min(1).max(240),
   baseline: z.string().trim().max(500).default(''),
   target: z.string().trim().max(500).default(''),
-  observed: z.string().trim().min(1).max(500),
+  observed: z.string().trim().max(500).default(''),
+  unit: z.string().trim().max(40).default(''),
+  direction: z.enum(['higher','lower','exact']).optional(),
+  baselineOn:dateSchema.nullable().optional(),
+  targetOn:dateSchema.nullable().optional(),
   observedOn: dateSchema.nullable().optional(),
   evidenceValidationId: uuid.nullable().optional(),
   sourceArtifactId: uuid.nullable().optional(),
@@ -158,7 +165,7 @@ function requirePilotLifecycle(input: {
       throw new AppError(400, 'pilot_measures_required', 'Ready or in-progress pilots require success measures or measurement targets')
     }
   }
-  if (input.status === 'complete' && !input.measuredOutcomes?.length) {
+  if (input.status === 'complete' && !input.measuredOutcomes?.some(item=>Boolean((item as {observed?:string})?.observed?.trim()))) {
     throw new AppError(400, 'measured_outcomes_required', 'Completing a pilot requires measured outcomes')
   }
 }
@@ -190,6 +197,16 @@ const controlSelect = `id, opportunity_id AS "opportunityId", pilot_plan_id AS "
 
 router.use(authenticate)
 
+async function checkMeasures(org:string,assessment:string,measures:z.infer<typeof measuredOutcomeSchema> = []) {
+  await requireSourceArtifacts(org,assessment,[...new Set(measures.flatMap(m=>m.sourceArtifactId?[m.sourceArtifactId]:[]))])
+  await requireValidationRecords(org,assessment,[...new Set(measures.flatMap(m=>m.evidenceValidationId?[m.evidenceValidationId]:[]))])
+  for(const m of measures){
+    if(m.observed && !m.observedOn)throw new AppError(400,'missing_date','Add a measurement date for the observed result.')
+    if (m.observed && !validObservationDate(m)) throw new AppError(400,'invalid_observation_date','Use an actual measurement date from the baseline through today.')
+    requireValidDateRange(m.baselineOn,m.targetOn)
+  }
+}
+
 router.get('/organisations/:organisationId/assessments/:assessmentId/delivery/pilots', asyncHandler(async (req, res) => {
   const { org, assessment } = params(req)
   const auth = (req as AuthenticatedRequest).auth
@@ -208,6 +225,7 @@ router.post('/organisations/:organisationId/assessments/:assessmentId/delivery/p
   const auth = (req as AuthenticatedRequest).auth
   const input = createPilotSchema.parse(req.body)
   await access(org, assessment, auth.user.id, writeRoles)
+  await checkMeasures(org,assessment,input.measuredOutcomes)
   await Promise.all([
     requireMemberReference(org, input.ownerUserId),
     requireOpportunityReference(org, assessment, input.opportunityId),
@@ -240,6 +258,7 @@ const updatePilotHandler = asyncHandler(async (req, res) => {
   const input = updatePilotSchema.parse(req.body)
   const auth = (req as AuthenticatedRequest).auth
   await access(org, assessment, auth.user.id, writeRoles)
+  await checkMeasures(org,assessment,input.measuredOutcomes)
   const current = await pool.query<{
     opportunity_id: string | null
     owner_user_id: string | null
@@ -538,6 +557,63 @@ router.post('/organisations/:organisationId/assessments/:assessmentId/delivery/v
     }
   }
   res.json({ valid: findings.length === 0, findings })
+}))
+
+const programmeInput=z.object({
+  start:dateSchema,days:z.number().int().min(7).max(365),parallel:z.number().int().min(1).max(20),
+  ids:z.array(uuid).min(1).max(100),reviewedHash:z.string().length(64).optional(),
+})
+router.post('/organisations/:organisationId/assessments/:assessmentId/delivery/programme',asyncHandler(async(req,res)=>{
+  const {org,assessment}=params(req)
+  const user=(req as AuthenticatedRequest).auth.user.id
+  const input=programmeInput.parse(req.body)
+  await access(org,assessment,user,writeRoles)
+  const result=await withTransaction(async db=>{
+    await db.query('SELECT pg_advisory_xact_lock(hashtextextended($1,0))',[assessment])
+    const cases=(await db.query<ProgrammeCase>(`SELECT o.id,o.title,o.owner_user_id AS "ownerUserId",o.desired_outcome AS "desiredOutcome",
+      o.solution_prerequisites AS "solutionPrerequisites",o.solution_controls AS "solutionControls",o.microsoft_products AS "microsoftProducts",
+      o.priority_band AS "priorityBand",o.status,o.pilot_plan AS "pilotPlan",o.process_knowledge_id AS "processKnowledgeId",
+      o.currency,o.value_validated AS "valueValidated",COALESCE(o.annual_value_base,o.annual_value)::float8 AS "annualValueBase",
+      o.solution_rationale AS "solutionRationale",o.version FROM assessment_opportunities o
+      WHERE o.organisation_id=$1 AND o.assessment_id=$2 AND o.id=ANY($3::uuid[])
+      AND COALESCE((SELECT decision FROM assessment_governance_decisions d
+        WHERE d.organisation_id=$1 AND d.assessment_id=$2 AND d.opportunity_id=o.id
+        ORDER BY d.created_at DESC, d.id LIMIT 1),'') NOT IN ('defer','reject')
+      AND NOT EXISTS (SELECT 1 FROM roadmap_initiatives r WHERE r.assessment_id=$2 AND r.opportunity_id=o.id AND r.status<>'cancelled')
+      AND NOT EXISTS (SELECT 1 FROM assessment_pilot_plans p WHERE p.assessment_id=$2 AND p.opportunity_id=o.id AND p.status<>'cancelled')
+      AND NOT EXISTS (SELECT 1 FROM assessment_governance_register_items g WHERE g.assessment_id=$2 AND g.opportunity_id=o.id AND g.status<>'retired')
+      ORDER BY o.id FOR UPDATE`,[org,assessment,input.ids])).rows
+    const plan=deliveryPlan(cases,input.start,input.days,input.parallel)
+    const hash=hashAcceleratorInput({cases,plan})
+    if(!input.reviewedHash)return {plan,hash,skipped:input.ids.length-plan.length}
+    if(input.reviewedHash!==hash||!plan.length)throw new AppError(409,'changed_programme','The draft has changed. Preview the current plan before saving.')
+    const links=new Map<string,string>()
+    for(const row of plan){
+      const item=cases.find(c=>c.id===row.opportunityId)!
+      const notes=[row.scope,...row.prerequisites,row.roles.join(', '),row.training,...row.milestones.map(m=>m.date+' · '+m.label),'Benefits review · '+row.review].join('\n')
+      const record=(await db.query(`INSERT INTO roadmap_initiatives(organisation_id,assessment_id,opportunity_id,owner_user_id,title,description,stage,
+        period,start_date,target_date,sequence,currency,success_measures,risks,notes,created_by,updated_by,expected_value)
+        VALUES($1,$2,$3,$4,$5,$6,$7,$8,$9,$10,$11,$12,$13,$14,$15,$16,$16,$17) RETURNING id`,
+        [org,assessment,row.opportunityId,row.ownerUserId,row.title,row.description,row.stage,input.days+' day pilot',row.startDate,row.targetDate,
+          row.sequence,item.currency,JSON.stringify(row.measures),JSON.stringify(row.prerequisites),notes.slice(0,3000),user,item.valueValidated?item.annualValueBase:null])).rows[0]
+      for(const previous of row.dependencies)await db.query('INSERT INTO roadmap_initiative_dependencies(initiative_id,depends_on_id) VALUES ($1,$2)',[record.id,links.get(previous)])
+      links.set(row.opportunityId,record.id)
+      const pilot=(await db.query(`INSERT INTO assessment_pilot_plans(organisation_id,assessment_id,opportunity_id,owner_user_id,roadmap_initiative_id,title,objective,
+        start_date,target_date,success_measures,notes,provenance,created_by,updated_by,origin_key)
+        VALUES ($1,$2,$3,$4,$5,$6,$7,$8,$9,$10,$11,$12,$13,$13,$14) RETURNING id`,
+        [org,assessment,row.opportunityId,row.ownerUserId,record.id,row.title,row.scope,row.startDate,row.targetDate,JSON.stringify(row.measures),
+          row.training,{source:'delivery_programme',plan:row,version:item.version},user,'programme:'+row.opportunityId])).rows[0]
+      await db.query(`INSERT INTO assessment_governance_register_items(organisation_id,assessment_id,opportunity_id,owner_user_id,pilot_plan_id,title,control_text,
+        review_cadence,notes,created_by,updated_by,origin_key)
+        VALUES ($1,$2,$3,$4,$5,$6,$7,'Start, pilot close and benefits review',$8,$9,$9,$10)`,[org,assessment,row.opportunityId,row.ownerUserId,pilot.id,
+        'Review · '+item.title,row.controls.join('\n').slice(0,3000),'Proposed benefits review · '+row.review,user,'programme:'+row.opportunityId])
+    }
+    await db.query('UPDATE assessments SET version=version+1,updated_at=now() WHERE id=$1',[assessment])
+    await db.query(`INSERT INTO audit_events(organisation_id,actor_user_id,action,entity_type,entity_id,metadata)
+      VALUES($1,$2,'delivery.programme_drafted','assessment',$3,$4)`,[org,user,assessment,{hash,links:Object.fromEntries(links)}])
+    return {created:plan.length}
+  })
+  res.json(result)
 }))
 
 export const deliveryRouter = router

@@ -9,10 +9,15 @@ import type {
   SharedAssessment,
 } from './types'
 import { ReviewQueue } from './workflow/ReviewQueue'
+import { applyCommand, proposalPriority, successfullyReviewed } from './workflow/reviewPriorities'
+import { useAuth } from '../auth/authContext'
+import { useRecoverableDraft } from '../hooks/useRecoverableDraft'
+import { DraftStatus } from './workflow/DraftStatus'
 
 interface AcceleratorConsoleProps {
   organisationId: string
   assessment: SharedAssessment
+  onApplied?: () => void
 }
 
 interface DecisionWorkItem {
@@ -57,21 +62,28 @@ function pathFor(organisationId: string, assessmentId: string) {
   return `/api/organisations/${organisationId}/assessments/${assessmentId}`
 }
 
-export function AcceleratorConsole({ organisationId, assessment }: AcceleratorConsoleProps) {
+export function AcceleratorConsole({ organisationId, assessment, onApplied }: AcceleratorConsoleProps) {
+  const { session } = useAuth()
+  const capture = useRecoverableDraft(`latitude-draft:${session.user.id}:${organisationId}:${assessment.id}:capture`, {
+    notes: '', sourceTitle: '', sourcePerson: '', sourceDate: '', sourceType: 'workshop',
+    question: '', answer: '', questions: [] as string[],
+  })
+  const { notes, sourceTitle, sourcePerson, sourceDate, sourceType } = capture.value
+  const setNotes = (notes: string) => capture.setValue((current) => ({ ...current, notes }))
+  const setSourceTitle = (sourceTitle: string) => capture.setValue((current) => ({ ...current, sourceTitle }))
+  const setSourcePerson = (sourcePerson: string) => capture.setValue((current) => ({ ...current, sourcePerson }))
+  const setSourceDate = (sourceDate: string) => capture.setValue((current) => ({ ...current, sourceDate }))
+  const [captureNotice, setCaptureNotice] = useState<string | null>(null)
   const [decisionState, setDecisionState] = useState<DecisionState | null>(null)
   const [runs, setRuns] = useState<AcceleratorRun[]>([])
   const [proposals, setProposals] = useState<AcceleratorProposal[]>([])
   const [proposalTotal, setProposalTotal] = useState(0)
   const [proposalOffset, setProposalOffset] = useState(0)
-  const [proposalLimit, setProposalLimit] = useState(50)
+  const [proposalLimit, setProposalLimit] = useState(200)
   const [showLaunchBrief, setShowLaunchBrief] = useState(false)
-  const [launchGoals, setLaunchGoals] = useState('')
-  const [launchExclusions, setLaunchExclusions] = useState('')
+  const [launchGoals, setLaunchGoals] = useState([assessment.launchConfig?.intendedDecision, assessment.launchConfig?.brief, ...(assessment.launchConfig?.targetOutcomes ?? [])].filter(Boolean).join('\n').slice(0,2000))
+  const [launchExclusions, setLaunchExclusions] = useState(assessment.launchConfig?.scopeExclusions?.join('\n') ?? '')
   const [launchConstraints, setLaunchConstraints] = useState('')
-  const [notes, setNotes] = useState('')
-  const [sourceTitle, setSourceTitle] = useState('')
-  const [sourcePerson, setSourcePerson] = useState('')
-  const [sourceDate, setSourceDate] = useState('')
   const [error, setError] = useState<string | null>(null)
   const [working, setWorking] = useState<string | null>(null)
   const [applyResults, setApplyResults] = useState<AcceleratorApplyResult[]>([])
@@ -132,10 +144,7 @@ export function AcceleratorConsole({ organisationId, assessment }: AcceleratorCo
     }
   }, [assessment.id, organisationId, proposalLimit, proposalOffset, refreshKey])
 
-  const pendingProposals = useMemo(
-    () => proposals.length ? proposals : decisionState?.pendingProposals ?? [],
-    [decisionState?.pendingProposals, proposals],
-  )
+  const pendingProposals = useMemo(() => proposals.filter(item => proposalPriority(item).flags.open), [proposals])
 
   const refresh = () => setRefreshKey((value) => value + 1)
 
@@ -158,9 +167,9 @@ export function AcceleratorConsole({ organisationId, assessment }: AcceleratorCo
       method: 'POST',
       body: JSON.stringify({
         idempotencyKey: createIdempotencyKey('launch-blueprint'),
-        goals: launchGoals.split('\n').map((item) => item.trim()).filter(Boolean),
+        goals: launchGoals,
         exclusions: launchExclusions.split('\n').map((item) => item.trim()).filter(Boolean),
-        technologyConstraints: launchConstraints,
+        technologyConstraints: launchConstraints.split('\n').map((item) => item.trim()).filter(Boolean),
         depth: assessment.depth,
       }),
     })
@@ -184,24 +193,42 @@ export function AcceleratorConsole({ organisationId, assessment }: AcceleratorCo
     })
   })
 
-  const draftEvidenceLinks = () => runAction('evidence-links', async () => {
-    await apiRequest(`${pathFor(organisationId, assessment.id)}/accelerators/evidence-links`, {
+  const suggestQuestions = () => runAction('capture-questions', async () => {
+    const result = await apiRequest<{ result: { nextQuestions: string[] } }>(`${pathFor(organisationId, assessment.id)}/advisor`, {
       method: 'POST',
       body: JSON.stringify({
-        idempotencyKey: createIdempotencyKey('evidence-links'),
-        notes,
-        sourceReference: [
-          sourceTitle.trim() || 'Workshop notes',
-          sourcePerson.trim() ? `captured from ${sourcePerson.trim()}` : '',
-          sourceDate ? `on ${sourceDate}` : '',
-        ].filter(Boolean).join(' '),
-        observedOn: sourceDate || undefined,
+        question: 'Suggest up to five short interview questions that would most improve this investment decision pack. Prioritise unresolved evidence, value drivers, solution constraints and delivery decisions. Return them in nextQuestions.',
+        evidence: { suppliedConversation: notes, assessmentVersion: assessment.version },
       }),
     })
-    setNotes('')
-    setSourceTitle('')
-    setSourcePerson('')
-    setSourceDate('')
+    capture.setValue((current) => ({ ...current, questions: result.result.nextQuestions, question: result.result.nextQuestions[0] ?? current.question }))
+  })
+
+  const appendAnswer = () => {
+    const exchange = `Question — ${capture.value.question.trim()}\n${sourcePerson.trim() || 'Respondent'} — ${capture.value.answer.trim()}`
+    if (notes.length + exchange.length + 2 > 20_000) { setError('Capture this conversation before adding more answers.'); return }
+    capture.setValue((current) => ({ ...current, notes: [current.notes, exchange].filter(Boolean).join('\n\n'), answer: '', question: '', sourceTitle: current.sourceTitle || 'Assessment evidence conversation' }))
+  }
+
+  const draftEvidenceLinks = () => runAction('evidence-links', async () => {
+    const payload = {
+      notes, sourceType, contributor: sourcePerson,
+      sourceReference: [sourceTitle.trim(), sourcePerson.trim(), sourceDate].filter(Boolean).join(' · '),
+      observedOn: sourceDate || undefined,
+    }
+    // Identical retries reuse the same capture and proposals after a lost response.
+    const digest = await crypto.subtle.digest('SHA-256', new TextEncoder().encode(JSON.stringify(payload)))
+    const commandId = Array.from(new Uint8Array(digest), (byte) => byte.toString(16).padStart(2, '0')).join('')
+    const result = await apiRequest<{ proposals: AcceleratorProposal[]; run: AcceleratorRun }>(`${pathFor(organisationId, assessment.id)}/accelerators/evidence-links`, {
+      method: 'POST',
+      body: JSON.stringify({
+        idempotencyKey: `capture:${commandId}`,
+        ...payload,
+      }),
+    })
+    if (result.run.status !== 'completed') throw new Error('Source processing is still in progress. Your capture draft is retained. Retry shortly to retrieve the completed proposals.')
+    setCaptureNotice(`Source captured. ${result.proposals.length} draft evidence links are available for review. ${result.proposals.length ? 'Inspect quotes, inferred links and conflicts in the review queue.' : 'Add relevant processes or opportunities and review the captured text for evidence that needs manual linking.'}`)
+    capture.discard()
   })
 
   const remediate = (body: Record<string, unknown>, key: string) => runAction(key, async () => {
@@ -212,10 +239,23 @@ export function AcceleratorConsole({ organisationId, assessment }: AcceleratorCo
     setDecisionState(result.decisionState)
   })
 
+  const submitApplication = async (items: ReturnType<typeof applyCommand>[]) => {
+    const result = await apiRequest<{ results: AcceleratorApplyResult[] }>(
+      `${pathFor(organisationId, assessment.id)}/accelerators/proposals/apply`, {
+        method: 'POST', body: JSON.stringify({ commandId: createIdempotencyKey('apply-reviewed'), items }),
+      })
+    onApplied?.()
+    return result.results
+  }
+
   const reviewProposals = (
     items: AcceleratorProposal[],
     action: 'accepted' | 'rejected',
+    applyQuotes = false,
   ) => runAction(`review:${action}`, async () => {
+    if (applyQuotes && (action !== 'accepted' || !items.every(item => proposalPriority(item).flags.verified && item.reviewStatus === 'pending'))) {
+      throw new Error('Only pending, verified exact quotations can be reviewed and applied in one step.')
+    }
     const body = {
       commandId: createIdempotencyKey(`review-${action}`),
       items: items.map((proposal) => ({
@@ -225,10 +265,22 @@ export function AcceleratorConsole({ organisationId, assessment }: AcceleratorCo
       })),
     }
     try {
-      await apiRequest(`${pathFor(organisationId, assessment.id)}/accelerators/proposals/review`, {
+      const result = await apiRequest<{ results: AcceleratorApplyResult[] }>(`${pathFor(organisationId, assessment.id)}/accelerators/proposals/review`, {
         method: 'POST',
         body: JSON.stringify(body),
       })
+      setApplyResults(result.results)
+      if (applyQuotes) {
+        const commands = successfullyReviewed(items, result.results)
+        if (!commands.length) return
+        const skipped = result.results.filter(row => !commands.some(command => command.proposalId === row.itemId))
+        try {
+          setApplyResults([...skipped, ...await submitApplication(commands)])
+        } catch {
+          refresh()
+          throw new Error('Review was recorded. Check the refreshed queue before retrying application.')
+        }
+      }
     } catch (reviewError) {
       if (!(reviewError instanceof ApiError && reviewError.status === 404)) throw reviewError
       await Promise.all(body.items.map((item) =>
@@ -246,20 +298,7 @@ export function AcceleratorConsole({ organisationId, assessment }: AcceleratorCo
   })
 
   const applyProposals = (items: AcceleratorProposal[]) => runAction('apply-reviewed', async () => {
-    const result = await apiRequest<{
-      results: AcceleratorApplyResult[]
-      failed: AcceleratorApplyResult[]
-    }>(`${pathFor(organisationId, assessment.id)}/accelerators/proposals/apply`, {
-      method: 'POST',
-      body: JSON.stringify({
-        commandId: createIdempotencyKey('apply-reviewed'),
-        items: items.map((proposal) => ({
-          proposalId: proposal.id,
-          expectedVersion: proposal.version,
-        })),
-      }),
-    })
-    setApplyResults([...(result.results ?? []), ...(result.failed ?? [])])
+    setApplyResults(await submitApplication(items.map(item => applyCommand(item))))
   })
 
   const reviewFields = (
@@ -277,19 +316,19 @@ export function AcceleratorConsole({ organisationId, assessment }: AcceleratorCo
 
   const changeProposalPage = (offset: number, showAll = false) => {
     setProposalOffset(offset)
-    if (showAll) setProposalLimit(Math.max(proposalTotal, 50))
+    if (showAll) setProposalLimit(Math.min(200, Math.max(proposalTotal, 50)))
   }
 
   return (
     <section className="production-data-sheet decision-room-cockpit">
       <header>
         <div><WandSparkles size={16} /><strong>Consultant acceleration</strong></div>
-        <small>{pendingProposals.length} visible review item{pendingProposals.length === 1 ? '' : 's'} · {decisionState?.reportJobs.length ?? 0} report job{(decisionState?.reportJobs.length ?? 0) === 1 ? '' : 's'}</small>
+        <small>{pendingProposals.length} open accelerator proposal{pendingProposals.length === 1 ? '' : 's'} on this page · {decisionState?.reportJobs.length ?? 0} report job{(decisionState?.reportJobs.length ?? 0) === 1 ? '' : 's'}</small>
       </header>
       {error && <div className="workbench-error" role="alert"><CircleAlert size={14} /> {error}</div>}
       <div className="decision-room-cockpit-body">
         <div className="decision-room-cockpit-actions">
-          <span>Generate reviewed accelerators</span>
+          <span>Draft proposals for review</span>
           <div className="decision-governance-actions">
             <button className="secondary-button" disabled={Boolean(working)} onClick={() => setShowLaunchBrief((value) => !value)}>
               <Sparkles size={14} /> Scope launch blueprint
@@ -320,43 +359,56 @@ export function AcceleratorConsole({ organisationId, assessment }: AcceleratorCo
               </button>
             </div>
           )}
-          <label className="decision-source-form" style={{ display: 'grid', gap: '0.75rem' }}>
-            <span>Paste workshop notes or baseline text</span>
+          <div className="decision-source-form" style={{ display: 'grid', gap: '0.75rem' }}>
+            <strong>Capture evidence from supplied material</strong>
+            <DraftStatus {...capture} />
+            {captureNotice && <p role="status">{captureNotice}</p>}
+            <label>Source format<select value={sourceType} disabled={Boolean(working)} onChange={(event) => capture.setValue((current) => ({ ...current, sourceType: event.target.value }))}><option value="workshop">Workshop notes</option><option value="email">Email response</option><option value="teams_transcript">Teams transcript</option><option value="qa">Question and answer conversation</option><option value="document">Document text</option></select></label>
+            {sourceType === 'qa' && <div className="production-data-sheet">
+              <button type="button" className="secondary-button" disabled={Boolean(working) || Boolean(capture.value.answer?.trim())} onClick={() => void suggestQuestions()}>Suggest questions from assessment gaps</button>
+              <small>AI question suggestions use the workspace advisor connection. You can also write a question directly.</small>
+              {capture.value.questions?.map((question) => <button type="button" className="text-button" key={question} disabled={Boolean(working)} onClick={() => capture.setValue((current) => ({ ...current, question }))}>{question}</button>)}
+              <label>Question<textarea value={capture.value.question ?? ''} disabled={Boolean(working)} onChange={(event) => capture.setValue((current) => ({ ...current, question: event.target.value }))} rows={2} /></label>
+              <label>Respondent answer<textarea value={capture.value.answer ?? ''} disabled={Boolean(working)} onChange={(event) => capture.setValue((current) => ({ ...current, answer: event.target.value }))} rows={3} /></label>
+              <button type="button" className="secondary-button" disabled={Boolean(working) || !capture.value.question?.trim() || !capture.value.answer?.trim()} onClick={appendAnswer}>Add answer to source conversation</button>
+            </div>}
+            <label>Import text or transcript<input type="file" accept=".txt,.md,.vtt,.eml" disabled={Boolean(working)} onChange={async (event) => {
+              const file = event.currentTarget.files?.[0]
+              if (!file) return
+              if (file.size > 100_000) { setError('Choose a text file under 100 KB.'); return }
+              try {
+                const text = await file.text()
+                if (notes.length + text.length + 2 > 20_000) { setError('This capture accepts 20,000 characters. Split the material into titled sections.'); return }
+                capture.setValue((current) => ({ ...current, notes: [current.notes, text].filter(Boolean).join('\n\n'), sourceTitle: current.sourceTitle || file.name, sourceType: file.name.toLowerCase().endsWith('.vtt') ? 'teams_transcript' : file.name.toLowerCase().endsWith('.eml') ? 'email' : current.sourceType }))
+              } catch { setError('The file could not be read. Paste the source text into the capture field.'); }
+            }} /></label>
             <div className="workflow-source-meta">
-              <input value={sourceTitle} onChange={(event) => setSourceTitle(event.target.value)} placeholder="Source title" aria-label="Workshop source title" />
+              <input value={sourceTitle} maxLength={240} disabled={Boolean(working)} onChange={(event) => setSourceTitle(event.target.value)} placeholder="Source title" aria-label="Evidence source title" />
               <input value={sourcePerson} onChange={(event) => setSourcePerson(event.target.value)} placeholder="Person / role quoted" aria-label="Workshop contributor" />
               <input type="date" value={sourceDate} onChange={(event) => setSourceDate(event.target.value)} aria-label="Workshop date" />
             </div>
-            <textarea
+            <label>Source text<textarea
               value={notes}
+              disabled={Boolean(working)}
+              maxLength={20_000}
               onChange={(event) => setNotes(event.target.value)}
-              placeholder="Paste titled workshop notes with exact quotes. Accepted output remains review-only evidence until separately attested."
+              placeholder="Paste the email, transcript, workshop notes or question and answer exchange. Keep speaker names, timestamps and original wording to support review."
               rows={5}
-            />
+            /></label>
+            <small>{notes.length.toLocaleString()} / 20,000 characters. The original text is registered as a source and proposed links retain exact quotes.</small>
+            {capture.value.answer?.trim() && <p role="status">Add the current answer to the source conversation before capturing evidence.</p>}
             <div>
-              <button className="primary-button" disabled={Boolean(working) || notes.trim().length < 20} onClick={() => void draftEvidenceLinks()}>
+              <button className="primary-button" disabled={Boolean(working) || Boolean(capture.value.answer?.trim()) || notes.trim().length < 20 || sourceTitle.trim().length < 2} onClick={() => void draftEvidenceLinks()}>
                 <Sparkles size={14} /> {working === 'evidence-links' ? 'Linking...' : 'Draft evidence links'}
               </button>
             </div>
-          </label>
+          </div>
         </div>
         <div className="decision-room-cockpit-meta">
-          <span><strong>{decisionState?.openGates.length ?? 0}</strong> open gate{(decisionState?.openGates.length ?? 0) === 1 ? '' : 's'}</span>
           <span><strong>{decisionState?.preparationTasks.filter((item) => item.status !== 'complete' && item.status !== 'cancelled').length ?? 0}</strong> open preparation tasks</span>
           <span><strong>{decisionState?.decisionAsks.filter((item) => item.status === 'open').length ?? 0}</strong> open decision asks</span>
         </div>
       </div>
-
-      {!!decisionState?.openGates.length && (
-        <div className="decision-gap-list" style={{ marginTop: '1rem' }}>
-          {decisionState.openGates.map((gate) => (
-            <div key={gate.id} className="decision-gap">
-              <span className="decision-gap-icon attention" aria-hidden="true">!</span>
-              <span><strong>{gate.label}</strong><small>{gate.detail}</small></span>
-            </div>
-          ))}
-        </div>
-      )}
 
       {!!decisionState?.preparationTasks.length && (
         <div className="decision-room-list" style={{ marginTop: '1rem' }}>
@@ -376,9 +428,9 @@ export function AcceleratorConsole({ organisationId, assessment }: AcceleratorCo
       )}
 
       <ReviewQueue
-        proposals={pendingProposals}
+        proposals={proposals}
         runs={runs}
-        total={proposalTotal || pendingProposals.length}
+        total={proposalTotal}
         offset={proposalOffset}
         limit={proposalLimit}
         working={working}

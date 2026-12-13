@@ -1,0 +1,108 @@
+.review-priority-filters,
+.workflow-case-actions {
+  display: flex;
+  gap: 7px;
+  flex-wrap: wrap;
+}
+.review-priority-filters button {
+  border: 1px solid #b1c7cc;
+  background: #fff;
+  color: #19394c;
+  font: inherit;
+  min-height: 36px;
+  padding: 6px 11px;
+  border-radius: 5px;
+}
+.review-priority-filters button[aria-pressed='true'] {
+  color: white;
+  background: #13374b;
+  border-color: #13374b;
+}
+.review-priority-filters strong {
+  margin-left: 0.5em;
+  font-variant-numeric: tabular-nums;
+}
+.workflow-review-queue .workflow-apply-results {
+  max-height: 210px;
+  overflow-y: auto;
+}
+.workflow-review-queue .workflow-review-summary {
+  min-width: 0;
+  overflow-wrap: anywhere;
+}
+.workflow-review-summary blockquote {
+  margin: 0;
+  padding: 10px;
+  border-left: 3px solid #177369;
+  background: #fff;
+}
+.workflow-field-ledger details {
+  padding: 10px;
+}
+.workflow-field-ledger pre {
+  white-space: pre-wrap;
+  overflow-wrap: anywhere;
+}
+.workflow-field-row strong small {
+  display: block;
+  text-transform: capitalize;
+}
+.case-correction {
+  display: grid;
+  gap: 10px;
+  min-width: 0;
+  padding: 14px;
+  background: white;
+  border: 1px solid #c6d7dd;
+}
+.case-correction > div:not(.workflow-case-actions) {
+  display: grid;
+  gap: 12px;
+  grid-template-columns: repeat(auto-fit, minmax(min(210px, 100%), 1fr));
+}
+.case-correction label {
+  display: grid;
+  align-content: start;
+  gap: 5px;
+  color: #19394c;
+  font-weight: 600;
+}
+.case-correction select,
+.case-correction textarea {
+  font: inherit;
+  font-weight: 400;
+  width: 100%;
+  padding: 8px;
+  border: 1px solid #afc4cb;
+  border-radius: 4px;
+}
+.workflow-case-drawer:has(.case-correction) {
+  position: relative;
+  top: auto;
+}
+.workflow-case-blockers {
+  max-height: 260px;
+  overflow: auto;
+}
+.workflow-review-queue .workflow-review-item:has(.workflow-field-ledger) {
+  grid-template-columns: auto minmax(0, 1fr);
+}
+.workflow-review-item:has(.workflow-field-ledger) .workflow-review-actions {
+  grid-column: 2;
+}
+@media (max-width: 1080px) {
+  .workflow-review-queue .workflow-field-row {
+    min-width: 0;
+    grid-template-columns: 1fr;
+  }
+  .workflow-review-queue .workflow-field-head {
+    display: none;
+  }
+  .workflow-field-row code::before {
+    content: 'Current · ';
+    font-weight: bold;
+  }
+  .workflow-field-row textarea {
+    min-height: 70px;
+  }
+}

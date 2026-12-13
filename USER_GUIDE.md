@@ -617,7 +617,26 @@ evidence before recommending an opportunity.
 Latitude uses estimated value to support comparison. It does not guarantee
 financial results.
 
-Before accepting a value:
+### Review one case in a single draft
+
+Open **Review financial assumptions** from the case, or select it in **Value**.
+Check the linked quotes, labour, adoption, costs, timing and ranges alongside the
+live year one return and payback. Enter zero only when the evidence supports
+zero. For a manual benefit, leave the labour calculation unlinked unless you want
+it to replace the draft estimate and formula.
+
+Where only base figures are available, you can enter a percentage in
+**Illustrative range ± %**. Read the proposed figures, then select **Fill
+missing limits** to apply them to blank endpoints only. The app adds an
+assumption explaining which estimates you supplied. Check that note if you
+later edit the figures. You can leave unknowns blank instead.
+
+Review the source, confidence, owner and priority scores on the same screen.
+**Save value** saves the whole case draft. The charts use saved figures. Attest
+value and scoring separately after reviewing the saved record. Use **Review
+disputed figures** to inspect conflicting evidence before accepting a revision.
+
+### Check the value before accepting it
 
 1. Check the source data.
 2. Check whether the figure is organisation-provided, calculated, benchmarked
@@ -871,11 +890,16 @@ guarantee reversal of provider work or cost already incurred.
 
 ### Export a report
 
-1. Select the required report.
-2. Select **Export report**.
-3. Use the browser print window to print it or save it as a PDF.
+1. Open **Executive report**. Check the selected version, client name and accent.
+2. Select **Download all 7 · ZIP** for the full pack. For a subset, open
+   **Choose ZIP files**, tick the deliverables you need and use the ZIP button.
+   For a single document, select **Deliverable** and use the versioned download button.
+3. Extract the ZIP and check the draft or final status on the files before
+   distributing them. Each file in one ZIP uses the same version. If the report
+   changed while you were reviewing it, refresh and check the new version first.
 
-Check the print preview before distributing the report.
+The separate **Export report** print option opens the browser print window.
+Check the preview before printing or saving a PDF.
 
 ## 17. Manage members and invitations
 

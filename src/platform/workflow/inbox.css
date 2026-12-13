@@ -1,0 +1,100 @@
+.evidence-inbox {
+  background: #fff;
+  border: 1px solid #c9d6da;
+  border-left: 4px solid #177369;
+  color: #10283b;
+  margin-block: 14px;
+}
+.evidence-inbox summary {
+  cursor: pointer;
+  color: #0e5b54;
+  font-size: 15px;
+  font-weight: 650;
+  padding: 14px;
+}
+.evidence-inbox summary svg {
+  vertical-align: middle;
+  margin-right: 8px;
+}
+.evidence-inbox summary small {
+  margin-inline-start: 12px;
+}
+.evidence-inbox fieldset {
+  display: grid;
+  gap: 14px;
+  min-width: 0;
+  border: 0;
+  padding: 0 18px 20px;
+}
+.evidence-inbox article,
+.evidence-inbox details {
+  padding: 14px;
+  background: #f4f8f8;
+  border: 1px solid #d7e4e6;
+  overflow-wrap: anywhere;
+}
+.evidence-inbox details summary {
+  padding: 4px 0;
+}
+.evidence-inbox label,
+.evidence-inbox article small {
+  display: block;
+  font-size: 14px;
+  line-height: 1.55;
+  margin-block: 6px;
+}
+.evidence-inbox :is(textarea, select, input:not([type='checkbox'])) {
+  display: block;
+  background: white;
+  color: #10283b;
+  width: 100%;
+  border: 1px solid #94abb3;
+  padding: 9px;
+  font: inherit;
+  border-radius: 5px;
+  min-width: 0;
+}
+.evidence-inbox input[type='checkbox'] {
+  margin: 0 9px 0 0;
+  accent-color: #0e5b54;
+}
+.evidence-inbox .inbox-existing-case {
+  margin: 10px 0;
+  padding: 12px 14px;
+  border-left: 3px solid #ad802c;
+  background: #fff7e7;
+  color: #593b0e;
+  font-variant-numeric: tabular-nums;
+}
+.evidence-inbox [role='alert'] {
+  color: #942d24;
+  background: #fff4f0;
+  padding: 10px;
+}
+.evidence-inbox [role='status'] {
+  padding: 12px;
+  background: #e1f2ed;
+}
+.evidence-inbox blockquote {
+  border-left: 3px solid #ad802c;
+  margin: 12px 0;
+  padding: 10px;
+  background: white;
+  white-space: pre-wrap;
+}
+.inbox-columns {
+  display: grid;
+  gap: 12px;
+  grid-template-columns: repeat(auto-fit, minmax(min(290px, 100%), 1fr));
+}
+.inbox-buttons {
+  display: flex;
+  align-items: center;
+  flex-wrap: wrap;
+  gap: 10px;
+}
+.evidence-inbox p {
+  margin: 6px 0;
+  font-size: 14px;
+  line-height: 1.5;
+}

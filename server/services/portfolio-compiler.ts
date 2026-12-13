@@ -1,4 +1,5 @@
 import type { AcceleratorProposalInput } from './accelerators'
+import { calculateOpportunityValue, calculateOperationalValue, operationalFormula, proposeOperationalDrivers } from '../lib/opportunity-value'
 
 export interface PortfolioCompilerOpportunity {
   id: string
@@ -8,6 +9,11 @@ export interface PortfolioCompilerOpportunity {
   solutionConfidence: 'unvalidated' | 'low' | 'medium' | 'high'
   valueAssumptions: string[]
   valueSource: string
+  valueFormula?: string
+  currency?: string
+  valueDriverInputs?: Record<string, unknown>
+  annualValue?: number | null
+  investmentRequired?: number | null
   annualValueLow: number | null
   annualValueBase: number | null
   annualValueHigh: number | null
@@ -61,21 +67,17 @@ function averageConfidence(values: PortfolioCompilerValidation[]) {
   return 'low'
 }
 
-function paybackMonths(annualValueBase: number | null, investmentRequiredBase: number | null) {
-  if (annualValueBase === null || investmentRequiredBase === null || annualValueBase <= 0) {
-    return null
-  }
-  return Math.round((investmentRequiredBase / annualValueBase) * 12 * 100) / 100
-}
-
 function claimForField(
   claims: PortfolioCompilerNumericClaim[],
   matcher: RegExp,
 ) {
-  return claims.find((claim) =>
+  const matched = claims.filter((claim) =>
     claim.validationStatus !== 'rejected'
+    && claim.claimedValue >= 0
     && matcher.test(claim.fieldPath),
-  ) ?? null
+  )
+  if (new Set(matched.map(item => item.claimedValue)).size > 1) return null
+  return matched.find(item => item.validationStatus === 'confirmed') ?? matched[0] ?? null
 }
 
 function claimQuote(claim: PortfolioCompilerNumericClaim) {
@@ -101,7 +103,8 @@ export function compilePortfolioFieldProposals(args: {
 }) {
   const proposals: AcceleratorProposalInput[] = []
   for (const opportunity of args.opportunities) {
-    const linkedValidations = args.validations.filter((validation) => validation.opportunityId === opportunity.id)
+    const linkedValidations = args.validations.filter((validation) => validation.opportunityId === opportunity.id
+      && validation.status !== 'superseded' && !['rejected', 'not_applicable'].includes(validation.outcome))
     if (!linkedValidations.length) continue
     const confirmed = linkedValidations.filter(confirmedValidation)
     const referenceLabels = distinct(linkedValidations.flatMap((validation) => [
@@ -120,13 +123,15 @@ export function compilePortfolioFieldProposals(args: {
     const claimSet = args.numericClaims.filter((claim) => claim.opportunityId === opportunity.id)
     const confirmedClaims = claimSet.filter((claim) => claim.validationStatus === 'confirmed')
     const pendingClaims = claimSet.filter((claim) => claim.validationStatus === 'pending')
-    const annualLow = claimForField(claimSet, /annual.*low/i)
-    const annualBase = claimForField(claimSet, /annual.*(base|value)$/i) ?? claimForField(claimSet, /annual.*value/i)
-    const annualHigh = claimForField(claimSet, /annual.*high/i)
-    const investLow = claimForField(claimSet, /investment.*low/i)
-    const investBase = claimForField(claimSet, /investment.*(base|required)$/i) ?? claimForField(claimSet, /investment/i)
-    const investHigh = claimForField(claimSet, /investment.*high/i)
-    const hours = claimForField(claimSet, /hours/i)
+    const monetaryClaims = claimSet.filter(claim => !opportunity.currency
+      || claim.unit.match(/^[A-Za-z]{3}(?=$|\/|\s)/)?.[0]?.toUpperCase() === opportunity.currency)
+    const annualLow = claimForField(monetaryClaims, /(?:^|\.)annualValueLow$/i)
+    const annualBase = claimForField(monetaryClaims, /(?:^|\.)annualValue(?:Base)?$/i)
+    const annualHigh = claimForField(monetaryClaims, /(?:^|\.)annualValueHigh$/i)
+    const investLow = claimForField(monetaryClaims, /(?:^|\.)investmentRequiredLow$/i)
+    const investBase = claimForField(monetaryClaims, /(?:^|\.)investmentRequired(?:Base)?$/i)
+    const investHigh = claimForField(monetaryClaims, /(?:^|\.)investmentRequiredHigh$/i)
+    const hours = claimForField(claimSet, /(?:^|\.)annualHoursSaved$/i)
 
     const proposedChanges: Record<string, unknown> = {}
     const fields: NonNullable<AcceleratorProposalInput['fields']> = []
@@ -211,7 +216,7 @@ export function compilePortfolioFieldProposals(args: {
     if (annualLow && annualLow.claimedValue !== opportunity.annualValueLow) {
       addField('annualValueLow', annualLow.claimedValue, annualLow.validationStatus === 'confirmed' ? 'high' : 'medium', claimQuote(annualLow), null, null, claimProvenance(annualLow))
     }
-    if (annualBase && annualBase.claimedValue !== opportunity.annualValueBase) {
+    if (!opportunity.valueDriverInputs?.useOperationalValue && annualBase && annualBase.claimedValue !== opportunity.annualValueBase) {
       addField('annualValueBase', annualBase.claimedValue, annualBase.validationStatus === 'confirmed' ? 'high' : 'medium', claimQuote(annualBase), null, null, claimProvenance(annualBase))
     }
     if (annualHigh && annualHigh.claimedValue !== opportunity.annualValueHigh) {
@@ -226,25 +231,57 @@ export function compilePortfolioFieldProposals(args: {
     if (investHigh && investHigh.claimedValue !== opportunity.investmentRequiredHigh) {
       addField('investmentRequiredHigh', investHigh.claimedValue, investHigh.validationStatus === 'confirmed' ? 'high' : 'medium', claimQuote(investHigh), null, null, claimProvenance(investHigh))
     }
-    if (hours && hours.claimedValue !== opportunity.annualHoursSaved) {
+    if (!opportunity.valueDriverInputs?.useOperationalValue && hours && hours.claimedValue !== opportunity.annualHoursSaved) {
       addField('annualHoursSaved', hours.claimedValue, hours.validationStatus === 'confirmed' ? 'high' : 'medium', claimQuote(hours), null, null, claimProvenance(hours))
     }
 
-    const proposedPayback = paybackMonths(
-      (proposedChanges.annualValueBase as number | undefined) ?? opportunity.annualValueBase,
-      (proposedChanges.investmentRequiredBase as number | undefined) ?? opportunity.investmentRequiredBase,
-    )
-    if (proposedPayback !== null && proposedPayback !== opportunity.paybackMonths) {
+    const extraction = proposeOperationalDrivers(opportunity, linkedValidations)
+    const drivers = extraction.applied.filter(item => item.key !== 'investmentRequiredBase')
+    const investment = extraction.applied.find(item => item.key === 'investmentRequiredBase')
+    if (investment && !investBase) {
+      addField('investmentRequiredBase', investment.value, 'low', investment.quote,
+        investment.sourceArtifactId, investment.validationId, { provisional: true, unit: investment.unit })
+    }
+    if (drivers.length) {
+      const first = drivers[0]
+      const result = calculateOperationalValue(extraction.inputs.operationalDrivers)
+      const shouldLink = opportunity.valueDriverInputs?.useOperationalValue === true ||
+        (result.grossCashableBenefit !== null && !annualBase && !hours && !extraction.conflicts.length &&
+          opportunity.annualValueBase == null && opportunity.annualValue == null && opportunity.annualHoursSaved === null &&
+          !opportunity.valueFormula)
+      const driverInputs = shouldLink ? { ...extraction.inputs, useOperationalValue: true } : extraction.inputs
+      addField('valueDriverInputs', driverInputs, 'low', first.quote, first.sourceArtifactId, first.validationId,
+        { provisional: true, sources: drivers })
+      if (shouldLink) {
+        const derivations = {
+          annualHoursSaved: result.releasedHours,
+          annualValueBase: result.grossCashableBenefit,
+          annualValue: result.grossCashableBenefit,
+          valueFormula: operationalFormula,
+        }
+        for (const key of Object.keys(derivations) as Array<keyof typeof derivations>) {
+          if (derivations[key] === opportunity[key]) continue
+          addField(key, derivations[key], 'low', first.quote, first.sourceArtifactId, first.validationId,
+            { provisional: true, formula: operationalFormula, sources: drivers })
+        }
+      }
+    }
+    const calculation = calculateOpportunityValue({ ...opportunity, ...proposedChanges })
+    const proposedPayback = calculation.paybackMonths
+    if (proposedPayback !== opportunity.paybackMonths) {
       addField(
         'paybackMonths',
         proposedPayback,
-        annualBase?.validationStatus === 'confirmed' && investBase?.validationStatus === 'confirmed' ? 'high' : 'medium',
-        'Derived from compiled annual value base and investment base signals.',
+        'low',
+        calculation.financialModel
+          ? 'Uses annual benefit, adoption, allocation, start delay, operating cost and investment. Missing inputs or non-positive net benefit leave payback unknown.'
+          : 'Legacy gross payback using investment and annual benefit. Confirm costs and benefit realisation before relying on it.',
         null,
         null,
         {
           derivedFromNumericClaimIds: [annualBase?.id, investBase?.id].filter(Boolean),
-          provisional: annualBase?.validationStatus !== 'confirmed' || investBase?.validationStatus !== 'confirmed',
+          provisional: true,
+          missingInputs: calculation.missingInputs,
         },
       )
     }
@@ -272,6 +309,7 @@ export function compilePortfolioFieldProposals(args: {
       operation: 'update',
       proposedChanges,
       metadata: {
+        driverConflicts: extraction.conflicts,
         linkedEvidenceCount: linkedValidations.length,
         confirmedEvidenceCount: confirmed.length,
         confirmedNumericClaimCount: confirmedClaims.length,

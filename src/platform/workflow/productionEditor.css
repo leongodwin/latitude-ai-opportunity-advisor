@@ -1,0 +1,90 @@
+.production-stage-page .editor-stack,
+.production-stage-page .compact-editor {
+  display: grid;
+  gap: 12px;
+  min-width: 0;
+  overflow-wrap: anywhere;
+}
+.production-stage-page .compact-editor .editor-actions {
+  position: sticky;
+  top: 74px;
+  box-shadow: 0 1px 0 #ccdadb;
+  z-index: 3;
+  background: var(--paper, white);
+  align-items: center;
+  padding: 10px 0;
+  flex-wrap: wrap;
+}
+.production-stage-page .editor-overview {
+  display: flex;
+  align-items: center;
+  flex-wrap: wrap;
+  justify-content: space-between;
+  gap: 6px 14px;
+  color: var(--teal-deep);
+  font-size: 13px;
+  font-variant-numeric: tabular-nums;
+}
+.production-stage-page .editor-missing {
+  margin: 0;
+  padding: 10px 13px;
+  color: #654619;
+  background: #fff8e9;
+  border-left: 3px solid #bc873b;
+  font-size: 12px;
+  line-height: 1.55;
+}
+.production-stage-page :is(.editor-section, .editor-batch) {
+  min-width: 0;
+  border-top: 1px solid var(--line);
+  padding-top: 11px;
+}
+.production-stage-page :is(.editor-section,.editor-batch) > summary,
+.production-stage-page .compact-editor details > summary {
+  cursor: pointer;
+  color: var(--teal-deep);
+  font-size: 13px;
+  font-weight: 700;
+  padding: 5px 0;
+}
+.production-stage-page .editor-section[open] > * + * {
+  margin-block: 10px 0;
+}
+.production-stage-page .compact-editor :is(input, select, textarea, label),
+.production-stage-page .editor-stack :is(input, select, textarea, label) {
+  min-width: 0;
+  font-size: 12px;
+  line-height: 1.45;
+}
+.production-stage-page .compact-editor .production-number-grid,
+.production-stage-page .compact-editor .production-score-grid {
+  grid-template-columns: repeat(auto-fit, minmax(min(125px,100%), 1fr));
+  align-items: end;
+}
+.production-stage-page .compact-editor input[type="checkbox"] {
+  width: auto;
+  justify-self: start;
+}
+.production-stage-page [data-editor-field] {
+  scroll-margin-top: 85px;
+}
+.production-stage-page .compact-editor :is(.production-sheet-note,.production-subsection-heading small) {
+  font-size: 12px;
+  line-height: 1.45;
+}
+.production-stage-page .editor-stack .workflow-attestation-panel {
+  grid-column: auto;
+}
+.production-stage-page .editor-value-workspace .production-opportunity-row {
+  grid-template-columns: minmax(0,1fr) auto;
+  text-align: left;
+  cursor: pointer;
+}
+@media (max-width: 760px) {
+  .production-stage-page .compact-editor .production-form-grid {grid-template-columns: 1fr}
+  .production-stage-page .compact-editor .editor-actions {position: static}
+}
+
+@media screen and (min-width:761px) {
+  .compact-editor :is(input,select,textarea,summary,button):focus { scroll-margin-block: 154px 36px; }
+}

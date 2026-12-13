@@ -20,7 +20,7 @@ const configSchema = z
     IP_HASH_SECRET: z.string().min(32),
     TRUST_PROXY: booleanString,
     LOG_LEVEL: z.enum(['fatal', 'error', 'warn', 'info', 'debug', 'trace']).default('info'),
-    OPENROUTER_API_KEY: z.string().min(20).optional(),
+    OPENROUTER_API_KEY: z.preprocess(value => value === '' ? undefined : value, z.string().min(20).optional()),
     OPENROUTER_MODEL: z.string().min(2).optional(),
     OPENROUTER_FALLBACK_MODELS: z.string().optional(),
     OPENROUTER_TIMEOUT_MS: z.coerce.number().int().min(1000).max(45000).default(12000),

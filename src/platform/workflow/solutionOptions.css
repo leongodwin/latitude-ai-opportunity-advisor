@@ -1,0 +1,120 @@
+.solution-options {
+  color: #18364b;
+  background: #f6fafb;
+  border: 1px solid #cad9e0;
+  border-radius: 7px;
+  padding: 16px;
+  display: grid;
+  gap: 10px;
+  line-height: 1.5;
+  min-width: 0;
+  overflow-wrap: anywhere;
+}
+.solution-options header {
+  display: flex;
+  gap: 10px;
+  justify-content: space-between;
+  flex-wrap: wrap;
+}
+.solution-options header span {
+  color: #155f59;
+  font-weight: 600;
+}
+.solution-options p,
+.solution-options dl {
+  margin: 0;
+}
+.solution-options summary {
+  cursor: pointer;
+  font-weight: 600;
+}
+.solution-options small {
+  display: block;
+  font-size: 12px;
+  color: #536b7b;
+}
+.solution-comparison {
+  display: grid;
+  background: #fff;
+  border: 1px solid #d2dee2;
+}
+.solution-comparison > div + div {
+  border-top: 1px solid #d2dee2;
+}
+.solution-comparison > div > button {
+  display: grid;
+  width: 100%;
+  align-items: center;
+  grid-template-columns: minmax(0, 1fr) minmax(0, 1fr) 16px;
+  gap: 8px;
+  padding: 11px;
+  color: inherit;
+  font: inherit;
+  background: none;
+  text-align: left;
+  border: 0;
+}
+.solution-comparison > div > button:hover,
+.solution-comparison > div.is-preview > button {
+  background: #e3eef2;
+}
+.solution-comparison > div.is-preview > button > svg {
+  transform: rotate(180deg);
+}
+.solution-option-facts {
+  padding: 12px;
+}
+.solution-option-facts dl > div {
+  display: grid;
+  grid-template-columns: 116px 1fr;
+  gap: 10px;
+  margin-top: 8px;
+}
+.solution-option-facts dt {
+  color: #425f72;
+  font-weight: 600;
+}
+.solution-option-facts dd {
+  margin: 0;
+}
+.solution-choice {
+  display: grid;
+  gap: 8px;
+}
+.solution-choice button {
+  justify-self: start;
+}
+.solution-choice label.option-replace {
+  display: flex;
+  gap: 9px;
+  margin-block: 10px;
+  align-items: start;
+}
+.solution-choice label.option-replace input {
+  width: auto;
+  min-height: 20px;
+  flex: 0 0 auto;
+}
+@media (max-width: 600px) {
+  .solution-option-facts dl > div {
+    grid-template-columns: 1fr;
+    gap: 0;
+  }
+  .solution-comparison > div > button {
+    grid-template-columns: 1fr 16px;
+  }
+  .solution-comparison > div > button span:nth-child(2) {
+    grid-row: 2;
+  }
+}
+@media print {
+  .solution-option-facts[hidden] {
+    display: block !important;
+  }
+  .solution-comparison > div {
+    break-inside: avoid;
+  }
+  .solution-choice {
+    display: none;
+  }
+}

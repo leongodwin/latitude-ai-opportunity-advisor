@@ -1,4 +1,5 @@
 import { randomUUID } from 'node:crypto'
+import type { PoolClient } from 'pg'
 import { pool, withTransaction } from '../db'
 import { AppError } from '../lib/errors'
 import {
@@ -10,7 +11,8 @@ import {
   type AcceleratorRunRecord,
   updateAcceleratorRunState,
 } from './accelerators'
-import { requestAdvisor, type ModelAttempt } from './openrouter'
+import { openRouterStatus, requestAdvisor, type ModelAttempt } from './openrouter'
+import { buildDeterministicAdvisorReport } from './deterministic-report'
 import { buildReportContext } from './report-context'
 
 const reportJobKind = 'executive_report'
@@ -41,20 +43,25 @@ const runSelect = `id,
   created_at AS "createdAt",
   updated_at AS "updatedAt"`
 
-async function loadReportEvidence(organisationId: string, assessmentId: string) {
-  const [assessment, organisation, knowledge, comments, members, opportunities, validations, roadmap, numericClaims, staleDependencies, sourceArtifacts] = await Promise.all([
-    pool.query<{
+export async function loadReportEvidence(organisationId: string, assessmentId: string, db: PoolClient) {
+  const [assessment, organisation, knowledge, comments, members, opportunities, validations, roadmap, numericClaims, staleDependencies, sourceArtifacts, governanceDecisions, pilots] = [
+    await db.query<{
       id: string
       name: string
       version: number
+      originalProblem: string
+      intendedDecision: string
+      scopeExclusions: string[]
+      reportRevision: string
       updatedAt: string
     }>(
-      `SELECT id, name, version, updated_at AS "updatedAt"
+      `SELECT id, name, version, launch_config->>'brief' AS "originalProblem", launch_config->>'intendedDecision' AS "intendedDecision",
+        launch_config->'scopeExclusions' AS "scopeExclusions", report_revision AS "reportRevision", updated_at AS "updatedAt"
        FROM assessments
        WHERE id = $1 AND organisation_id = $2`,
       [assessmentId, organisationId],
     ),
-    pool.query(
+    await db.query(
       `SELECT id, name, industry, employee_count AS "employeeCount",
               profile_version AS "profileVersion", updated_at AS "updatedAt",
               profile_summary AS "profileSummary",
@@ -74,14 +81,14 @@ async function loadReportEvidence(organisationId: string, assessmentId: string) 
        WHERE id = $1`,
       [organisationId],
     ),
-    pool.query(
+    await db.query(
       `SELECT kind, count(*)::int AS count
        FROM knowledge_items
        WHERE organisation_id = $1 AND status = 'active'
        GROUP BY kind`,
       [organisationId],
     ),
-    pool.query(
+    await db.query(
       `SELECT body, status
        FROM assessment_comments
        WHERE organisation_id = $1 AND assessment_id = $2
@@ -89,15 +96,21 @@ async function loadReportEvidence(organisationId: string, assessmentId: string) 
        LIMIT 40`,
       [organisationId, assessmentId],
     ),
-    pool.query(
+    await db.query(
       `SELECT count(*)::int AS count
        FROM assessment_participants
        WHERE assessment_id = $1`,
       [assessmentId],
     ),
-    pool.query(
-      `SELECT id, discovery_item_id AS "discoveryItemId",
+    await db.query(
+      `SELECT id, updated_at AS "updatedAt", discovery_item_id AS "discoveryItemId",
                 process_knowledge_id AS "processKnowledgeId",
+                ARRAY(SELECT k.name FROM knowledge_items k
+                  JOIN assessment_knowledge_items ak ON ak.knowledge_item_id=k.id AND ak.assessment_id=$2
+                  WHERE k.organisation_id=$1 AND k.parent_id=assessment_opportunities.process_knowledge_id
+                    AND k.kind='activity' AND k.status='active' ORDER BY k.sort_order,k.created_at,k.id) AS activities,
+                (SELECT k.metadata->'systems' FROM knowledge_items k WHERE k.id=assessment_opportunities.process_knowledge_id
+                  AND k.organisation_id=$1 AND k.status='active') AS systems,
                 owner_user_id AS "ownerUserId",
                 title, description, desired_outcome AS "desiredOutcome",
                 opportunity_type AS "opportunityType", status,
@@ -142,12 +155,11 @@ async function loadReportEvidence(organisationId: string, assessmentId: string) 
        FROM assessment_opportunities
        WHERE organisation_id = $1 AND assessment_id = $2
          AND status <> 'archived'
-       ORDER BY weighted_score DESC NULLS LAST, updated_at DESC
-       LIMIT 80`,
+       ORDER BY weighted_score DESC NULLS LAST, updated_at DESC,id`,
       [organisationId, assessmentId],
     ),
-    pool.query(
-      `SELECT subject_type AS "subjectType", opportunity_id AS "opportunityId",
+    await db.query(
+      `SELECT validation.id, validation.version, validation.updated_at AS "updatedAt", subject_type AS "subjectType", opportunity_id AS "opportunityId",
                 discovery_item_id AS "discoveryItemId",
                 knowledge_item_id AS "knowledgeItemId",
                 question, response, outcome,
@@ -157,18 +169,33 @@ async function loadReportEvidence(organisationId: string, assessmentId: string) 
                 (source_artifact_id IS NULL OR EXISTS (
                   SELECT 1 FROM source_artifacts artifact
                   WHERE artifact.id = validation.source_artifact_id
+                    AND artifact.organisation_id = validation.organisation_id
+                    AND artifact.assessment_id = validation.assessment_id
                     AND artifact.status = 'active'
                 )) AS "sourceArtifactActive", confidence, provenance,
+                (SELECT field.source_quote
+                 FROM accelerator_application_results result
+                 JOIN accelerator_proposals proposal ON proposal.id = result.proposal_id
+                 JOIN accelerator_proposal_fields field ON field.proposal_id = proposal.id
+                 WHERE result.applied_entity_type = 'validation'
+                   AND result.applied_entity_id = validation.id
+                   AND result.outcome = 'created'
+                   AND proposal.application_status = 'applied'
+                   AND proposal.organisation_id = validation.organisation_id
+                   AND proposal.assessment_id = validation.assessment_id
+                   AND field.field_path = 'response'
+                   AND field.source_artifact_id = validation.source_artifact_id
+                 ORDER BY result.created_at DESC LIMIT 1) AS "proposedQuote",
                 observed_on AS "observedOn", status
        FROM assessment_validation_records validation
-       WHERE organisation_id = $1 AND assessment_id = $2
-       ORDER BY updated_at DESC
-       LIMIT 5000`,
+       WHERE organisation_id = $1 AND assessment_id = $2 AND status <> 'superseded'
+       ORDER BY updated_at DESC,id`,
       [organisationId, assessmentId],
     ),
-    pool.query(
-      `SELECT id, opportunity_id AS "opportunityId", title, description, stage, period, sequence, start_date AS "startDate",
-              target_date AS "targetDate", status, expected_value AS "expectedValue",
+    await db.query(
+      `SELECT id, opportunity_id AS "opportunityId", title, description, stage, period, sequence, start_date::text AS "startDate",
+              target_date::text AS "targetDate", status, expected_value AS "expectedValue",
+              (SELECT u.display_name FROM users u WHERE u.id=roadmap_initiatives.owner_user_id) AS "ownerName",
               owner_user_id AS "ownerUserId",
               currency, success_measures AS "successMeasures",
               risks, notes,
@@ -177,11 +204,10 @@ async function loadReportEvidence(organisationId: string, assessmentId: string) 
                     ORDER BY depends_on_id) AS "dependencyIds"
        FROM roadmap_initiatives
        WHERE organisation_id = $1 AND assessment_id = $2
-       ORDER BY sequence, target_date NULLS LAST, updated_at DESC
-       LIMIT 80`,
+       ORDER BY sequence, target_date NULLS LAST, updated_at DESC,id`,
       [organisationId, assessmentId],
     ),
-    pool.query(
+    await db.query(
       `SELECT field_path AS "fieldPath", claimed_value::float8 AS "claimedValue",
               unit, lower_bound::float8 AS "lowerBound",
               upper_bound::float8 AS "upperBound", validation_status AS "validationStatus"
@@ -190,7 +216,7 @@ async function loadReportEvidence(organisationId: string, assessmentId: string) 
        ORDER BY field_path, updated_at DESC`,
       [organisationId, assessmentId],
     ),
-    pool.query(
+    await db.query(
       `SELECT dependent_type AS "dependentType", dependent_id AS "dependentId",
               depends_on_type AS "dependsOnType", depends_on_id AS "dependsOnId",
               stale_since AS "staleSince"
@@ -199,21 +225,52 @@ async function loadReportEvidence(organisationId: string, assessmentId: string) 
        ORDER BY stale_since, dependent_id`,
       [assessmentId],
     ),
-    pool.query(
-      `SELECT id, kind, title, uri, status, version, captured_at AS "capturedAt"
+    await db.query(
+      `SELECT id, kind, title, uri, status, version, contributor, captured_at AS "capturedAt",
+              COALESCE(NULLIF(metadata->>'capturedText',''), excerpt) AS "capturedText"
        FROM source_artifacts
        WHERE organisation_id = $1 AND assessment_id = $2
-       ORDER BY updated_at DESC
-       LIMIT 5000`,
+       ORDER BY updated_at DESC,id`,
       [organisationId, assessmentId],
     ),
-  ])
+    await db.query(
+      `SELECT d.id, d.opportunity_id AS "opportunityId", d.decision, d.rationale,
+              d.created_at AS "createdAt", u.display_name AS "decidedByName"
+       FROM assessment_governance_decisions d
+       LEFT JOIN users u ON u.id = d.decided_by
+       WHERE d.organisation_id = $1 AND d.assessment_id = $2
+       ORDER BY d.created_at DESC, d.id`,
+      [organisationId, assessmentId],
+    ),
+    await db.query(`SELECT id,title,status,version,provenance,owner_user_id AS "ownerUserId",
+        (SELECT u.display_name FROM users u WHERE u.id=p.owner_user_id) AS "ownerName",
+        roadmap_initiative_id AS "roadmapInitiativeId",start_date::text AS "startDate",target_date::text AS "targetDate",
+        success_measures AS "successMeasures",measurement_targets AS "measurementTargets",measured_outcomes AS "measuredOutcomes"
+      FROM assessment_pilot_plans p WHERE organisation_id=$1 AND assessment_id=$2 ORDER BY start_date,id`,[organisationId,assessmentId]),
+  ] as const
 
   if (!assessment.rowCount) {
     throw new AppError(404, 'assessment_not_found', 'Assessment not found')
   }
 
+  const actions = await db.query<{kind:'task'|'ask';text:string;owner:string;dueDate:string;status:string}>(
+    `SELECT a.kind,a.text,COALESCE(NULLIF(a.owner_label,''),u.display_name,'') AS owner,
+       COALESCE(a.due_date::text,'') AS "dueDate",a.status
+     FROM (
+       SELECT 'task' AS kind,task AS text,owner_label,owner_user_id,due_date,status,created_at,id
+         FROM assessment_preparation_tasks WHERE organisation_id=$1 AND assessment_id=$2
+       UNION ALL
+       SELECT 'ask',ask,owner_label,owner_user_id,due_date,status,created_at,id
+         FROM assessment_decision_asks WHERE organisation_id=$1 AND assessment_id=$2
+     ) a LEFT JOIN users u ON u.id=a.owner_user_id
+     ORDER BY CASE WHEN a.status='open' THEN 0 ELSE 1 END,a.due_date NULLS LAST,a.created_at,a.id`,
+    [organisationId,assessmentId],
+  )
   const reportContext = buildReportContext({
+    originalProblem: assessment.rows[0].originalProblem,
+    intendedDecision: assessment.rows[0].intendedDecision,
+    scopeExclusions: assessment.rows[0].scopeExclusions,
+    recordedActions: actions.rows,
     organisationProfile: organisation.rows[0] ?? null,
     opportunities: opportunities.rows,
     validations: validations.rows,
@@ -221,6 +278,8 @@ async function loadReportEvidence(organisationId: string, assessmentId: string) 
     numericClaims: numericClaims.rows,
     staleDependencies: staleDependencies.rows,
     sourceArtifacts: sourceArtifacts.rows,
+    governanceDecisions: governanceDecisions.rows,
+    pilots:pilots.rows,
     collaborationNotes: comments.rows,
   })
 
@@ -231,7 +290,7 @@ async function loadReportEvidence(organisationId: string, assessmentId: string) 
     comments: comments.rows,
     members: members.rows,
     opportunities: opportunities.rows,
-    validations: validations.rows,
+    validations: reportContext.evidenceAppendix,
     roadmap: roadmap.rows,
     reportContext,
   }
@@ -287,9 +346,16 @@ function buildReportDecisionPackProposals(args: {
 async function storeCompletedReport(run: AcceleratorRunRecord) {
   const focus = String(run.inputPayload.focus ?? '')
   const title = String(run.inputPayload.title ?? '')
-  const evidence = await loadReportEvidence(run.organisationId, run.assessmentId)
+  const evidence = await withTransaction(async client => {
+    await client.query('SET TRANSACTION ISOLATION LEVEL REPEATABLE READ READ ONLY')
+    return loadReportEvidence(run.organisationId, run.assessmentId, client)
+  })
   await updateAcceleratorRunState(run.id, { progress: 25 })
-  const generated = await requestAdvisor(focus, {
+  const enabled = openRouterStatus().configured && (await pool.query(
+    "SELECT 1 FROM integration_connections WHERE organisation_id=$1 AND provider='openrouter' AND status='active'",
+    [run.organisationId],
+  )).rowCount
+  const generated = enabled ? await requestAdvisor(focus, {
     assessment: evidence.assessment,
     organisationProfile: evidence.organisation,
     knowledgeCoverage: evidence.knowledge,
@@ -301,7 +367,10 @@ async function storeCompletedReport(run: AcceleratorRunRecord) {
     reportContext: evidence.reportContext,
     instruction:
       'Write only from these records. Call out missing evidence and do not estimate financial value unless it is explicitly present. Clearly distinguish validated findings from hypotheses.',
-  })
+  }) : {
+    result: buildDeterministicAdvisorReport(evidence.reportContext, { assessmentName: evidence.assessment.name }),
+    attempts: [], model: 'recorded-evidence', fallback: false,
+  }
   await updateAcceleratorRunState(run.id, {
     progress: 75,
     metadata: {
@@ -332,8 +401,8 @@ async function storeCompletedReport(run: AcceleratorRunRecord) {
     }>(
       `INSERT INTO report_snapshots
         (organisation_id, assessment_id, title, sections, source_version,
-         profile_version, source_updated_at, model, generated_by)
-       VALUES ($1, $2, $3, $4::jsonb, $5, $6, $7, $8, $9)
+         profile_version, source_updated_at, model, generated_by, source_revision)
+       VALUES ($1, $2, $3, $4::jsonb, $5, $6, $7, $8, $9, $10)
        RETURNING id, version`,
       [
         run.organisationId,
@@ -354,11 +423,15 @@ async function storeCompletedReport(run: AcceleratorRunRecord) {
           : new Date().toISOString(),
         generated.model,
         run.requestedBy,
+        evidence.assessment.reportRevision,
       ],
     )
     const proposals = buildReportDecisionPackProposals({
       runId: run.id,
-      decisionPack: generated.result.decisionPack,
+      decisionPack: {
+        preparationTasks: evidence.reportContext.recordedActions.some(item=>item.kind==='task') ? [] : generated.result.decisionPack?.preparationTasks,
+        decisionAsks: evidence.reportContext.recordedActions.some(item=>item.kind==='ask') ? [] : generated.result.decisionPack?.decisionAsks,
+      },
     })
     if (proposals.length) {
       await insertAcceleratorProposals(client, {

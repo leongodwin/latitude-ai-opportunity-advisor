@@ -1,0 +1,158 @@
+.production-stage-page .editor-value-workspace {
+  grid-template-columns: minmax(200px, 0.34fr) minmax(0, 1fr);
+}
+.assumption-review,
+.assumption-review .review-block {
+  display: grid;
+  min-width: 0;
+  gap: 10px;
+  color: var(--ink-soft);
+  font-size: 12px;
+  line-height: 1.46;
+}
+.assumption-review {
+  container-type: inline-size;
+}
+.assumption-review .review-heading,
+.assumption-review .review-range-tool {
+  display: flex;
+  align-items: center;
+  flex-wrap: wrap;
+  justify-content: space-between;
+  gap: 8px 14px;
+}
+.assumption-review :is(h2, h3, p) {
+  margin: 0;
+}
+.assumption-review h2 {
+  font-size: 17px;
+  color: var(--ink);
+}
+.assumption-review h3 {
+  font-size: 14px;
+  color: var(--teal-deep);
+}
+.assumption-review .review-block {
+  padding-top: 12px;
+  border-top: 1px solid var(--line);
+}
+.assumption-review .review-grid {
+  display: grid;
+  grid-template-columns: repeat(3, minmax(0, 1fr));
+  gap: 10px;
+  align-items: end;
+}
+.assumption-review .review-costs {
+  grid-template-columns: repeat(4, minmax(0, 1fr));
+}
+.assumption-review .review-sources {
+  grid-template-columns: minmax(0, 2fr) minmax(0, 1fr);
+}
+.assumption-review .review-outcomes,
+.assumption-review .review-range-tool {
+  padding: 10px 12px;
+  border-radius: 4px;
+  background: #eef6f5;
+}
+.assumption-review .review-range-tool {
+  background: #f5f7f8;
+}
+.assumption-review .review-range-tool label {
+  max-width: 145px;
+}
+.assumption-review .review-range-tool p {
+  flex: 1 1 180px;
+}
+.assumption-review .review-outcomes strong {
+  display: block;
+  color: var(--teal-deep);
+  font-size: 15px;
+  font-variant-numeric: tabular-nums;
+}
+.assumption-review .review-grid input:read-only {
+  background: #eef4f5;
+}
+.assumption-review .review-grid .review-conflict input {
+  border-color: #9c5e13;
+  background: #fff8e9;
+}
+.assumption-review .review-grid .review-conflict small {
+  color: #855219;
+}
+.assumption-review .review-block .review-switch {
+  display: flex;
+  align-items: baseline;
+  gap: 7px;
+}
+.assumption-review .review-block .review-switch input {
+  margin: 0;
+}
+.assumption-review .review-block details[open] > * + * {
+  margin-top: 8px;
+}
+.assumption-review .review-block .production-score-grid {
+  grid-template-columns: repeat(5, minmax(0, 1fr));
+}
+.production-stage-page .compact-editor .review-headline {
+  display: grid;
+  gap: 4px;
+  min-width: 0;
+  flex: 1;
+}
+.production-stage-page .compact-editor .review-headline strong {
+  white-space: nowrap;
+  overflow: hidden;
+  text-overflow: ellipsis;
+}
+.production-stage-page .compact-editor .review-headline span {
+  font-size: 13px;
+  line-height: 1.4;
+  font-weight: 650;
+  color: var(--teal-deep);
+  font-variant-numeric: tabular-nums;
+}
+.production-stage-page .compact-editor .assumption-review :is(input, select, textarea) {
+  padding: 7px 9px;
+  font-size: 13px;
+}
+@container (max-width:610px) {
+  .assumption-review .review-costs,
+  .assumption-review .review-block .production-score-grid {
+    grid-template-columns: repeat(2, minmax(0, 1fr));
+  }
+}
+@container (max-width:435px) {
+  .assumption-review .review-grid {
+    grid-template-columns: repeat(2, minmax(0, 1fr));
+  }
+  .assumption-review .review-sources,
+  .assumption-review .review-outcomes {
+    grid-template-columns: 1fr;
+  }
+}
+@container (max-width:280px) {
+  .assumption-review .review-grid,
+  .assumption-review .review-block .production-score-grid {
+    grid-template-columns: 1fr;
+  }
+}
+@media (max-width: 1100px) {
+  .production-stage-page .editor-value-workspace {
+    grid-template-columns: minmax(0, 1fr);
+  }
+}
+
+.editor-value-workspace .compact-editor {
+  scroll-margin-top: 86px;
+}
+.assumption-review:focus {
+  outline: none;
+}
+.assumption-review .review-grid input:invalid {
+  border-color: #a52b1a;
+  background: #fff4f0;
+}
+.production-score-grid .review-weight {
+  grid-column: 1/-1;
+  font-size: 12px;
+}

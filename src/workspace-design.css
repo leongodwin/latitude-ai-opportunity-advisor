@@ -1,0 +1,320 @@
+/* Shared reading scale for consultants, workshop participants and leadership. */
+:root {
+  --read-body: 15px;
+  --read-label: 13px;
+  --read-caption: 12px;
+  --panel-pad: clamp(16px, 1.45vw, 24px);
+  --survey-ink: var(--ink);
+  --ink-muted: var(--ink-soft);
+  --paper-wash: #e5efeb;
+  --brand: var(--teal-deep);
+  --brand-wash: var(--teal-soft);
+  --ink-faint: #586e79;
+}
+html {
+  scroll-padding-top: 162px;
+}
+:is(input, button, summary, a, select, textarea, [tabindex]):focus-visible {
+  outline: 3px solid #087663;
+  outline-offset: 3px;
+  box-shadow: 0 0 0 3px white;
+}
+summary {
+  cursor: pointer;
+}
+:where(main) :is(p, small, td, th, summary, button, blockquote, textarea, h1, h2, h3, strong) {
+  overflow-wrap: anywhere;
+}
+:where(main) :is(table, dd, output, .report-document, .decision-room-metrics, .production-stage-metrics) {
+  font-variant-numeric: tabular-nums lining-nums;
+}
+@media screen {
+  :is(.production-stage-page, .dashboard-page, .shared-workspace, .report-document, .workflow-case-drawer) {
+    font-size: var(--read-body);
+    line-height: 1.5;
+    min-width: 0;
+  }
+  .main-canvas .page {
+    padding-inline: clamp(18px, 2.3vw, 40px);
+  }
+  .main-canvas .page-heading h1 {
+    font-size: clamp(26px, 2.3vw, 38px);
+    line-height: 1.14;
+    letter-spacing: -0.028em;
+  }
+  .main-canvas
+    :is(
+      .page-heading p,
+      .report-lead,
+      .production-sheet-note,
+      .decision-room-hero p,
+      .report-section p,
+      .decision-room-list strong,
+      .report-section li
+    ) {
+    font-size: var(--read-body);
+    line-height: 1.55;
+  }
+  .main-canvas :is(.primary-button, .secondary-button, .text-button) {
+    font-size: 14px;
+    min-height: 40px;
+    height: auto;
+    line-height: 1.3;
+    padding-block: 9px;
+    white-space: normal;
+  }
+  .main-canvas
+    :is(
+      .production-data-sheet,
+      .report-section,
+      .workflow-case-drawer,
+      .production-stage-page,
+      .shared-workspace
+    )
+    :is(label, small, th, td, select, textarea, input) {
+    font-size: var(--read-label);
+    line-height: 1.5;
+  }
+  .main-canvas
+    :is(.production-data-sheet, .report-section, .workflow-case-drawer)
+    :is(input, select, textarea):not([type='checkbox'], [type='radio'], [type='range']) {
+    font-size: 14px;
+    min-height: 36px;
+    max-width: 100%;
+  }
+  .main-canvas
+    :is(
+      .decision-room-metrics small,
+      .decision-room-metrics span,
+      .production-stage-metrics span,
+      .eyebrow,
+      .data-label,
+      .breadcrumb-line,
+      .report-section-heading span,
+      .report-section-heading small,
+      .production-status
+    ) {
+    font-size: var(--read-caption);
+    line-height: 1.45;
+  }
+  .main-canvas .decision-room-metrics strong {
+    font-size: clamp(20px, 1.7vw, 26px);
+  }
+  .main-canvas .production-data-sheet {
+    border-color: #c5d4d4;
+    border-radius: 7px;
+    min-width: 0;
+  }
+  .main-canvas .production-data-sheet > header {
+    padding: 15px var(--panel-pad);
+    background: #f0f5f3;
+    flex-wrap: wrap;
+  }
+  .main-canvas .production-data-sheet > header strong {
+    font-size: 16px;
+    line-height: 1.3;
+  }
+  .main-canvas .production-data-sheet > header small {
+    color: #465c69;
+  }
+  .main-canvas .production-data-sheet > header svg {
+    flex: none;
+    width: 18px;
+    height: 18px;
+  }
+  .main-canvas :is(.decision-room-list, .decision-gap-list) {
+    max-height: 32rem;
+    overflow: auto;
+    overscroll-behavior: contain;
+  }
+  .decision-room-list button.is-selected {
+    background: #dcefe9;
+    box-shadow: inset 4px 0 var(--teal);
+  }
+  .main-canvas .decision-room-list button small {
+    color: #455e69;
+  }
+  .main-canvas .decision-room-hero h2 {
+    max-width: 30ch;
+    line-height: 1.13;
+  }
+  .main-canvas .decision-room-hero {
+    border-radius: 7px;
+    align-items: center;
+    gap: 20px;
+    padding: var(--panel-pad);
+  }
+  .decision-room-hero-actions {
+    flex-wrap: wrap;
+  }
+  .decision-room-progress {
+    display: flex;
+    gap: 10px;
+    align-items: center;
+    margin-top: 10px;
+    font-size: 14px;
+  }
+  .decision-room-progress span {
+    color: #c0e5dc;
+  }
+  .main-canvas
+    :is(.heading-actions, .decision-governance-actions, .decision-room-card-footer, .report-section-heading) {
+    flex-wrap: wrap;
+  }
+  .assessment-flight-path {
+    flex-wrap: wrap;
+    gap: 8px 16px;
+    top: 0;
+    padding: 10px clamp(14px, 2.3vw, 38px);
+  }
+  .flight-path-assessment-tag {
+    font-size: 13px;
+    min-width: 0;
+  }
+  .flight-path-assessment-tag strong {
+    overflow: hidden;
+    white-space: nowrap;
+    text-overflow: ellipsis;
+    max-width: min(22vw, 270px);
+  }
+  .flight-path-steps {
+    overflow: auto;
+    max-width: 100%;
+    gap: 5px;
+    padding: 4px;
+    scrollbar-width: thin;
+  }
+  .flight-path-step {
+    font-size: 13px;
+    white-space: nowrap;
+    flex: none;
+    min-height: 36px;
+    padding: 5px 10px;
+    border-radius: 5px;
+  }
+  .flight-path-step.active .step-num,
+  .flight-path-step.completed .step-num {
+    background: var(--teal-deep);
+    color: white;
+  }
+  .main-canvas .report-section h2 {
+    font-size: clamp(20px, 1.8vw, 28px);
+    line-height: 1.2;
+    margin-bottom: 16px;
+  }
+  .main-canvas .report-section h3 {
+    font-size: 17px;
+    line-height: 1.3;
+  }
+  .main-canvas .report-section {
+    padding: clamp(18px, 2.7vw, 40px);
+  }
+  .main-canvas .report-section :is(th, td) {
+    padding: 10px 12px;
+    text-align: left;
+  }
+  .main-canvas .shared-assessment-strip {
+    max-height: 24rem;
+    overflow: auto;
+  }
+  .main-canvas .report-document {
+    background: #fff;
+    box-shadow: 0 6px 28px #10283b12;
+  }
+}
+@media screen and (max-width: 1550px) {
+  .assessment-flight-path {
+    position: static;
+  }
+  .flight-path-steps {
+    order: 3;
+    flex-basis: 100%;
+  }
+  .flight-path-actions {
+    margin-left: auto;
+  }
+  html {
+    scroll-padding-top: 85px;
+  }
+}
+@media screen and (max-width: 1100px) {
+  .decision-room-workbench,
+  .decision-room-grid,
+  .decision-room-metrics,
+  .production-opportunity-workspace {
+    grid-template-columns: minmax(0, 1fr);
+  }
+  .decision-room-hero {
+    flex-direction: column;
+    align-items: stretch;
+  }
+  .main-canvas .decision-room-hero {
+    align-items: stretch;
+  }
+  .main-canvas .report-section {
+    overflow-x: auto;
+  }
+}
+@media screen and (max-width: 760px) {
+  .main-canvas .page {
+    padding-inline: 14px;
+  }
+  .assessment-flight-path {
+    flex-direction: row;
+  }
+  .flight-path-actions {
+    display: none;
+  }
+  .flight-path-assessment-tag strong {
+    max-width: 80vw;
+  }
+  .main-canvas
+    .production-stage-page
+    :is(input, select, textarea):not([type='checkbox'], [type='radio'], [type='range']) {
+    font-size: 16px;
+  }
+  .main-canvas .production-data-sheet > header {
+    gap: 6px;
+  }
+  .main-canvas .decision-room-hero h2 {
+    font-size: 23px;
+  }
+  .main-canvas .decision-room-list button {
+    align-items: flex-start;
+  }
+  .report-pack-grid,
+  .decision-governance-target {
+    grid-template-columns: minmax(0, 1fr);
+  }
+}
+@media (prefers-reduced-motion: reduce) {
+  html:focus-within,
+  html {
+    scroll-behavior: auto;
+  }
+  *,
+  *::before,
+  *::after {
+    transition-duration: 0s !important;
+    animation-duration: 0s !important;
+  }
+}
+
+@media screen {
+  .app-shell .sidebar { height:100dvh; overflow-y:auto; }
+  .app-shell .sidebar nav { min-height:5rem; overflow-y:auto; scrollbar-width:thin; }
+  .app-shell .sidebar-lower { flex:none; }
+  .app-shell .assessment-flight-path { position:static; gap:4px 18px; padding-block:5px; }
+  .app-shell .flight-path-step.active { background:#dcefeb; border-color:#bdddd8; color:#084f4c; }
+  .app-shell .flight-path-steps { flex:1 1 auto; min-width:0; order:0; }
+  .app-shell .flight-path-step { padding-inline:8px; }
+  .app-shell .synced-mark.dirty { color:#86530a; }
+}
+@media screen and (max-height:855px) {
+  .app-shell .sidebar .method-mark { display:none; }
+  .app-shell .sidebar nav button { min-height:36px; padding-block:7px; }
+}
+@media screen and (max-width:1200px) {
+  .app-shell .flight-path-steps { flex-basis:100%; }
+  .app-shell .flight-path-assessment-tag strong { max-width:75vw; }
+}

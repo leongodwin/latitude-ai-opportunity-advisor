@@ -6,13 +6,11 @@ import { AppError } from '../lib/errors'
 import { asyncHandler } from '../lib/http'
 import { authenticate } from '../middleware/auth'
 import { requireOrganisationRole } from '../services/authorisation'
-import {
-  cancelReportJob,
-  createReportJob,
-  listReportJobs,
-  retryReportJob,
-} from '../services/report-jobs'
+import { cancelReportJob, createReportJob, listReportJobs, retryReportJob } from '../services/report-jobs'
 import { requireAssessment } from '../services/tenancy'
+import { freshReport, refreshWorkingPack } from '../services/working-pack'
+import { exportFileName, type ExportPack } from '../lib/export-pack'
+import { buildPackExport, exportSchema } from '../services/pack-export'
 import type { AuthenticatedRequest } from '../types'
 
 const router = Router()
@@ -20,20 +18,27 @@ const uuidSchema = z.string().uuid()
 const generateSchema = z.object({
   assessmentId: z.string().uuid(),
   title: z.string().trim().min(2).max(180),
-  focus: z.string().trim().max(1000).default(
-    'Create an executive assessment summary with priorities, risks, and material next questions.',
-  ),
+  focus: z
+    .string()
+    .trim()
+    .max(1000)
+    .default('Create an executive assessment summary with priorities, risks, and material next questions.'),
   idempotencyKey: z.string().trim().min(8).max(240),
 })
-const updateSchema = z.object({
-  title: z.string().trim().min(2).max(180).optional(),
-  status: z.enum(['draft', 'final']).optional(),
-  sections: z.record(z.string(), z.unknown()).optional(),
-  expectedVersion: z.number().int().positive(),
-}).refine(
-  (value) => value.title !== undefined || value.status !== undefined || value.sections !== undefined,
-  { message: 'At least one report field must be updated' },
-)
+const updateSchema = z
+  .object({
+    title: z.string().trim().min(2).max(180).optional(),
+    status: z.enum(['draft', 'final']).optional(),
+    sections: z
+      .object({ executiveSummary: z.string().trim().min(1).max(12000) })
+      .strict()
+      .optional(),
+    expectedVersion: z.number().int().positive(),
+  })
+  .refine(
+    (value) => value.title !== undefined || value.status !== undefined || value.sections !== undefined,
+    { message: 'At least one report field must be updated' },
+  )
 const reportLimiter = rateLimit({
   windowMs: 60_000,
   limit: 6,
@@ -43,13 +48,111 @@ const reportLimiter = rateLimit({
 
 router.use(authenticate)
 
+router.post(
+  '/organisations/:organisationId/assessments/:assessmentId/reports/refresh',
+  asyncHandler(async (request, response) => {
+    const auth = (request as AuthenticatedRequest).auth
+    response.json(
+      await refreshWorkingPack(
+        uuidSchema.parse(request.params.organisationId),
+        uuidSchema.parse(request.params.assessmentId),
+        auth.user.id,
+      ),
+    )
+  }),
+)
+
+router.post(
+  '/organisations/:organisationId/reports/:reportId/export',
+  rateLimit({ windowMs: 60_000, limit: 30, standardHeaders: 'draft-8', legacyHeaders: false }),
+  asyncHandler(async (request, response) => {
+    const organisationId = uuidSchema.parse(request.params.organisationId)
+    const reportId = uuidSchema.parse(request.params.reportId)
+    const auth = (request as AuthenticatedRequest).auth
+    await requireOrganisationRole(organisationId, auth.user.id, [
+      'owner',
+      'admin',
+      'consultant',
+      'participant',
+      'viewer',
+    ])
+    const input = exportSchema.parse(request.body)
+    const { format } = input
+    const record = (
+      await pool.query(
+        `SELECT report.*,organisation.name AS client, ${freshReport} AS fresh
+      FROM report_snapshots report JOIN organisations organisation ON organisation.id=report.organisation_id
+      JOIN assessments assessment ON assessment.id=report.assessment_id AND assessment.organisation_id=$2
+      WHERE report.id=$1 AND report.organisation_id=$2`,
+        [reportId, organisationId],
+      )
+    ).rows[0]
+    if (!record) throw new AppError(404, 'report_not_found', 'Report not found')
+    if (record.version !== input.expectedVersion)
+      throw new AppError(409, 'version_conflict', 'Refresh this report before exporting.')
+    const context = record.sections.reportContext
+    if (
+      !context?.valueRanges ||
+      !context.evidenceAppendix ||
+      !context.roadmapSummary ||
+      !context.solutionDetail ||
+      !record.sections.decisionPack
+    ) {
+      throw new AppError(
+        409,
+        'report_missing_context',
+        'Generate a current report to export this older snapshot.',
+      )
+    }
+    const pack: ExportPack = {
+      title: record.title,
+      client: input.client ?? context.baseline.name ?? record.client,
+      accent: input.accent.slice(1),
+      id: record.id,
+      sections: record.sections,
+      context,
+      status: [
+        record.status.toUpperCase(),
+        !record.fresh && 'STALE',
+        record.sections.reviewNarrative && 'REVIEW TEXT',
+      ]
+        .filter(Boolean)
+        .join(' · '),
+      version: record.version,
+      date: record.updated_at.toISOString().slice(0, 10),
+    }
+    const buffer = await buildPackExport(pack, input)
+    await pool.query(
+      `INSERT INTO audit_events(organisation_id,actor_user_id,action,entity_type,entity_id,metadata)
+      VALUES ($1,$2,'report.exported','report',$3,$4::jsonb)`,
+      [
+        organisationId,
+        auth.user.id,
+        reportId,
+        JSON.stringify({
+          format, version: record.version, status: pack.status,
+          ...(input.format === 'zip' && { formats: input.formats }),
+        }),
+      ],
+    )
+    response
+      .set('Cache-Control', 'private, no-store')
+      .attachment(exportFileName(format, pack))
+      .send(buffer)
+  }),
+)
+
 router.get(
   '/organisations/:organisationId/reports',
   asyncHandler(async (request, response) => {
     const organisationId = uuidSchema.parse(request.params.organisationId)
     const auth = (request as AuthenticatedRequest).auth
     await requireOrganisationRole(organisationId, auth.user.id, [
-      'owner', 'admin', 'consultant', 'participant', 'viewer',
+      'owner',
+      'admin',
+      'consultant',
+      'participant',
+      'viewer',
     ])
     const reports = await pool.query(
       `SELECT
@@ -62,18 +165,17 @@ router.get(
          report.updated_at AS "updatedAt",
          organisation.profile_version AS "currentProfileVersion",
          GREATEST(assessment.updated_at, organisation.updated_at) AS "currentSourceUpdatedAt",
-         (report.source_version = assessment.version
-           AND report.profile_version = organisation.profile_version
-           AND report.source_updated_at >= GREATEST(assessment.updated_at, organisation.updated_at) - INTERVAL '1 millisecond') AS "isFresh",
+         ${freshReport} AS "isFresh",
          COALESCE(author.display_name, 'Former member') AS "generatedBy"
        FROM report_snapshots report
        JOIN assessments assessment ON assessment.id = report.assessment_id
        JOIN organisations organisation ON organisation.id = report.organisation_id
        LEFT JOIN users author ON author.id = report.generated_by
        WHERE report.organisation_id = $1
-       ORDER BY report.created_at DESC
+         AND ($2::uuid IS NULL OR report.assessment_id=$2)
+       ORDER BY report.updated_at DESC, report.id
        LIMIT 100`,
-      [organisationId],
+      [organisationId, uuidSchema.optional().parse(request.query.assessmentId) ?? null],
     )
     response.json({ reports: reports.rows })
   }),
@@ -86,13 +188,8 @@ router.post(
     const organisationId = uuidSchema.parse(request.params.organisationId)
     const input = generateSchema.parse(request.body)
     const auth = (request as AuthenticatedRequest).auth
-    await requireOrganisationRole(organisationId, auth.user.id, [
-      'owner', 'admin', 'consultant',
-    ])
-    await requireAssessment(
-      organisationId,
-      input.assessmentId,
-    )
+    await requireOrganisationRole(organisationId, auth.user.id, ['owner', 'admin', 'consultant'])
+    await requireAssessment(organisationId, input.assessmentId)
     const job = await createReportJob({
       organisationId,
       assessmentId: input.assessmentId,
@@ -112,7 +209,11 @@ router.get(
     const assessmentId = uuidSchema.parse(request.params.assessmentId)
     const auth = (request as AuthenticatedRequest).auth
     await requireOrganisationRole(organisationId, auth.user.id, [
-      'owner', 'admin', 'consultant', 'participant', 'viewer',
+      'owner',
+      'admin',
+      'consultant',
+      'participant',
+      'viewer',
     ])
     await requireAssessment(organisationId, assessmentId)
     response.json({ jobs: await listReportJobs(organisationId, assessmentId) })
@@ -126,9 +227,7 @@ router.post(
     const assessmentId = uuidSchema.parse(request.params.assessmentId)
     const runId = uuidSchema.parse(request.params.runId)
     const auth = (request as AuthenticatedRequest).auth
-    await requireOrganisationRole(organisationId, auth.user.id, [
-      'owner', 'admin', 'consultant',
-    ])
+    await requireOrganisationRole(organisationId, auth.user.id, ['owner', 'admin', 'consultant'])
     await requireAssessment(organisationId, assessmentId)
     const job = await cancelReportJob(runId, organisationId, assessmentId)
     if (!job) {
@@ -151,16 +250,9 @@ router.post(
     const assessmentId = uuidSchema.parse(request.params.assessmentId)
     const runId = uuidSchema.parse(request.params.runId)
     const auth = (request as AuthenticatedRequest).auth
-    await requireOrganisationRole(organisationId, auth.user.id, [
-      'owner', 'admin', 'consultant',
-    ])
+    await requireOrganisationRole(organisationId, auth.user.id, ['owner', 'admin', 'consultant'])
     await requireAssessment(organisationId, assessmentId)
-    const job = await retryReportJob(
-      runId,
-      organisationId,
-      assessmentId,
-      auth.user.id,
-    )
+    const job = await retryReportJob(runId, organisationId, assessmentId, auth.user.id)
     if (!job) {
       throw new AppError(404, 'report_job_not_found', 'Report job not found')
     }
@@ -181,62 +273,24 @@ router.patch(
     const reportId = uuidSchema.parse(request.params.reportId)
     const input = updateSchema.parse(request.body)
     const auth = (request as AuthenticatedRequest).auth
-    await requireOrganisationRole(organisationId, auth.user.id, [
-      'owner', 'admin', 'consultant',
-    ])
-    const freshness = await pool.query<{
-      source_version: number
-      profile_version: number
-      source_updated_at: Date
-      assessment_version: number
-      assessment_updated_at: Date
-      organisation_updated_at: Date
-      current_profile_version: number
-    }>(
-      `SELECT report.source_version, report.profile_version, report.source_updated_at,
-              assessment.version AS assessment_version, assessment.updated_at AS assessment_updated_at,
-              organisation.updated_at AS organisation_updated_at,
-              organisation.profile_version AS current_profile_version
-       FROM report_snapshots report
-       JOIN assessments assessment ON assessment.id = report.assessment_id
-       JOIN organisations organisation ON organisation.id = report.organisation_id
-       WHERE report.id = $1 AND report.organisation_id = $2`,
-      [reportId, organisationId],
-    )
-    if (!freshness.rowCount) {
-      throw new AppError(404, 'report_not_found', 'Report not found')
-    }
-    if (
-      input.status === 'final'
-      && (
-        freshness.rows[0].source_version !== freshness.rows[0].assessment_version
-        || freshness.rows[0].profile_version !== freshness.rows[0].current_profile_version
-        ||         freshness.rows[0].source_updated_at.getTime() < (
-          Math.max(
-            freshness.rows[0].assessment_updated_at.getTime(),
-            freshness.rows[0].organisation_updated_at.getTime(),
-          ) - 1
-        )
-      )
-    ) {
-      throw new AppError(
-        409,
-        'report_stale',
-        'Generate a new report before marking this snapshot final; the assessment or organisation profile has changed.',
-      )
-    }
+    await requireOrganisationRole(organisationId, auth.user.id, ['owner', 'admin', 'consultant'])
     const updated = await pool.query(
-      `UPDATE report_snapshots
-       SET title = COALESCE($1, title),
-           status = COALESCE($2, status),
-           sections = CASE WHEN $3::text IS NOT NULL THEN $3::jsonb ELSE sections END,
-           version = version + 1, updated_at = now()
-       WHERE id = $4 AND organisation_id = $5 AND version = $6
+      `UPDATE report_snapshots report
+       SET title = COALESCE($1, report.title),
+           status = COALESCE($2, report.status),
+           sections = CASE WHEN $3::text IS NOT NULL THEN report.sections || $3::jsonb
+             || '{"narrativeEdited":true,"reviewNarrative":false}'::jsonb ELSE report.sections END,
+           version = report.version + 1, updated_at = clock_timestamp()
+       FROM assessments assessment JOIN organisations organisation ON organisation.id=assessment.organisation_id
+       WHERE report.id = $4 AND report.organisation_id = $5 AND report.version = $6
+         AND report.assessment_id=assessment.id AND report.status='draft'
+         AND ($2::text IS DISTINCT FROM 'final' OR (${freshReport}
+           AND (report.sections->>'reviewNarrative' IS DISTINCT FROM 'true' OR $3::text IS NOT NULL)))
        RETURNING
-         id, assessment_id AS "assessmentId", title, status, sections,
-         source_version AS "sourceVersion", profile_version AS "profileVersion",
-         source_updated_at AS "sourceUpdatedAt", model, version,
-         created_at AS "createdAt", updated_at AS "updatedAt"`,
+         report.id, report.assessment_id AS "assessmentId", report.title, report.status, report.sections,
+         report.source_version AS "sourceVersion", report.profile_version AS "profileVersion",
+         report.source_updated_at AS "sourceUpdatedAt", report.model, report.version,
+         report.created_at AS "createdAt", report.updated_at AS "updatedAt"`,
       [
         input.title ?? null,
         input.status ?? null,
@@ -247,6 +301,26 @@ router.patch(
       ],
     )
     if (!updated.rowCount) {
+      const current = (
+        await pool.query(
+          `SELECT report.status, report.sections->>'reviewNarrative' AS review,
+        ${freshReport} AS fresh FROM report_snapshots report
+        JOIN assessments assessment ON report.assessment_id=assessment.id
+        JOIN organisations organisation ON organisation.id=report.organisation_id
+        WHERE report.id=$1 AND report.organisation_id=$2`,
+          [reportId, organisationId],
+        )
+      ).rows[0]
+      if (!current) throw new AppError(404, 'report_not_found', 'Report not found')
+      if (current.status === 'final') throw new AppError(409, 'report_final', 'Final reports are locked.')
+      if (!current.fresh)
+        throw new AppError(409, 'report_stale', 'Refresh the evidence before marking this report final.')
+      if (current.review === 'true' && input.status === 'final')
+        throw new AppError(
+          409,
+          'review_narrative',
+          'Review and save the retained narrative before finalising.',
+        )
       throw new AppError(
         409,
         'version_conflict',

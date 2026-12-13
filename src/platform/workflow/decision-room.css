@@ -1,0 +1,48 @@
+.decision-room-page .decision-more {
+  min-width: 0;
+  margin: 12px 0;
+  padding: 0 16px;
+  border: 1px solid #d2e0e3;
+  background: #fff;
+  overflow-wrap: anywhere;
+}
+.decision-room-page .decision-more > summary {
+  padding: 14px 0;
+  cursor: pointer;
+  color: #18496c;
+  font-size: 15px;
+  font-weight: 650;
+}
+.decision-room-page .decision-more[open] { padding-bottom: 12px; }
+.decision-room-page .decision-actions .decision-room-list { max-height: none; }
+.decision-room-page .decision-actions .decision-room-list button { padding-block: 12px; }
+.decision-room-page .decision-target { padding: 14px 18px; margin-block: 16px; }
+.decision-selected-case {
+  display: grid;
+  grid-template-columns: minmax(0, 1.1fr) minmax(0, 1fr);
+  gap: 16px;
+  align-items: start;
+}
+.decision-selected-case, .decision-room-page #financial-review { scroll-margin-top: 100px; }
+.decision-selected-case:focus-visible, .decision-room-page #financial-review:focus-visible {
+  outline: 3px solid #177369;
+  outline-offset: 4px;
+}
+.decision-selected-case > .workflow-case-drawer,
+.decision-selected-case > .decision-room-governance {
+  position: static;
+  margin: 0;
+  min-width: 0;
+  overflow-wrap: anywhere;
+  box-shadow: none;
+}
+.decision-selected-case .workflow-case-grid { grid-template-columns: repeat(auto-fit, minmax(min(140px, 100%), 1fr)); }
+.decision-selected-case .workflow-case-actions { flex-wrap: wrap; }
+@media (max-width: 1150px) {
+  .decision-selected-case { grid-template-columns: minmax(0, 1fr); }
+}
+
+.decision-selected-case .workflow-case-grid > span {display:grid;grid-template-columns:auto minmax(0,1fr);gap:6px;align-content:start;align-items:baseline}
+.decision-selected-case .workflow-case-grid > span small {grid-column:1/-1;line-height:1.4}
+.decision-selected-case .decision-room-governance > :is(.production-sheet-note,.decision-governance-actions,.decision-history){margin:10px 15px}
+.production-sheet-note[role=status]{display:flex;gap:6px 12px;align-items:center;flex-wrap:wrap}

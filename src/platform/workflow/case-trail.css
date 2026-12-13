@@ -1,0 +1,153 @@
+.lat-trail,
+.lat-appendix {
+  --trace-ink: #123549;
+  --trace-line: #cad9de;
+  color: var(--trace-ink);
+  font-size: 14px;
+  line-height: 1.55;
+  min-width: 0;
+  overflow-wrap: anywhere;
+}
+.lat-trail {
+  padding-block: 18px;
+  border-bottom: 1px solid var(--trace-line);
+}
+.lat-trail h3 {
+  margin: 0 0 10px;
+  font-size: 17px;
+}
+.lat-trail h4 {
+  font-size: 15px;
+  margin: 0 0 8px;
+}
+.lat-trace-steps {
+  display: grid;
+  grid-template-columns: repeat(auto-fit, minmax(min(118px, 100%), 1fr));
+  gap: 5px;
+}
+.lat-trace-steps button {
+  display: grid;
+  gap: 4px;
+  align-content: start;
+  padding: 10px;
+  border: 0;
+  border-top: 3px solid #a7c2c6;
+  border-radius: 0 0 4px 4px;
+  background: #eef4f6;
+  text-align: left;
+  color: #14364a;
+  font-size: 13px;
+  font-weight: 650;
+}
+.lat-trace-steps button:hover {
+  background: #ddebed;
+}
+.lat-trace-steps button[aria-pressed='true'] {
+  background: #104e51;
+  border-top-color: #20867b;
+  color: white;
+}
+.lat-trace-steps small {
+  font-size: 12px;
+  color: inherit;
+  font-weight: 450;
+}
+.lat-trace-body {
+  display: none;
+  padding: 14px;
+  background: #f8fbfa;
+  border: 1px solid var(--trace-line);
+  margin-top: 8px;
+}
+.lat-trace-body.is-open {
+  display: block;
+}
+.lat-trace-body p,
+.lat-record p,
+.lat-history p {
+  margin: 5px 0;
+  color: #233e4c;
+  line-height: inherit;
+  white-space: pre-line;
+}
+.lat-trace-meta,
+.lat-references {
+  display: flex;
+  flex-wrap: wrap;
+  gap: 4px 12px;
+  align-items: baseline;
+  font-size: 13px;
+}
+.lat-trace-meta strong {
+  color: #0b6158;
+  font:
+    700 13px ui-monospace,
+    monospace;
+}
+.lat-record {
+  border-top: 1px solid var(--trace-line);
+  padding-block: 12px;
+  margin-top: 10px;
+}
+.lat-record:target,
+.lat-trail:target {
+  outline: 2px solid #10736a;
+  outline-offset: 4px;
+}
+.lat-trail,
+.lat-record {
+  scroll-margin-top: 100px;
+}
+.lat-trail a,
+.lat-record a {
+  color: #095d57;
+  text-decoration: underline;
+  text-underline-offset: 3px;
+}
+.lat-record blockquote {
+  margin: 10px 0;
+  padding: 10px 14px;
+  border-left: 3px solid #187268;
+  background: #eaf4f0;
+  color: #203748;
+  white-space: pre-wrap;
+}
+.lat-history {
+  margin: 0;
+  padding-inline-start: 18px;
+}
+.lat-history li {
+  padding-block: 6px;
+}
+@media print {
+  .lat-trace-body {
+    display: block;
+    padding: 6px 0;
+    border: none;
+    background: transparent;
+  }
+  .lat-interactive,
+  .lat-trace-steps,
+  .lat-record a {
+    display: none;
+  }
+  .lat-record,
+  .lat-trace-body,
+  .lat-history li {
+    break-inside: avoid;
+  }
+  .lat-record:target,
+  .lat-trail:target {
+    outline: none;
+  }
+  .lat-trail h3,
+  .lat-trail h4 {
+    break-after: avoid;
+  }
+}
+
+.evidence-review { margin: .4rem 0 .9rem; padding: .55rem .8rem; background: #f5f8fb; border-radius: .5rem; color: #183445; }
+.evidence-review summary { cursor: pointer; font-weight: 650; color: #075e69; }
+.evidence-review label { display:grid; gap:.35rem; margin:.65rem 0; }
+.evidence-review :is(textarea,select) { max-width:100%; font:inherit; color:inherit; border:1px solid #95acba; border-radius:.4rem; padding:.5rem; }
+.evidence-review-actions { display:flex; flex-wrap:wrap; gap:.5rem; }

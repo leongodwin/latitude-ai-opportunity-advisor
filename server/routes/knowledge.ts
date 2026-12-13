@@ -18,7 +18,7 @@ const itemSchema = z.object({
   name: z.string().trim().min(2).max(160),
   description: z.string().trim().max(2000).default(''),
   metadata: z.record(z.string(), z.unknown()).default({}),
-  sortOrder: z.number().int().min(-10000).max(10000).default(0),
+  sortOrder: z.number().int().min(-10000).max(10000).optional(),
 })
 
 const updateItemSchema = itemSchema.partial().extend({
@@ -182,7 +182,7 @@ router.get(
                AND scoped.knowledge_item_id = knowledge_items.id
            )
          )
-       ORDER BY sort_order, name`,
+       ORDER BY sort_order, CASE WHEN kind <> 'activity' THEN name END, created_at, id`,
       [organisationId, assessmentId ?? null],
     )
     response.json({ items: result.rows })
@@ -200,6 +200,18 @@ router.post(
     await validateHierarchy(organisationId, input.parentId, input.kind)
 
     const result = await withTransaction(async (client) => {
+      let sortOrder = input.sortOrder
+      if (input.kind === 'activity' && sortOrder === undefined) {
+        // Serialise with process pack writes before reading the last position.
+        await client.query('SELECT id FROM knowledge_items WHERE organisation_id=$1 AND id=$2 FOR UPDATE',
+          [organisationId, input.parentId])
+        const next = await client.query<{ position: number }>(
+          `SELECT COALESCE(MAX(sort_order), 0) + 1 AS position FROM knowledge_items
+           WHERE organisation_id=$1 AND parent_id=$2 AND kind='activity' AND status='active'`,
+          [organisationId, input.parentId],
+        )
+        sortOrder = next.rows[0].position
+      }
       const created = await client.query(
         `INSERT INTO knowledge_items
           (organisation_id, parent_id, kind, name, description, metadata,
@@ -216,7 +228,7 @@ router.post(
           input.name,
           input.description,
           JSON.stringify(input.metadata),
-          input.sortOrder,
+          sortOrder ?? 0,
           auth.user.id,
         ],
       )
@@ -356,10 +368,10 @@ router.post(
         )
       }
 
-      const existingActivities = await client.query<{ id: string; name: string }>(
-        `SELECT id, name FROM knowledge_items
+      const existingActivities = await client.query<{ id: string; name: string; sortOrder: number }>(
+        `SELECT id, name, sort_order AS "sortOrder" FROM knowledge_items
          WHERE organisation_id = $1 AND parent_id = $2 AND kind = 'activity'
-           AND status = 'active'`,
+           AND status = 'active' ORDER BY sort_order, created_at, id`,
         [organisationId, process.id],
       )
       const plan = planStarterPackActivities(input.activities, existingActivities.rows)
@@ -368,14 +380,15 @@ router.post(
       for (const activity of plan.toCreate) {
         const createdActivity = await client.query(
           `INSERT INTO knowledge_items
-            (organisation_id, parent_id, kind, name, description, created_by, updated_by)
-           VALUES ($1, $2, 'activity', $3, $4, $5, $5)
+            (organisation_id, parent_id, kind, name, description, sort_order, created_by, updated_by)
+           VALUES ($1, $2, 'activity', $3, $4, $5, $6, $6)
            RETURNING ${knowledgeItemSelect}`,
           [
             organisationId,
             process.id,
             activity.name,
             activity.description ?? '',
+            activity.sortOrder,
             auth.user.id,
           ],
         )

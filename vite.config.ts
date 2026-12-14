@@ -1,11 +1,36 @@
-import { defineConfig } from 'vite'
+import { defineConfig, type Plugin } from 'vite'
 import react from '@vitejs/plugin-react'
 
+function applicationServer(): Plugin {
+  let closeApplication: (() => Promise<void>) | undefined
+  return {
+    name: 'latitude-application-server',
+    apply: 'serve',
+    async configureServer(viteServer) {
+      if (process.env.LATITUDE_API_PROXY_TARGET) return
+      process.env.PORT = '3001'
+      const application = await viteServer.ssrLoadModule('/server/index.ts')
+      closeApplication = application.closeApplication
+      try {
+        await application.startApplication()
+      } catch (error) {
+        await closeApplication?.()
+        closeApplication = undefined
+        throw error
+      }
+    },
+    async closeBundle() {
+      await closeApplication?.()
+      closeApplication = undefined
+    },
+  }
+}
+
 export default defineConfig({
-  plugins: [react()],
+  plugins: [react(), applicationServer()],
   server: {
     // PDF/Office render checks can hold exclusive file locks on Windows.
-    watch: { ignored: ['**/.tmp/**'] },
+    watch: { ignored: ['**/.tmp/**', '**/pgdata-latitude*/**'] },
     fs: { deny: ['.env', '.env.*', '*.{crt,pem}', '**/.git/**', '**/.tmp/**'] },
     proxy: {
       '/api': process.env.LATITUDE_API_PROXY_TARGET ?? 'http://127.0.0.1:3001',

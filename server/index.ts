@@ -1,4 +1,5 @@
 import { createServer } from 'node:http'
+import { basename } from 'node:path'
 import { createApp } from './app'
 import { config } from './config'
 import { pool, recreatePoolWithConnectionString } from './db'
@@ -22,38 +23,46 @@ const refreshTimer = setInterval(async () => {
 }, 30_000)
 refreshTimer.unref()
 
-async function bootstrap() {
+export async function startApplication() {
   if (config.databaseUrl === 'embedded-pglite') {
     const embeddedUrl = await startEmbeddedPostgres()
     recreatePoolWithConnectionString(embeddedUrl)
   }
   await runMigrations({ closePool: false })
 
-  server.listen(config.port, '0.0.0.0', () => {
-    console.log(`Latitude API listening on port ${config.port}`)
-    reclaimExpiredReportJobs().catch((err) => {
-      console.error('Failed to reclaim expired report jobs on startup', err)
+  await new Promise<void>((resolve, reject) => {
+    server.once('error', reject)
+    server.listen(config.port, '0.0.0.0', () => {
+      server.removeListener('error', reject)
+      console.log(`Latitude API listening on port ${config.port}`)
+      resolve()
     })
   })
-}
-
-void bootstrap().catch((error) => {
-  console.error('Server bootstrap failed', error)
-  process.exit(1)
-})
-
-async function shutdown(signal: string) {
-  clearInterval(refreshTimer)
-  console.log(`${signal} received; closing server`)
-  server.close(async (error) => {
-    await pool.end()
-    await closeEmbeddedPostgres()
-    if (error) {
-      console.error('Server shutdown failed', error)
-      process.exitCode = 1
-    }
+  reclaimExpiredReportJobs().catch((err) => {
+    console.error('Failed to reclaim expired report jobs on startup', err)
   })
 }
 
-process.once('SIGINT', () => void shutdown('SIGINT'))
-process.once('SIGTERM', () => void shutdown('SIGTERM'))
+if (['index.ts', 'index.js'].includes(basename(process.argv[1] ?? ''))) {
+  void startApplication().catch((error) => {
+    console.error('Server bootstrap failed', error)
+    process.exit(1)
+  })
+}
+
+export async function closeApplication() {
+  clearInterval(refreshTimer)
+  if (server.listening) {
+    await new Promise<void>((resolve, reject) => {
+      server.close((error) => error ? reject(error) : resolve())
+      server.closeIdleConnections()
+    })
+  }
+  await pool.end()
+  await closeEmbeddedPostgres()
+}
+
+if (['index.ts', 'index.js'].includes(basename(process.argv[1] ?? ''))) {
+  process.once('SIGINT', () => void closeApplication())
+  process.once('SIGTERM', () => void closeApplication())
+}

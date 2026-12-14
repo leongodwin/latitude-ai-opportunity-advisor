@@ -8,7 +8,8 @@ import { closeEmbeddedPostgres, startEmbeddedPostgres } from './lib/pglite-serve
 import { reclaimExpiredReportJobs } from './services/report-jobs'
 import { refreshWatchedPacks } from './services/working-pack'
 
-const server = createServer(createApp())
+const application = createApp()
+const server = createServer(application)
 let refreshing = false
 const refreshTimer = setInterval(async () => {
   if (refreshing) return
@@ -23,24 +24,27 @@ const refreshTimer = setInterval(async () => {
 }, 30_000)
 refreshTimer.unref()
 
-export async function startApplication() {
+export async function startApplication(options: { listen?: boolean } = {}) {
   if (config.databaseUrl === 'embedded-pglite') {
     const embeddedUrl = await startEmbeddedPostgres()
     recreatePoolWithConnectionString(embeddedUrl)
   }
   await runMigrations({ closePool: false })
 
-  await new Promise<void>((resolve, reject) => {
-    server.once('error', reject)
-    server.listen(config.port, '0.0.0.0', () => {
-      server.removeListener('error', reject)
-      console.log(`Latitude API listening on port ${config.port}`)
-      resolve()
+  if (options.listen !== false) {
+    await new Promise<void>((resolve, reject) => {
+      server.once('error', reject)
+      server.listen(config.port, '0.0.0.0', () => {
+        server.removeListener('error', reject)
+        console.log(`Latitude API listening on port ${config.port}`)
+        resolve()
+      })
     })
-  })
+  }
   reclaimExpiredReportJobs().catch((err) => {
     console.error('Failed to reclaim expired report jobs on startup', err)
   })
+  return application
 }
 
 if (['index.ts', 'index.js'].includes(basename(process.argv[1] ?? ''))) {

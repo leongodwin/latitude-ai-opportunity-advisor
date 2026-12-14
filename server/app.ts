@@ -7,6 +7,7 @@ import pinoHttp from 'pino-http'
 import { config } from './config'
 import { pool } from './db'
 import { errorHandler, asyncHandler, requireTrustedOrigin } from './lib/http'
+import { assistantRouter } from './routes/assistant'
 import { assessmentRouter } from './routes/assessments'
 import { advisorRouter } from './routes/advisor'
 import { acceleratorRouter } from './routes/accelerators'
@@ -74,6 +75,7 @@ export function createApp() {
   app.use('/api', organisationRouter)
   app.use('/api', inboxRouter)
   app.use('/api', interviewsRouter)
+  app.use('/api', assistantRouter)
   app.use('/api', acceleratorRouter)
   app.use('/api', assessmentRouter)
   app.use('/api', knowledgeRouter)

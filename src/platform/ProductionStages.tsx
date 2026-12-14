@@ -1,3 +1,4 @@
+import { ChartLab, type PlanningRecord } from './ChartLab'
 import { useWorkspaceReads } from '../hooks/useWorkspaceReads'
 import { findFinancialDisputes } from '../../server/lib/financial-disputes'
 import { useCallback, useEffect, useMemo, useRef, useState } from 'react'
@@ -69,6 +70,7 @@ interface ProductionStageProps {
 }
 
 interface StageData {
+  chartPlan?: PlanningRecord
   discovery: DiscoveryItem[]
   knowledge: KnowledgeItem[]
   opportunities: ProductionOpportunity[]
@@ -123,17 +125,19 @@ function useStageData(organisationId: string, assessmentId: string, stage: 'proc
         `/api/organisations/${organisationId}/knowledge?assessmentId=${encodeURIComponent(assessmentId)}`,
       ) : { items: [] },
       load<{ opportunities: ProductionOpportunity[] }>(`${path}/opportunities`),
-      stage !== 'roadmap' ? load<{ validations: ValidationRecord[] }>(`${path}/validations`) : { validations: [] },
+      load<{ validations: ValidationRecord[] }>(`${path}/validations`),
+      stage === 'value' || stage === 'roadmap' ? load<PlanningRecord>(`${path}/chart-plan`) : undefined,
       stage === 'roadmap' ? load<{ initiatives: RoadmapInitiativeRecord[] }>(`${path}/roadmap`) : { initiatives: [] },
       load<{ artifacts: StageData['artifacts'] }>(`${path}/source-artifacts`),
     ])
-      .then(([discovery, knowledge, opportunities, validations, roadmap, artifacts]) => {
+      .then(([discovery, knowledge, opportunities, validations, chartPlan, roadmap, artifacts]) => {
         if (!cancelled) {
           setData({
             discovery: discovery.items,
             knowledge: knowledge.items,
             opportunities: opportunities.opportunities,
             validations: validations.validations,
+            chartPlan,
             initiatives: roadmap.initiatives,
             artifacts: artifacts.artifacts,
           })
@@ -2225,6 +2229,9 @@ export function ProductionValueStage(props: ProductionStageProps) {
           Funding deferred · {item.title}. The saved scenario remains available for comparison and is excluded from the portfolio.
         </p>)}
         {warnings.map(issue=><p key={issue} className="production-sheet-note">{issue}</p>)}
+        {data?.chartPlan && opportunities.length > 0 && <ChartLab stage="value" data={data} saved={data.chartPlan}
+          path={pathFor(props.organisationId,props.assessment.id)} canEdit={!!props.canEdit} refresh={refresh}
+          selectedId={selected?.id} onSelect={setSelectedId}/>}
         {opportunities.length>0 && <details className="live-charts">
           <summary>Explore payback, adoption and cash flow for saved cases</summary>
           <InvestmentOutlook items={opportunities} disputes={findFinancialDisputes(opportunities,data?.validations ?? [],data?.artifacts ?? [])}/>
@@ -2317,6 +2324,10 @@ export function ProductionRoadmapStage(props: ProductionStageProps) {
           }).finally(() => setComposing(false))
         }}><Sparkles size={14} /> {composing ? 'Drafting...' : `Draft ${approvedWithoutRoadmap.length || ''} delivery companions`}</button><button className="primary-button" onClick={() => setCreating((value) => !value)}><Plus size={15} /> Add initiative</button></div>}</section>
         {saveError && <div className="workbench-error" role="alert"><CircleAlert size={14} /> {saveError}</div>}
+        {data?.chartPlan && (opportunities.length > 0 || initiatives.length > 0) && <ChartLab stage="roadmap"
+          data={{...data, initiatives: initiatives.map(row => ({ ...row, ownerName: members.find(m=>m.id===row.ownerUserId)?.displayName }))}} saved={data.chartPlan}
+          path={pathFor(props.organisationId,props.assessment.id)} canEdit={!!props.canEdit} refresh={refresh}
+          onSelect={id => props.onNavigate('value', id)}/>}
         <ProgrammeBuilder targetId={props.targetField==='roadmap' ? target?.id : undefined} sources={data?.artifacts.filter(a=>a.status==='active') ?? []} path={pathFor(props.organisationId,props.assessment.id)} initiatives={initiatives} opportunities={opportunities}
           ownerNames={Object.fromEntries(members.map(m=>[m.id,m.displayName]))} editable={!!props.canEdit} onChanged={refresh}/>
         <div className="workflow-delivery-grid">

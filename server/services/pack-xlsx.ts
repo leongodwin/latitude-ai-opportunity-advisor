@@ -13,6 +13,11 @@ import {
 } from '../lib/opportunity-value'
 import { confirmedEvidence, evidenceConfidence, excludedFromInvestment, investmentCurrency, investmentSeries } from '../lib/investment-charts'
 import { measureComparison } from '../lib/programme'
+import { readinessColours, radarColours } from '../lib/maturity-charts'
+import { confidenceColour, dependencyColour, exhibitPages, exportExhibits } from './pack-exhibits'
+import { capacityColour } from '../lib/capacity-chart'
+import { compositionColours } from '../lib/composition-chart'
+import { addWorkbookCharts, type ChartSheet } from './pack-excel-charts'
 
 const navy = '10283B'
 const green = '107050'
@@ -827,14 +832,103 @@ export async function buildPackWorkbook(pack: ExportPack): Promise<Buffer> {
     ['Evidence', 'Case assumptions and linked sources'],
     ['Register', 'Questions, responses and source references'],
   ]
+  const chartSheets: ChartSheet[] = []
+  const charts = new Set(exhibitPages(exportExhibits(pack.context)).map(page=>page.chart))
+  for (const chart of charts) {
+    const { kind, columns, rows } = chart
+    if (kind === 'readiness' && chart.readinessSources?.length) {
+      const estimates = sheet('Ratings', 'Readiness estimates and supporting passages', [28, 24, 14, 19, 40, 65])
+      links.push(['Ratings', 'Source for each readiness estimate'])
+      note(estimates, 5, 'These are planning estimates. Explicit ratings were stated in evidence. Inferred ratings interpret descriptions on the 1–5 scale.')
+      write(estimates, 7, ['Function', 'Capability', 'Rating', 'Basis', 'Source', 'Passage'], true)
+      let row = 8
+      for (const item of chart.readinessSources) {
+        row = wrappedRows(estimates, row, [item.functionName, item.dimension, String(item.score) + '/5',
+          item.basis, item.reference || 'Unspecified', item.quote || 'No quoted passage'])
+      }
+    }
+    const currency = chart.currency ?? ''
+    const base = {readiness:'Readiness',radar:'Maturity',effort:'Effort'+currency,confidence:'Confidence'+currency,
+      tornado:'Sensitivity'+currency,adoption:'Adoption'+currency,
+      dependencies:'Dependencies',capacity:'Capacity',realisation:'Realisation'+currency,composition:'Benefits'+currency}[kind]
+    let name = base
+    for(let suffix=2;book.getWorksheet(name);suffix++) name=base+suffix
+    const widths = {effort:[36,16,21,20,20,28],radar:[30,25,25,25],readiness:[34,...Array(6).fill(18)],
+      tornado:[29,22,22,22,22,22],confidence:[30,16,17,17,17,48],adoption:[30,30,45],
+      dependencies:[10,34,16,14,16,18,15,14],capacity:[28,14,16,16,14,19,43],realisation:[13,18,18,18,18,18,49],
+      composition:[26,17,17,17,17,17,44]}[kind]
+    const title = chart.title + (currency ? ' · '+currency : '')
+    const grid = sheet(name,title, widths)
+    grid.mergeCells(2,2,2,1+columns.length)
+    grid.getCell('B2').alignment = {wrapText:true,vertical:'middle'}
+    grid.getRow(2).height = Math.min(400,26*Math.ceil(title.length/65))
+    chartSheets.push({name,chart,sheet:grid.id})
+    links.push([name,title + ' at export'])
+    banner(grid,5,2,columns.length+1,chart.note)
+    if (kind === 'effort') banner(grid,6,2,columns.length+1,'X is person-days and Y is annual value. Only cases with known coordinates and positive investment have a bubble.')
+    if (kind === 'composition') banner(grid,6,2,columns.length+1,'The stacked chart shows forecast components. Column D shows the separate value of released capacity.')
+    write(grid,7,columns,true)
+    rows.forEach((row,i)=>{
+      write(grid,8+i,row)
+      if (kind === 'effort') grid.getCell(8+i,6).font = font(confidenceColour(row[4]),true)
+      if (kind === 'confidence') grid.getCell(8+i,3).font = font(confidenceColour(row[1]),true)
+      if (kind === 'composition') {
+        compositionColours.forEach((colour,j)=>{
+          const cell = grid.getCell(8+i,3+j)
+          cell.numFmt = amount
+          cell.font = font(colour.slice(1),true)
+          if(j===1) cell.fill = fill('E1E9F7')
+        })
+      }
+      if (kind === 'capacity') {
+        for (const col of [4,5,6,7]) grid.getCell(8+i,col).fill = fill(capacityColour(String(row[5])))
+        grid.getCell(8+i,6).numFmt = percentage
+        grid.getCell(8+i,7).font = font(navy,true)
+      }
+      if (kind === 'dependencies') {
+        const colour = dependencyColour(row[4],row[5])
+        for (const col of [2,6,7]) grid.getCell(8+i,col).font = font(colour,true)
+        grid.getCell(8+i,2).fill = fill(colour)
+        grid.getCell(8+i,2).font = font('FFFFFF',true)
+      }
+      if (kind === 'realisation') {
+        for (const col of [3,4,5,6,7]) grid.getCell(8+i,col).numFmt=amount
+        grid.getCell(8+i,6).font = font('5063A4',true)
+        if (row[5]!=null) grid.getCell(8+i,7).fill = fill('E8DAE9')
+      }
+      if (kind === 'adoption') {
+        grid.getCell(8+i,2).numFmt = '0.00%'
+        if (row[2]) for(const col of [2,3,4]) grid.getCell(8+i,col).fill = fill('D9F2EA')
+      }
+      if (kind === 'tornado') for(const col of [3,4]) {
+        const cell = grid.getCell(8+i,col)
+        cell.numFmt = amount
+        cell.font = font(Number(cell.value)<0?'A42E51':green,true)
+      }
+      if (kind === 'readiness' || kind === 'radar') row.slice(1).forEach((value,j)=>{
+        const cell = grid.getCell(8+i,3+j)
+        cell.alignment = {horizontal:'center',vertical:'middle'}
+        cell.font = font(kind==='radar'?radarColours[j]:navy,true,12)
+        if (kind==='readiness') cell.fill = fill(typeof value==='number' ? readinessColours[value-1] : 'EFF3F5')
+      })
+    })
+    if (kind === 'readiness') grid.addConditionalFormatting({
+      ref:'C8:H'+(7+rows.length),
+      rules:readinessColours.map((colour,index)=>({
+        type:'expression',priority:index+1,formulae:['C8='+(index+1)],style:{fill:fill(colour)},
+      })),
+    })
+  }
   for (const [i, [name, caption]] of links.entries()) {
     const r = firstNote + 5 + i
     const cell = summary.getCell('B' + r)
     cell.value = { formula: `HYPERLINK("#${name}!B7","${name}")`, result: name }
     cell.font = { ...font(green, true), underline: true }
+    summary.mergeCells(r,3,r,9)
     summary.getCell('C' + r).value = caption
     summary.getCell('C' + r).font = font()
-    summary.getRow(r).height = 20
+    summary.getCell('C'+r).alignment={wrapText:true,vertical:'middle'}
+    summary.getRow(r).height = Math.min(400,20*Math.ceil(caption.length/90))
   }
   for (const [grid, ref, formula] of [
     [summary, 'I10:I' + (9 + currencies.length), 'I10<>"Inputs present"'],
@@ -853,5 +947,5 @@ export async function buildPackWorkbook(pack: ExportPack): Promise<Buffer> {
         ],
       })
   }
-  return Buffer.from(await book.xlsx.writeBuffer())
+  return addWorkbookCharts(Buffer.from(await book.xlsx.writeBuffer()),chartSheets)
 }

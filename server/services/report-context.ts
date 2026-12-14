@@ -1,3 +1,13 @@
+import { compositionCharts } from '../lib/composition-chart'
+import { capacityCharts } from '../lib/capacity-chart'
+import { dependencyCharts } from '../lib/dependency-chart'
+import { realisationCharts } from '../lib/realisation-chart'
+import { adoptionCharts } from '../lib/adoption-chart'
+import { sensitivityCharts } from '../lib/sensitivity-chart'
+import { confidenceCharts } from '../lib/confidence-chart'
+import type { ChartPlan, ChartInput, ChartExhibit } from '../lib/chart-contract'
+import { effortCharts } from '../lib/effort-chart'
+import { maturityCharts } from '../lib/maturity-charts'
 type OrganisationProfileRow = {
   id?: string
   name?: string | null
@@ -21,6 +31,9 @@ type OrganisationProfileRow = {
 }
 
 type OpportunityContextRow = {
+  functionName?: string | null
+  annualHoursSaved?: number | string | null
+  readinessScore?: number | string | null
   updatedAt?: string | Date | null
   activities?:string[]
   systems?:string[]
@@ -185,12 +198,13 @@ export function describeFinancialDispute(dispute: FinancialDispute) {
   const differences = dispute.changes.map(change => {
     const previous = formatDisputeValue(change.saved, change.unit)
     const proposed = change.proposed == null ? 'needs clarification' : formatDisputeValue(change.proposed, change.unit)
-    return `${change.label} was ${previous}, proposed ${proposed}`
+    return `${change.label} · saved model ${previous}, alternative evidence ${proposed}`
   })
   return differences.join('. ') + '.'
 }
 
 export function buildReportContext(input: {
+  chartPlan?: ChartPlan
   originalProblem?: string | null
   intendedDecision?: string | null
   scopeExclusions?: string[] | null
@@ -605,7 +619,38 @@ export function buildReportContext(input: {
     return rank[a.severity] - rank[b.severity] || compare(a.title, b.title)
   })
 
+  const chartInput: ChartInput = {
+    plan: input.chartPlan ?? {},
+    initiatives: input.roadmap,
+    sources: [...sources.values()].filter(item => !item.status || item.status === 'active'),
+    profile: {
+      aiMaturity: numberOrNull(profile?.aiMaturity),
+      dataMaturity: numberOrNull(profile?.dataMaturity),
+      automationMaturity: numberOrNull(profile?.automationMaturity),
+      governanceMaturity: numberOrNull(profile?.governanceMaturity),
+      maturityNotes: profile?.maturityNotes ?? '',
+    },
+    opportunities: opportunities.map((item, index) => ({
+      ...item, id: item.id ?? `unlinked-${index}`, functionName: item.functionName ?? '',
+      annualValue: numberOrNull(item.annualValue), annualHoursSaved: numberOrNull(item.annualHoursSaved),
+      annualValueLow: numberOrNull(item.annualValueLow), annualValueBase: numberOrNull(item.annualValueBase),
+      annualValueHigh: numberOrNull(item.annualValueHigh), readinessScore: numberOrNull(item.readinessScore),
+      investmentRequired: numberOrNull(item.investmentRequired),
+      investmentRequiredLow: numberOrNull(item.investmentRequiredLow),
+      investmentRequiredBase: numberOrNull(item.investmentRequiredBase),
+      investmentRequiredHigh: numberOrNull(item.investmentRequiredHigh),
+      valueDriverInputs: item.valueDriverInputs && typeof item.valueDriverInputs === 'object'
+        ? item.valueDriverInputs as Record<string, unknown> : {},
+    })),
+    validations,
+  }
+  const chartExhibits: ChartExhibit[] = [
+    ...effortCharts(chartInput), ...compositionCharts(chartInput), ...maturityCharts(chartInput),
+    ...confidenceCharts(chartInput), ...sensitivityCharts(chartInput), ...adoptionCharts(chartInput),
+    ...dependencyCharts(chartInput), ...realisationCharts(chartInput), ...capacityCharts(chartInput),
+  ]
   return {
+    ...(chartExhibits.length ? { chartExhibits } : {}),
     originalProblem: input.originalProblem?.trim() ?? '',
     intendedDecision: input.intendedDecision?.trim() ?? '',
     scopeExclusions: unique(list(input.scopeExclusions).map(text => text.trim())),

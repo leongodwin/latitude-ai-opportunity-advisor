@@ -92,6 +92,13 @@ test('PowerPoint retains source links, dates, signed cash flow, native chart dat
   const parts = unzipSync(file)
   for (const name of Object.keys(parts).filter((name) => /\.xml$/.test(name)))
     new SaxesParser().write(strFromU8(parts[name])).close()
+  const presentation = strFromU8(parts['ppt/presentation.xml'])
+  assert.match(presentation, /<p:notesMasterIdLst>.*<p:sldIdLst>/s)
+  const line = Object.keys(parts).filter(path=>/^ppt\/charts\/chart\d+\.xml$/.test(path))
+    .map(path=>strFromU8(parts[path])).join('').match(/<c:lineChart>[\s\S]*?<\/c:lineChart>/)?.[0] ?? ''
+  assert.match(line, /<c:lineChart><c:grouping val="standard"/)
+  assert.doesNotMatch(line, /invertIfNegative/)
+  assert.equal(line.match(/<c:axId /g)?.length,2)
   const slides = Object.keys(parts)
     .filter((name) => /^ppt\/slides\/slide\d+\.xml$/.test(name))
     .map((key) => strFromU8(parts[key]))
@@ -115,6 +122,108 @@ test('PowerPoint retains source links, dates, signed cash flow, native chart dat
   assert.match(workbookXml, /-12000/)
   assert.match(workbookXml, /Source\s+Finance investment review/)
   assert.match(workbookXml, /Report report-1/)
+})
+
+const slideXml = (files: ReturnType<typeof unzipSync>) => Object.entries(files)
+  .filter(([path]) => /^ppt\/slides\/slide\d+\.xml$/.test(path))
+  .map(([, file]) => strFromU8(file))
+
+// PptxGenJS keeps its chart counter between presentations in the same process.
+const chartXml = (files: ReturnType<typeof unzipSync>) => Object.entries(files)
+  .filter(([path]) => /^ppt\/charts\/chart\d+\.xml$/.test(path))
+  .map(([, file]) => strFromU8(file))
+
+test('board briefing keeps editable visuals, action owners and working evidence links in seven slides', async () => {
+  const pack = sample()
+  const item = pack.context.evidenceAppendix[0]
+  pack.context.evidenceAppendix = [
+    ...Array.from({ length: 9 }, () => ({ ...item, opportunityId: null })),
+    { ...item, response: 'Over 400 each week. '.repeat(55) + 'Final supporting detail.' },
+  ]
+  pack.context.recordedActions = [
+    { kind: 'task', text: 'Check invoice sample', owner: 'Finance manager', dueDate: '2027-01-25', status: 'open' },
+  ]
+  pack.context.chartExhibits = [{
+    kind: 'capacity', title: 'Delivery capacity', note: '', columns: [],
+    rows: [['Analysts', '2027-01', 15, 10, 1.5, 'Over capacity', 'Invoice pilot']],
+  }]
+  const files = unzipSync(await buildPackSlides(pack, 'board'))
+  for (const [path, data] of Object.entries(files)) {
+    if (/\.(xml|rels)$/.test(path)) new SaxesParser({ xmlns: true }).write(strFromU8(data)).close()
+  }
+  const slides = slideXml(files)
+  assert.equal(slides.length, 7)
+  for (const slide of slides) assert.match(slide, /Draft, stale/)
+  assert.match(slides[0], /BOARD BRIEFING/)
+  assert.match(slides[1], /Decision path.*Power Automate.*hlinkClick.*E010/s)
+  assert.match(slides[2], /<a:tbl>.*GBP.*12,000.*-3,000.*13.5 months.*Provisional/s)
+  assert.match(slides[3], /Cumulative cash flow in GBP.*Monthly cumulative net cash/s)
+  assert.match(chartXml(files)[0], /<c:lineChart><c:grouping val="standard"/)
+  const sheet = Object.keys(files).find(path => path.endsWith('.xlsx'))!
+  assert.match(strFromU8(unzipSync(files[sheet])['xl/worksheets/sheet1.xml']), /Source\s+Finance investment review/)
+  assert.match(slides[4], /Test owner.*Target milestone.*Over capacity.*Analysts in 2027-01/s)
+  assert.match(slides[5], /0 of 10 confirmed.*E010.*Finance manager/s)
+  assert.match(strFromU8(files['ppt/slides/_rels/slide2.xml.rels']), /slide6\.xml/)
+  assert.match(strFromU8(files['ppt/notesSlides/notesSlide6.xml']), /Final supporting detail/)
+  assert.match(slides[6], /Check invoice sample.*Finance manager.*2027-01-25.*No measured pilot outcomes.*Detailed appendices/s)
+  const full = slideXml(unzipSync(await buildPackSlides(pack, 'full')))
+  assert.ok(full.length > slides.length)
+  assert.match(full.join(''), /DETAILED APPENDICES.*Evidence register.*E010/s)
+})
+
+test('board shows currencies separately, keeps incomplete groups unknown and excludes rejected cases', async () => {
+  const pack = sample()
+  const row = pack.context.valueRanges[0]
+  pack.context.valueRanges.push(
+    { ...row, id: 'case-2', currency: 'USD' },
+    { ...row, id: 'case-3', currency: 'JPY', status: 'rejected' },
+    { ...row, id: 'case-4', valueDriverInputs: {} },
+  )
+  const parts = unzipSync(await buildPackSlides(pack, 'board'))
+  const slides = slideXml(parts)
+  assert.match(slides[2], /3 of 4 cases.*USD.*-3,000.*GBP.*24,000.*Unknown.*Incomplete/s)
+  assert.doesNotMatch(slides[2], /JPY|36,000|48,000/)
+  assert.match(slides[3], /Cumulative cash flow in USD/)
+  assert.equal(chartXml(parts).length, 1)
+  for (const item of pack.context.valueRanges) {
+    item.valueDriverInputs = { ...item.valueDriverInputs, benefitPool: 'Invoice time' }
+  }
+  const blocked = unzipSync(await buildPackSlides(pack, 'board'))
+  assert.match(slideXml(blocked)[2], /uses different currencies/)
+  assert.equal(chartXml(blocked).length, 0)
+})
+
+test('board suppresses a held forecast and approval asks while retaining recorded pilot observations', async () => {
+  const pack = sample()
+  pack.context.governanceDecisions = [{
+    id: 'hold', opportunityId: null, decision: 'defer', rationale: 'Recheck assumptions',
+    createdAt: '2026-12-12', decidedByName: 'Sponsor',
+  }]
+  pack.context.recordedActions = [{ kind: 'ask', text: 'Approve now', owner: 'Sponsor', dueDate: '', status: 'open' }]
+  pack.context.pilots = [{
+    id: 'pilot-1', version: 1, title: 'Invoice pilot', status: 'active',
+    measuredOutcomes: [{ measure: 'Handling time', baseline: '40', target: '5', observed: '18', unit: 'minutes', observedOn: '2026-12-11' }],
+  }]
+  const files = unzipSync(await buildPackSlides(pack, 'board'))
+  const text = slideXml(files).join('')
+  assert.match(text, /Funding deferred.*Sponsor.*Recheck assumptions.*On hold.*Reported outcome.*18.*minutes.*2026-12-11/s)
+  assert.doesNotMatch(text, /Approve now|Cumulative cash flow|13.5 months/)
+  assert.equal(chartXml(files).length, 0)
+})
+
+test('board keeps a missing evidence request actionable without inventing financial or delivery data', async () => {
+  const ctx = buildReportContext({
+    opportunities: [], validations: [], numericClaims: [], staleDependencies: [], roadmap: [],
+    originalProblem: 'Expense claims wait for a supervisor.',
+  })
+  const files = unzipSync(await buildPackSlides({
+    ...sample(), context: ctx as ExportPack['context'], sections: buildDeterministicAdvisorReport(ctx),
+  }, 'board'))
+  const slides = slideXml(files)
+  assert.equal(slides.length, 5)
+  assert.match(slides.join(''), /Expense claims wait.*No investment cases.*Evidence still needed.*No open actions/s)
+  assert.doesNotMatch(slides.join(''), /Target milestone|hlinkClick|NaN|undefined/)
+  assert.equal(chartXml(files).length, 0)
 })
 
 test('blocks incomplete forecasts and keeps full long evidence in slide notes', async () => {
@@ -219,4 +328,21 @@ test('deferred cases lead with the recorded decision and retain the disputed mod
   }))
   assert.ok(Object.entries(fallback).some(([path, data]) => /^ppt\/slides\/slide\d+\.xml$/.test(path)
     && /Reconcile the .* with Finance.*To confirm.*To confirm.*proposed/s.test(strFromU8(data))))
+})
+
+test('the board prioritises active source passages and labels unassigned proposals and reported benefits', async () => {
+  const pack = sample()
+  const first = pack.context.evidenceAppendix[0]
+  pack.context.evidenceAppendix = [
+    ...Array.from({ length: 7 }, () => ({ ...first, opportunityId: null, response: 'Starter task' })),
+    { ...first, sourceArtifactId: 'source', response: '00:00:01.000 --> 00:00:17.000\n<v Reviewer>Use the invoice sample.' },
+  ]
+  pack.context.chartExhibits = [{ kind: 'realisation', title: 'Benefits', currency: 'GBP', note: '',
+    columns: [], rows: [['2026 Q4', 200, 4, 1000, 796, 850, 'Ledger']] }]
+  const slides = slideXml(unzipSync(await buildPackSlides(pack, 'board')))
+  assert.match(slides[5], /Use the invoice sample.*Starter task/s)
+  assert.doesNotMatch(slides[5], /00:00:01|&lt;v Reviewer/)
+  assert.match(slides[6], /To assign.*proposed.*Reported benefit.*2026 Q4.*GBP 850/s)
+  pack.context.recordedActions = [{ kind: 'task', text: 'Already checked', owner: '', status: 'done', dueDate: '' }]
+  assert.match(slideXml(unzipSync(await buildPackSlides(pack, 'board')))[6], /No open actions/)
 })

@@ -1,3 +1,5 @@
+import { businessFunction } from './chart-queries'
+import type { ChartPlan } from '../lib/chart-contract'
 import { randomUUID } from 'node:crypto'
 import type { PoolClient } from 'pg'
 import { pool, withTransaction } from '../db'
@@ -49,13 +51,14 @@ export async function loadReportEvidence(organisationId: string, assessmentId: s
       id: string
       name: string
       version: number
+      chartPlan: ChartPlan | null
       originalProblem: string
       intendedDecision: string
       scopeExclusions: string[]
       reportRevision: string
       updatedAt: string
     }>(
-      `SELECT id, name, version, launch_config->>'brief' AS "originalProblem", launch_config->>'intendedDecision' AS "intendedDecision",
+      `SELECT id, name, version, launch_config#>'{chartPlan,plan}' AS "chartPlan", launch_config->>'brief' AS "originalProblem", launch_config->>'intendedDecision' AS "intendedDecision",
         launch_config->'scopeExclusions' AS "scopeExclusions", report_revision AS "reportRevision", updated_at AS "updatedAt"
        FROM assessments
        WHERE id = $1 AND organisation_id = $2`,
@@ -103,7 +106,7 @@ export async function loadReportEvidence(organisationId: string, assessmentId: s
       [assessmentId],
     ),
     await db.query(
-      `SELECT id, updated_at AS "updatedAt", discovery_item_id AS "discoveryItemId",
+      `SELECT id, ${businessFunction('assessment_opportunities')}, updated_at AS "updatedAt", discovery_item_id AS "discoveryItemId",
                 process_knowledge_id AS "processKnowledgeId",
                 ARRAY(SELECT k.name FROM knowledge_items k
                   JOIN assessment_knowledge_items ak ON ak.knowledge_item_id=k.id AND ak.assessment_id=$2
@@ -267,6 +270,7 @@ export async function loadReportEvidence(organisationId: string, assessmentId: s
     [organisationId,assessmentId],
   )
   const reportContext = buildReportContext({
+    chartPlan: assessment.rows[0].chartPlan ?? {},
     originalProblem: assessment.rows[0].originalProblem,
     intendedDecision: assessment.rows[0].intendedDecision,
     scopeExclusions: assessment.rows[0].scopeExclusions,

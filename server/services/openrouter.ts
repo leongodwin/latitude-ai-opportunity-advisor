@@ -427,6 +427,7 @@ export async function requestStructured<T>(
   evidence: unknown,
   systemPrompt: string,
   parse: (content: string) => T,
+  interactive = false,
 ): Promise<{ result: T; model: string; attempts: ModelAttempt[] }> {
   if (!config.openRouter) {
     throw new AppError(
@@ -444,7 +445,7 @@ export async function requestStructured<T>(
   ]
   const failures: string[] = []
   const attempts: ModelAttempt[] = []
-  const deadline = Date.now() + config.openRouter.totalTimeoutMs
+  const deadline = Date.now() + Math.min(config.openRouter.totalTimeoutMs, interactive ? 12000 : Infinity)
 
   for (const model of models) {
     const remaining = deadline - Date.now()
@@ -464,6 +465,7 @@ export async function requestStructured<T>(
         },
         body: JSON.stringify({
           model,
+          ...(interactive ? { max_tokens: 540, reasoning: { effort: 'low', exclude: true } } : {}),
           temperature: 0.2,
           response_format: { type: 'json_object' },
           messages: [
@@ -477,7 +479,8 @@ export async function requestStructured<T>(
             },
           ],
         }),
-        signal: AbortSignal.timeout(Math.min(config.openRouter.timeoutMs, remaining)),
+        signal: AbortSignal.timeout(Math.min(config.openRouter.timeoutMs, remaining,
+          interactive && model === models[0] && models.length > 1 ? 8000 : remaining)),
       })
     } catch (error) {
       const message = error instanceof Error ? error.message : 'network error'

@@ -69,7 +69,7 @@ function buildDecisionPack(context: ReportContext) {
   const recommendation = completeEnoughToApprove
     ? 'approve' as const
     : range.length > 0 && !portfolioHeld ? 'validate' as const : 'defer' as const
-  const disputed = activeDisputes[0] ?? disputes[0]
+  const disputed = activeDisputes[0] ?? (!range.length ? disputes[0] : undefined)
   const disputeAction = disputed
     ? `Reconcile ${disputed.changes.map(change => change.label.toLowerCase()).join(' and ')} for ${disputed.title} with the source owner. Recalculate the forecast before funding.`
     : ''
@@ -90,7 +90,7 @@ function buildDecisionPack(context: ReportContext) {
     disputed ? disputeSummary(disputed) : '',
     lossReview,
     approvalReview,
-    range.length ? deferredSummary : '',
+
   ].filter(Boolean)
   const rationale = recommendation === 'approve'
     ? 'The evidence and recorded approvals support the active cases. Confirm the funding limits and pilot measures.'
@@ -100,7 +100,7 @@ function buildDecisionPack(context: ReportContext) {
       : metrics.opportunitiesTotal
         ? 'All recorded opportunities are excluded from investment.'
         : 'Agree the business problem and record evidence before requesting investment.'
-  const priorityAction = disputeAction || lossReview || approvalReview || (deferred.length
+  const priorityAction = disputeAction || lossReview || approvalReview || (!range.length && deferred.length
     ? 'Agree what evidence would justify reopening the deferred case and who will provide it.'
     : portfolioHeld ? 'Maintain the recorded funding decision until leadership requests another review.' : '')
   const disputedIds = new Set(disputes.map(dispute => dispute.opportunityId))
@@ -199,7 +199,7 @@ function buildDecisionPack(context: ReportContext) {
         'Confirm the Microsoft solution hypothesis, prerequisites and licensing.',
         'Agree the first roadmap sequence and the dependency to clear.',
       ]
-    : deferred.length || portfolioHeld ? [primaryAsk]
+    : (!range.length && deferred.length) || portfolioHeld ? [primaryAsk]
     : metrics.opportunitiesTotal ? ['Retain the excluded cases for reference.'] : [
       'Defer a portfolio decision until at least one use case is promoted and evidenced.',
       'Nominate a process owner to provide the first source-backed validation.',
@@ -218,6 +218,7 @@ function buildDecisionPack(context: ReportContext) {
   return {
     recommendation,
     rationale: truncate([
+      ...(range.length && !portfolioHeld && deferred.length ? ['Active funding request · ' + range.map(item => item.title).join(', ') + '.'] : []),
       ...reviewReasons,
       ...(recommendation === 'approve' || !reviewReasons.length ? [rationale] : []),
       ...(intended ? [`The original decision was “${intended}”.`] : []),

@@ -119,6 +119,7 @@ export type ProductionPriorityBand =
   | 'do_not_pursue'
 
 export interface ProductionOpportunity {
+  functionName?: string
   latestDecision?: 'defer' | 'approve' | 'validate' | 'reject' | null
   id: string
   discoveryItemId: string
@@ -658,6 +659,7 @@ export interface CurrencyFinancialSummary {
 }
 
 export interface ReportContext {
+  chartExhibits?: import('../../server/lib/chart-contract').ChartExhibit[]
   recordedActions?: Array<{kind:'task'|'ask';text:string;owner:string;dueDate:string;status:string}>
   originalProblem?: string
   intendedDecision?: string

@@ -1,0 +1,36 @@
+.dependency-chart .network-scroll {
+  max-height: 540px;
+  overflow: auto;
+}
+.dependency-chart .network {
+  min-width: 610px;
+  position: relative;
+  display: grid;
+  grid-auto-rows: 78px;
+}
+.dependency-chart .network svg { position: absolute; inset: 0 auto auto 0; }
+.dependency-chart .network button {
+  display: grid;
+  align-items: center;
+  grid-template-columns: 30px minmax(0, 1fr) 130px 100px;
+  gap: 10px;
+  align-self: center;
+  padding: 8px;
+  min-height: 68px;
+  font: inherit;
+  font-size: 13px;
+  text-align: left;
+  border: 1px solid #ccdcdf;
+  border-left: 4px solid;
+  background: white;
+  border-radius: 8px;
+  color: #132f42;
+}
+.dependency-chart .network button:is(:hover,[aria-pressed=true]) { background: #eaf4f6; box-shadow: inset 0 0 0 1px #43767d; }
+.dependency-chart .network button:focus-visible { outline: 2px solid #102e42; outline-offset: -3px; }
+.dependency-chart .network :is(small,strong) { display: block; white-space: nowrap; overflow: hidden; text-overflow: ellipsis; }
+.dependency-chart .network small { color: #465e68; font-size: 12px; }
+.dependency-chart .network-id { text-align: center; border-radius: 50%; color: white; line-height: 30px; font-weight: 650; }
+.dependency-chart .lat-chart-detail { overflow-wrap: anywhere; }
+.dependency-chart .lat-chart-detail button { border: 0; text-decoration: underline; color: #14594e; background: transparent; font: inherit; }
+.dependency-chart .dependency-gaps { color: #952446; }

@@ -13,6 +13,7 @@ export interface DraftQuote {
 }
 export interface AssessmentDraft {
   area: string
+  classification?: { area: string; basis: string }
   role: string
   process: string
   activities: string[]
@@ -24,8 +25,40 @@ export interface AssessmentDraft {
   currency: string
 }
 
+// A bid may be written for a customer or received from a vendor. Checking
+// cover for one customer is a different job from drafting contract terms.
+const offers = /\b(?:proposals?|tenders?|bids?|quotations?|quotes?|RFQs?)\b/i
+const buying = /\b(?:suppliers?|vendors?|procurement|purchasing|buyers?|sourcing)\b/i
+const comparing = /\b(?:compar(?:e|ing|es|ison)|evaluat(?:e|ing|es|ion)|shortlist(?:ing|s)?|score|rank)\b/i
+const selling = /\b(?:sales|bid manager|business development|outbound|customer proposals?|respond(?:s|ing)? to (?:\w+ ){0,3}tenders?|(?:to|for) (?:our |a |the )?(?:clients?|customers?|prospects?))\b/i
+const contracts = /\b(?:contracts?|legal review|agreements?)\b/i
+const requests = /\b(?:tickets?|service desk|helpdesk|customer enquiries|support requests?)\b/i
+const warranties = /\b(?:warranty|warranties)\b/i
+const entitlement = /\b(?:eligibility|eligible|claims?|cover(?:age|ed)?)\b/i
+const legalWork = /\b(?:legal (?:team|department|review[s]?)|counsel|solicitors?|lawyers?|draft(?:ing|s)?|negotiat(?:e|ing|ion|es)|redlin(?:e|ing|es)|liability|indemnity)\b/i
+
+type Pattern = [RegExp, string, string, string, string, string, string]
+const supplier: Pattern = [
+  offers,
+  'Operations',
+  'Purchasing lead',
+  'Supplier comparison',
+  'Review supplier quotations',
+  'Collect quotations|Compare terms|Confirm selection',
+  'Which selection criteria require a purchasing decision?',
+]
+const warranty: Pattern = [
+  warranties,
+  'Customer service',
+  'Service manager',
+  'Warranty eligibility',
+  'Check warranty eligibility',
+  'Receive enquiry|Check warranty terms|Escalate disputed cover',
+  'Which claims need a specialist to verify disputed terms?',
+]
+
 // Patterns are proposed operating hypotheses. Supporting passages remain verbatim.
-const patterns: [RegExp, string, string, string, string, string, string][] = [
+const patterns: Pattern[] = [
   [
     /\b(invoice[s]?|accounts payable|purchase order[s]?)\b/i,
     'Finance',
@@ -54,7 +87,7 @@ const patterns: [RegExp, string, string, string, string, string, string][] = [
     'How long does reconciliation take?',
   ],
   [
-    /\b(tickets?|service desk|helpdesk|customer enquiries|support requests?)\b/i,
+    requests,
     'Customer service',
     'Service manager',
     'Request handling',
@@ -62,8 +95,9 @@ const patterns: [RegExp, string, string, string, string, string, string][] = [
     'Receive requests|Triage|Resolve or escalate',
     'Which requests require escalation?',
   ],
+  supplier,
   [
-    /\b(proposals?|tenders?|bids?|quotations?)\b/i,
+    offers,
     'Sales',
     'Bid manager',
     'Proposal creation',
@@ -89,8 +123,9 @@ const patterns: [RegExp, string, string, string, string, string, string][] = [
     'Gather demand|Check capacity|Approve schedule',
     'How frequently does the plan need to change?',
   ],
+  warranty,
   [
-    /\b(contracts?|legal review|agreements?)\b/i,
+    contracts,
     'Legal',
     'Contract owner',
     'Contract review',
@@ -100,45 +135,101 @@ const patterns: [RegExp, string, string, string, string, string, string][] = [
   ],
 ]
 
+// Work on each passage independently. A reference to another team's queue
+// does not make its volumes and costs evidence for that team's case too.
+function classify(text: string, sourceTitle = '') {
+  const purchase = offers.test(text) && !selling.test(text) && (
+    buying.test(text) || comparing.test(text) || buying.test(sourceTitle)
+  )
+  const work = text.replace(/\b(?:share[sd]?|sharing)\b[^.!?\n]{0,60}\b(?:queue|pool|baseline|workload)\b[^.!?\n]*/gi, '')
+  const eligibility = warranties.test(work) && entitlement.test(work) && !legalWork.test(work)
+  return patterns.filter(rule => {
+    const [pattern] = rule
+    if (!pattern.test(text)) return false
+    if (pattern === offers) {
+      if (purchase) return rule === supplier
+      // A quotation from an interview is not evidence of a sales process.
+      return rule !== supplier && (selling.test(text) || /\b(?:proposals?|tenders?|bids?|quotations?)\b/i.test(text))
+    }
+    if (rule === warranty) return eligibility
+    if (pattern === requests || pattern === contracts) return !eligibility
+    return true
+  })
+}
+
+function labels(rule: Pattern, quotes: DraftQuote[]) {
+  const [, defaultArea, role, process, defaultTitle, steps, question] = rule
+  const evidence = quotes.map(q => q.quote).join('\n')
+  const procurement = rule === supplier && /\b(?:procurement|purchasing)\b/i.test(evidence)
+    && !/\boperations\b/i.test(evidence)
+  const area = procurement ? 'Procurement' : defaultArea
+  const us = rule === warranty && /\b(?:US|USA|U\.S\.?A?|United States)\b/.test(evidence)
+  const title = us ? 'Check US warranty eligibility' : defaultTitle
+  const basis = rule === supplier
+    ? 'The evidence describes buying or comparing offers from suppliers.'
+    : rule === warranty
+      ? 'Checking cover for individual claims is a customer service task.'
+      : undefined
+  return {
+    area, role, process, title, activities: steps.split('|'), question,
+    ...(basis ? { classification: { area, basis } } : {}),
+  }
+}
+
+// Used only for newly generated proposals, never on reviewed edits or apply.
+export function refineDraftClassification(item: AssessmentDraft): AssessmentDraft {
+  if (!/^(?:Sales|Legal)$/i.test(item.area)) return item
+  const expected = /^sales$/i.test(item.area) ? supplier : warranty
+  const rules = new Set(item.quotes.flatMap(q => classify(q.quote)))
+  if (rules.size !== 1 || !rules.has(expected)) return item
+  const corrected = labels(expected, item.quotes)
+  return { ...item, ...corrected, outcome: corrected.title }
+}
+
+function problemSummary(quote: string) {
+  return quote.replace(/^\s*(?:\d+\n)?[\d:.]+\s+-->\s+[\d:.]+\s*/, '')
+    .replace(/<v [^>]+>|<\/v>/gi, '').trim() || quote
+}
+
 export function draftFromSources(sources: IntakeSource[], goal: string, exclusions: string[]) {
   const drafts: AssessmentDraft[] = []
   const excluded = (text: string) =>
     exclusions.some((x) => x.trim().length > 2 && text.toLowerCase().includes(x.trim().toLowerCase()))
-  for (const [pattern, area, role, process, title, steps, question] of patterns) {
-    if (excluded([area, process, title].join(' '))) continue
-    const quotes: DraftQuote[] = []
-    for (const source of sources) {
-      const passages = source.text.split(/\n\s*\n|(?<=\.)\s*\n/)
-      for (const paragraph of passages) {
-        const index = paragraph.search(pattern)
-        if (index < 0 || /^(question|q)\s*[:—-]/i.test(paragraph.trim()) || paragraph.trim().endsWith('?'))
-          continue
+  const evidence = new Map<Pattern, DraftQuote[]>()
+  for (const source of sources) {
+    for (const paragraph of source.text.split(/\n\s*\n|(?<=\.)\s*\n/)) {
+      if (/^(question|q)\s*[:—-]/i.test(paragraph.trim()) || paragraph.trim().endsWith('?')) continue
+      for (const rule of classify(paragraph, source.title)) {
+        const quotes = evidence.get(rule) ?? []
+        if (quotes.length >= 24) continue
+        const index = paragraph.search(rule[0])
         const quote = paragraph.slice(Math.max(0, index - 200), index + 1000).trim()
         if (quote.length >= 2) quotes.push({ id: source.id, version: source.version, quote })
-        if (quotes.length >= 24) break
+        evidence.set(rule, quotes)
       }
-      if (quotes.length >= 24) break
     }
-    if (!quotes.length) continue
+  }
+  const goals = goal.split(' · ').map(text => ({ text, topics: classify(text) }))
+  for (const rule of patterns) {
+    const quotes = evidence.get(rule)
+    if (!quotes?.length) continue
+    const proposal = labels(rule, quotes)
+    if (excluded([proposal.area, proposal.process, proposal.title].join(' '))) continue
+    const outcome = goals.filter(g => !g.topics.length || g.topics.includes(rule)).map(g => g.text).join(' · ')
     const currencies = new Set(
       quotes.flatMap((q) =>
         Array.from(
-          q.quote.matchAll(/GBP|USD|EUR|CAD|AUD|£|€|\$/gi),
+          q.quote.matchAll(/(?<![a-z])(?:GBP|USD|EUR|CAD|AUD)(?![a-z])|£|€|\$/gi),
           (m) => ({ '£': 'GBP', '€': 'EUR', $: 'USD' })[m[0]] ?? m[0].toUpperCase(),
         ),
       ),
     )
     drafts.push({
-      area,
-      role,
-      process,
-      title,
-      activities: steps.split('|'),
-      question,
+      ...proposal,
       quotes,
       currency: currencies.size === 1 ? [...currencies][0] : 'GBP',
-      problem: quotes[0].quote,
-      outcome: (goal || title).slice(0, 1500),
+      problem: problemSummary(quotes[0].quote),
+      outcome: (outcome || proposal.title).slice(0, 1500),
     })
   }
   return drafts

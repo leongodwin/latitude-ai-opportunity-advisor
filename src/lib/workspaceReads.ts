@@ -26,6 +26,7 @@ export function changedReads(scope: string, path: string): string[] | 'all' {
   const [name, sub, action] = route.slice(scope.length + 1).split('/')
   const summary = ['progress', 'cockpit']
   switch (name) {
+    case 'assistant': return action === 'resolve' ? 'all' : []
     case 'inbox':
       if (sub === 'sources') return ['source-artifacts']
       if (sub === 'apply') return ['opportunities', 'discovery', 'knowledge', 'validations', ...summary]
@@ -37,7 +38,8 @@ export function changedReads(scope: string, path: string): string[] | 'all' {
     case 'source-artifacts': return ['source-artifacts', 'validations', ...summary]
     case 'validations':
     case 'validation-records': return ['validations', ...summary]
-    case 'roadmap': return ['roadmap', ...summary]
+    case 'chart-plan': return ['chart-plan']
+    case 'roadmap': return ['roadmap', 'chart-plan', ...summary]
     case 'delivery': return ['roadmap', 'pilots', ...summary]
     case 'numeric-claims': return ['numeric-claims', 'cockpit']
     case 'comments':

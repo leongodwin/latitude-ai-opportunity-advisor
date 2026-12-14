@@ -1,0 +1,16 @@
+.sensitivity-chart table { min-width: 565px; }
+.sensitivity-chart .stress-axis { text-align: center; min-width: 190px; width: 44%; }
+.sensitivity-chart div.stress-axis {
+  width: 100%;
+  display: flex;
+  background: #e9eff2;
+}
+.sensitivity-chart .stress-axis span {
+  flex: 1;
+  display: flex;
+  padding-block: 4px;
+}
+.sensitivity-chart .stress-axis i { height: 16px; background: #0c7169; }
+.sensitivity-chart .stress-axis span:first-child { justify-content: end; border-right: 1px solid #45606f; }
+.sensitivity-chart .stress-axis span:first-child i { background: #a42e51; }
+.sensitivity-chart .lat-chart-detail { overflow-wrap: anywhere; }

@@ -1,7 +1,7 @@
 import { formatDisputeValue } from '../lib/financial-disputes'
 import PDFDocument from 'pdfkit'
 import { createRequire } from 'node:module'
-import type { ExportPack } from '../lib/export-pack'
+import { suggestedTasks, type ExportPack } from '../lib/export-pack'
 import { caseReferences, evidenceReference, linkedEvidenceReference } from '../lib/evidence-trail'
 import {
   excludedFromInvestment,
@@ -14,6 +14,7 @@ import { calculateOpportunityValue } from '../lib/opportunity-value'
 import { processDiagrams } from '../lib/process-diagrams'
 import { unmarkedRationale } from '../lib/solution-options'
 import { programmeTimeline, pilotMilestones, measureComparison } from '../lib/programme'
+import { exhibitPages, exhibitWidth, exhibitHeight, exportExhibits } from './pack-exhibits'
 
 const local = createRequire(import.meta.url)
 const subsets = Object.entries(local('@fontsource/noto-sans/unicode.json') as Record<string, string>)
@@ -253,7 +254,9 @@ export async function buildPackPdf(pack: ExportPack, format: Format): Promise<Bu
   }
 
   const issues = ctx.financialDisputes ?? []
-  const decision = decisions[0]
+  const decision = decisions.find(d => !d.opportunityId) ?? decisions.find(d =>
+    !eligible.length || eligible.some(item => item.id === d.opportunityId))
+  const scoped = !decision && eligible.length > 0 && cases.length > 1
   const deferred = cases.filter(item => item.latestDecision === 'defer' || item.status === 'deferred')
   const subject = cases.find(item => item.id === decision?.opportunityId) ?? cases[0]
   const question = ctx.intendedDecision || subject?.desiredOutcome || pack.title
@@ -270,7 +273,7 @@ export async function buildPackPdf(pack: ExportPack, format: Format): Promise<Bu
     defer: 'Funding deferred', reject: 'Proposal rejected', validate: 'Further validation requested',
     approve: subject?.status === 'review' ? 'Approval needs review' : 'Approval recorded',
   } as Record<string, string>)[decision.decision] : 'Decision pending'
-  const status = cases.length > 1 ? 'Latest decision · ' + outcome : outcome
+  const status = scoped ? (proposal?.recommendation === 'approve' ? 'Consider approval' : 'Validate before committing') : cases.length > 1 ? 'Latest decision · ' + outcome : outcome
   function comparison(issue: typeof issues[number], top: number, limit = 2) {
     const values = issue.changes.slice(0, limit).map(change => [
       change.label, formatDisputeValue(change.saved, change.unit),
@@ -295,9 +298,10 @@ export async function buildPackPdf(pack: ExportPack, format: Format): Promise<Bu
     box(left, 75, width, 130, ink)
     box(left, 75, 6, 130, accent)
     clipped(pack.title, left + 18, 87, 10, width - 36, 1, '#b3d9d5', true)
-    clipped(status, left + 18, 106, 21, width - 36, 1, white, true)
+    const titleSize = Math.max(13, Math.min(21, 21 * (width - 38) / Math.max(measure(status,21,true),1)))
+    clipped(status, left + 18, 106, titleSize, width - 36, 1, white, true)
     clipped(decision ? [subject?.title || 'Assessment', owner(decision.decidedByName), date(decision.createdAt)].join(' · ')
-      : 'No leadership decision recorded', left + 18, 143, 9.5, width - 36, 1, '#b3d9d5', true)
+      : scoped ? eligible.map(item => item.title).join(' · ') : 'No leadership decision recorded', left + 18, 143, 9.5, width - 36, 1, '#b3d9d5', true)
     clipped(decision?.rationale || proposal?.rationale || section.executiveSummary || question,
       left + 18, 162, 10.5, width - 36, 2, white)
     const panel = (label: string, value: string, top: number, rows = 2) => {
@@ -308,7 +312,7 @@ export async function buildPackPdf(pack: ExportPack, format: Format): Promise<Bu
     const problem = ctx.originalProblem || subject?.description || ctx.baseline?.profileSummary || 'Problem to confirm'
     panel('Original problem', problem.split(/(?<=[.!?])\s+/).slice(0, 2).join(' '), 274)
     panel('Outside scope', boundaries || 'No exclusions recorded', 328)
-    const issue = issues.find(row => row.opportunityId === subject?.id) ?? issues[0]
+    const issue = scoped ? issues.find(row => eligible.some(c => c.id === row.opportunityId)) : issues.find(row => row.opportunityId === subject?.id) ?? issues[0]
     if (issue) {
       const paused = deferred.some(row => row.id === issue.opportunityId)
       const reference = linkedEvidenceReference(evidence, issue.validationId)
@@ -324,10 +328,16 @@ export async function buildPackPdf(pack: ExportPack, format: Format): Promise<Bu
       if (reference && format === 'pdf') doc.goTo(left, 558, width, 16, 'evidence-' + reference)
     } else {
       const base = currencies.length === 1 && !warnings.length ? investmentSeries(eligible, 'Base', 3) : null
-      const values = base ? [
-        ['Initial investment', currencies[0] + ' ' + n(-base.points[0].balance)],
-        ['First year net', currencies[0] + ' ' + n(base.annual[0].net)],
-        ['Payback', base.payback == null ? 'No payback' : n(base.payback) + ' months'],
+      // Never aggregate currencies. When the portfolio cannot be priced, show
+      // the subject of the recorded decision with its scope stated explicitly.
+      const focus = eligible.find(row => row.id && row.id === decision?.opportunityId)
+      const single = !base && !warnings.length && focus ? investmentSeries([focus], 'Base', 3) : null
+      const projection = base ?? single
+      const code = single && focus ? focus.currency : currencies[0]
+      const values = projection ? [
+        ['Initial investment', code + ' ' + n(-projection.points[0].balance)],
+        ['First year net', code + ' ' + n(projection.annual[0].net)],
+        ['Payback', projection.payback == null ? 'No payback' : n(projection.payback) + ' months'],
       ] : [['Active cases', String(eligible.length)], ['Deferred', String(deferred.length)], ['Currencies', String(currencies.length)]]
       values.forEach(([label, amount], i) => {
         const x = left + i * 171
@@ -335,14 +345,20 @@ export async function buildPackPdf(pack: ExportPack, format: Format): Promise<Bu
         text(label, x + 10, 399, 9, muted, true)
         clipped(amount, x + 10, 416, 13, 145, 1, ink, true)
       })
-      panel('Funding basis', !eligible.length ? 'No active funding request. Deferred cases are excluded from totals.'
+      panel('Funding basis', single && focus
+        ? 'Illustrative figures for '+focus.title+' only. '+eligible.length+' active cases across '+currencies.length+
+          (currencies.length === 1 ? ' currency.' : ' currencies.')+' Portfolio total withheld.'
+        : !eligible.length ? 'No active funding request. Deferred cases are excluded from totals.'
         : warnings.join(' ') || (base ? 'Base scenario · ' + eligible.filter(row => row.valueValidated).length + ' of ' +
           eligible.length + ' active cases validated. Deferred cases are excluded.' : 'Review missing inputs and separate currencies before committing funds.'), 462)
-      panel('Material uncertainty', ctx.materialRisks?.[0]?.description || section.risks?.[0] || 'No risk assessment recorded.', 519)
+      const risk = ctx.materialRisks?.[0]
+      panel('Material uncertainty', risk?.title || risk?.description || section.risks?.[0] || 'No risk assessment recorded.', 519)
     }
+    const suggested = !actions.length && !issue && eligible.length &&
+      !['defer', 'reject'].includes(decision?.decision ?? '') ? suggestedTasks(pack)[0] : undefined
     panel('Next actions', actions.slice(0, 2).map(actionText).join('\n') ||
       (issue ? 'Ask Finance to verify the disputed assumptions against the original evidence. Assign an owner and due date before reconsidering funding.'
-        : 'No open task recorded. Assign a named owner and due date at the next review.'), 592, 4)
+        : suggested ? 'Proposed · ' + suggested : 'No open task recorded. Assign a named owner and due date at the next review.'), 592, 4)
     if (format === 'summary') {
       panel('Supporting records', evidence.length + ' evidence records · ' + (ctx.roadmapSummary?.length ?? 0) +
         (ctx.roadmapSummary?.length === 1 ? ' delivery initiative' : ' delivery initiatives') + '. See the full pack for traceable sources and detailed assumptions.', 705)
@@ -504,6 +520,38 @@ export async function buildPackPdf(pack: ExportPack, format: Format): Promise<Bu
     }
   }
 
+  function exhibits(delivery=false) {
+    const pages = exhibitPages(exportExhibits(ctx).filter(chart=>{
+      const inProgramme=['dependencies','capacity','realisation'].includes(chart.kind)
+      return delivery ? inProgramme : !inProgramme && (format==='pdf' || ['radar','readiness'].includes(chart.kind))
+    }))
+    if (!pages.length) return
+    if (!delivery) start('Investment and readiness')
+    const scale = width / exhibitWidth
+    for (const { title, draw, chart } of pages) {
+      const lines = wrap(chart.note, 9, width)
+      ensure(29 + wrap(title,14,width,true).length * 20 + lines.length * 13 + exhibitHeight * scale)
+      heading(title)
+      const px = (x:number) => left + x*scale
+      const py = (v:number) => y + v*scale
+      draw({
+        box: (x,v,w,h,colour) => box(px(x),py(v),w*scale,h*scale,'#'+colour),
+        line: (x,v,x2,v2,colour,weight) => line(px(x),py(v),px(x2),py(v2),'#'+colour,weight*scale),
+        dot(x,v,r,colour,hollow) {
+          const mark = doc.circle(px(x),py(v),r*scale)
+          if (hollow) mark.lineWidth(1.2).fillAndStroke(white,'#'+colour)
+          else mark.fill('#'+colour)
+        },
+        label(value,x,v,w,size,colour='10283B',bold=false,centre=false) {
+          const offset = centre ? Math.max(0,(w*scale-measure(value,size*scale,bold))/2) : 0
+          clipped(value,px(x)+offset,py(v),size*scale,w*scale,1,'#'+colour,bold)
+        },
+      })
+      y += exhibitHeight * scale + 8
+      paragraph(chart.note,9,muted)
+    }
+  }
+
   function technical() {
     start('Solution design')
     const details = ctx.solutionDetail ?? []
@@ -606,6 +654,7 @@ export async function buildPackPdf(pack: ExportPack, format: Format): Promise<Bu
       }
       paragraph('Amber indicates outstanding issues. Single markers represent one recorded date.', 9, muted)
     }
+    exhibits(true)
     for (const row of timeline.rows) {
       const item = row.item
       heading(item.title)
@@ -749,6 +798,7 @@ export async function buildPackPdf(pack: ExportPack, format: Format): Promise<Bu
 
   if (format === 'pdf' || format === 'summary') summary()
   if (format === 'pdf') finance()
+  if (format === 'pdf' || format === 'roadmap') exhibits()
   if (format === 'technical' || format === 'pdf') technical()
   if (format === 'roadmap' || format === 'pdf') roadmap()
   if (format === 'evidence' || format === 'pdf') appendix()

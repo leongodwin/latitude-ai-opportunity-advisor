@@ -1,3 +1,6 @@
+import { currentQuarter } from '../lib/realisation-chart'
+import { businessFunction } from '../services/chart-queries'
+import { chartPlanUpdate } from '../lib/chart-validation'
 import { evidenceReference } from '../lib/evidence-trail'
 import { findFinancialDisputes, financialRevisionPatch } from '../lib/financial-disputes'
 import { latestDecisionSql, readinessOpportunitiesSql, readinessValidationsSql } from '../services/readiness-queries'
@@ -484,7 +487,7 @@ const roadmapSelect = `
   initiative.id, initiative.opportunity_id AS "opportunityId",
   initiative.owner_user_id AS "ownerUserId", initiative.title,
   initiative.description, initiative.stage, initiative.period,
-  initiative.start_date AS "startDate", initiative.target_date AS "targetDate",
+  initiative.start_date::text AS "startDate", initiative.target_date::text AS "targetDate",
   initiative.status, initiative.sequence,
   initiative.expected_value::float8 AS "expectedValue", initiative.currency,
   initiative.success_measures AS "successMeasures", initiative.risks,
@@ -1197,6 +1200,88 @@ router.get(
   }),
 )
 
+const chartPlanPath = '/organisations/:organisationId/assessments/:assessmentId/chart-plan'
+router.get(chartPlanPath, asyncHandler(async (request, response) => {
+  const organisationId = uuidSchema.parse(request.params.organisationId)
+  const assessmentId = uuidSchema.parse(request.params.assessmentId)
+  const { auth } = request as AuthenticatedRequest
+  await requireAssessmentAccess(organisationId, assessmentId, auth.user.id, readRoles)
+  const result = await pool.query(
+    `SELECT a.launch_config->'chartPlan' AS saved,
+        o.ai_maturity::float8 AS "aiMaturity", o.data_maturity::float8 AS "dataMaturity",
+        o.automation_maturity::float8 AS "automationMaturity", o.governance_maturity::float8 AS "governanceMaturity",
+        o.maturity_notes AS "maturityNotes"
+     FROM assessments a JOIN organisations o ON o.id=a.organisation_id
+     WHERE a.organisation_id=$1 AND a.id=$2`, [organisationId, assessmentId],
+  )
+  const { saved, ...profile } = result.rows[0]
+  response.json({ ...(saved ?? { version: 0, plan: {} }), profile })
+}))
+
+router.put(chartPlanPath, asyncHandler(async (request, response) => {
+  const organisationId = uuidSchema.parse(request.params.organisationId)
+  const assessmentId = uuidSchema.parse(request.params.assessmentId)
+  const { auth } = request as AuthenticatedRequest
+  await requireAssessmentAccess(organisationId, assessmentId, auth.user.id, workflowWriteRoles)
+  const { expectedVersion, plan } = chartPlanUpdate.parse(request.body)
+  const saved = { version: expectedVersion + 1, plan }
+  await withTransaction(async client => {
+    // Only changed observations need revalidation. A retired source should
+    // suppress its previous figures without blocking unrelated planning edits.
+    if (plan.realised || plan.composition) {
+      const existing = await client.query(
+        `SELECT launch_config#>'{chartPlan,plan}' AS previous FROM assessments
+         WHERE organisation_id=$1 AND id=$2`, [organisationId, assessmentId])
+      const previous = existing.rows[0]?.previous ?? {}
+      const sourceIds = new Set<string>()
+      for (const [key,record] of Object.entries(plan.realised ?? {})) {
+        if (record.sourceId === previous.realised?.[key]?.sourceId && record.benefit === previous.realised?.[key]?.benefit) continue
+        if (key.slice(4)>currentQuarter()) throw new AppError(400,'future_actual','Reported benefits require a current or past quarter.')
+        sourceIds.add(record.sourceId)
+      }
+      for (const [id, split] of Object.entries(plan.composition ?? {})) {
+        if (split.sourceId && split.sourceId !== previous.composition?.[id]?.sourceId) sourceIds.add(split.sourceId)
+      }
+      if (sourceIds.size) {
+        const valid = await client.query(
+          `SELECT id FROM source_artifacts WHERE organisation_id=$1 AND assessment_id=$2 AND status='active'
+           AND id=ANY($3::uuid[]) FOR SHARE`, [organisationId,assessmentId,[...sourceIds]])
+        if (valid.rowCount!==sourceIds.size) throw new AppError(400,'invalid_chart_source','Select active evidence for each reported benefit.')
+      }
+    }
+    const assignments = Object.keys(plan.capacity?.assignments ?? {})
+    if (assignments.length) {
+      const found = await client.query(
+        `SELECT id FROM roadmap_initiatives WHERE organisation_id=$1 AND assessment_id=$2 AND id=ANY($3::uuid[])`,
+        [organisationId, assessmentId, assignments],
+      )
+      if (found.rowCount !== assignments.length) throw new AppError(400, 'invalid_chart_work', 'Review the workstreams in this assessment.')
+    }
+    const ids = [...new Set([...Object.keys(plan.effort ?? {}), ...Object.keys(plan.composition ?? {})])]
+    if (ids.length) {
+      const found = await client.query(
+        `SELECT id FROM assessment_opportunities WHERE organisation_id=$1 AND assessment_id=$2 AND id=ANY($3::uuid[])`,
+        [organisationId, assessmentId, ids],
+      )
+      if (found.rowCount !== ids.length) throw new AppError(400, 'invalid_chart_case', 'Check the opportunities in this assessment.')
+    }
+    // An independent version protects collaborative planning edits. The existing
+    // assessment trigger also advances the report revision, including for the first save.
+    const updated = await client.query(
+      `UPDATE assessments SET launch_config=jsonb_set(launch_config,'{chartPlan}',$3::jsonb),updated_at=now()
+       WHERE organisation_id=$1 AND id=$2 AND COALESCE((launch_config#>>'{chartPlan,version}')::int,0)=$4`,
+      [organisationId, assessmentId, JSON.stringify(saved), expectedVersion],
+    )
+    if (!updated.rowCount) throw new AppError(409, 'version_conflict', 'Another reviewer saved chart inputs. Review your draft against the latest version.')
+    await client.query(
+      `INSERT INTO audit_events (organisation_id,actor_user_id,action,entity_type,entity_id,metadata)
+       VALUES ($1,$2,'assessment.chart_plan_updated','assessment',$3,$4::jsonb)`,
+      [organisationId, auth.user.id, assessmentId, JSON.stringify({ fields: Object.keys(plan), expectedVersion })],
+    )
+  })
+  response.json(saved)
+}))
+
 router.get(
   '/organisations/:organisationId/assessments/:assessmentId/opportunities',
   asyncHandler(async (request, response) => {
@@ -1210,7 +1295,7 @@ router.get(
       readRoles,
     )
     const result = await pool.query(
-      `SELECT ${opportunitySelect}, ${latestDecisionSql} AS "latestDecision"
+      `SELECT ${opportunitySelect}, ${businessFunction('opportunity')}, ${latestDecisionSql} AS "latestDecision"
        FROM assessment_opportunities opportunity
        WHERE opportunity.organisation_id = $1
          AND opportunity.assessment_id = $2
@@ -3288,6 +3373,14 @@ router.delete(
           'This roadmap initiative changed elsewhere. Refresh before deleting it.',
         )
       }
+      // A deleted workstream cannot keep a hidden assignment in the shared plan.
+      await client.query(
+        `UPDATE assessments SET launch_config=jsonb_set(
+           launch_config #- ARRAY['chartPlan','plan','capacity','assignments',$3::text],
+           '{chartPlan,version}',to_jsonb((launch_config#>>'{chartPlan,version}')::int + 1))
+         WHERE organisation_id=$1 AND id=$2 AND (launch_config#>'{chartPlan,plan,capacity,assignments}') ? $3::text`,
+        [organisationId,assessmentId,initiativeId],
+      )
       await client.query(
         `INSERT INTO audit_events
           (organisation_id, actor_user_id, action, entity_type, entity_id, metadata)

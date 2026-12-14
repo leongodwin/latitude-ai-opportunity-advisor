@@ -1,0 +1,48 @@
+.chart-lab {
+  min-width: 0;
+  display: grid;
+  gap: 12px;
+  grid-template-columns: minmax(0, 1fr);
+}
+.chart-lab .chart-controls {
+  display: flex;
+  flex-wrap: wrap;
+  align-items: center;
+  justify-content: space-between;
+  gap: 8px;
+  background: #f3faf9;
+  padding: 10px 14px;
+  border: 1px solid #aad3cf;
+  border-radius: 12px;
+}
+.chart-controls [role=alert] { color: #902846; }
+.chart-lab summary:focus-visible { outline: 2px solid #176f79; outline-offset: 3px; }
+
+.chart-lab > .live-charts { margin: 0; min-width: 0; }
+.chart-pickers { display: flex; flex-wrap: wrap; gap: 12px; }
+.chart-pickers label { min-width: 0; display: grid; flex: 2 1 280px; gap: 6px; font-weight: 600; }
+.chart-pickers label:last-child { flex: 1 1 188px; }
+.chart-pickers select {
+  min-width: 0; width: 100%; border: 1px solid #bed0d5; background: #f7fbfc; color: #153347;
+  border-radius: 6px; padding: 9px; font: inherit; font-weight: 450;
+}
+.chart-lab .investment-tests > section { margin-top: 16px; border-top: 1px solid #cfdee4; padding-top: 14px; }
+.adoption-curve { display: grid; gap: 10px; grid-template-columns: minmax(0,1fr); }
+.adoption-curve svg { display: block; width: 100%; max-width: 850px; margin-inline: auto; fill: #31495a; font-size: 14px; }
+.adoption-curve label { display: grid; grid-template-columns: auto 1fr; gap: 10px; }
+.adoption-curve label input { width: 100%; grid-column: 1 / -1; accent-color: #11685f; }
+.adoption-curve label strong { text-align: right; font-variant-numeric: tabular-nums; }
+.adoption-curve summary { cursor: pointer; color: #09655d; font-weight: 600; }
+.adoption-curve p { overflow-wrap: anywhere; }
+.curve-key { display: flex; flex-wrap: wrap; justify-content: center; gap: 8px 16px; color: #0a5969; font-weight: 600; }
+.curve-key span:first-child { color: #954b12; }
+.curve-key span:nth-child(2) { color: #5063a4; }
+
+.realisation svg { width: 100%; min-width: 610px; font-size: 13px; fill: #334d5d; }
+.forecast-legend { display:flex; flex-wrap:wrap; gap:6px 18px; }
+.realisation .lat-table-scroll { max-height: 335px; overflow:auto; }
+.realisation thead th { position: sticky; top:0; background:#eef4f7; }
+.realisation td { text-align:right; }
+.realisation .forecast-focus { background:#dbf2ef; }
+.realisation .chart-pickers { margin-top: 12px; }
+.realisation input { padding:8px; border-radius:6px; border:1px solid #b3c8cf; width:100%; min-width:0; }

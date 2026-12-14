@@ -321,13 +321,17 @@ test('assessment from linked source and interview through governance, pilot, ver
   assert.equal(names.length,2)
   assert.match(names[0], /^Latitude-summary-\w{8}-v5\.pdf$/)
   assert.match(names[1], /^Latitude-xlsx-\w{8}-v5\.xlsx$/)
-  for(const format of ['pdf','summary','technical','roadmap','evidence','pptx','xlsx']) {
+  for(const format of ['pdf','summary','technical','roadmap','evidence','pptx','appendix','xlsx']) {
     const file=await download(format).buffer(true).parse((res,done)=>{
       const chunks: Buffer[]=[]
       res.on('data',chunk=>chunks.push(Buffer.from(chunk))).on('end',()=>done(null,Buffer.concat(chunks)))
     }).expect(200)
     assert.ok(file.headers['content-disposition'].includes('-v5.'))
-    assert.equal(file.body.subarray(0,2).toString(), ['pptx','xlsx'].includes(format)?'PK':'%P')
+    assert.equal(file.body.subarray(0,2).toString(), ['pptx','appendix','xlsx'].includes(format)?'PK':'%P')
+    if (format === 'pptx' || format === 'appendix') {
+      assert.match(file.headers['content-type'], /presentationml.presentation/)
+      assert.ok(file.headers['content-disposition'].includes(format === 'pptx' ? 'Latitude-board-' : 'Latitude-appendix-'))
+    }
     assert.ok(file.body.length>1000)
   }
   assert.equal((await refreshPack()).version,5)
@@ -389,6 +393,50 @@ test('assessment from linked source and interview through governance, pilot, ver
   assert.equal(revisedCase.valueSourceMetadata.revisions[0].previousVersion,expectedVersion)
   await revise().send({financialReview,expectedVersion}).expect(409)
 
+  const charts = base + '/chart-plan'
+  await participant.put(charts).set('Origin','http://localhost:5173').send({ expectedVersion: 0, plan: {} }).expect(403)
+  const before = (await agent.get(charts).expect(200)).body
+  assert.equal(before.version, 0)
+  const savePlan = (effort: Record<string, number>) => agent.put(charts).set('Origin','http://localhost:5173')
+    .send({ expectedVersion: 0, plan: { effort } })
+  await savePlan({ [finance.id]: -2 }).expect(400)
+  await savePlan({ '144d8c4b-4493-4a59-b926-9f7c804cdcf8': 9 }).expect(400)
+  const version = async () => (await pool.query('SELECT report_revision FROM assessments WHERE id=$1',[assessmentId])).rows[0].report_revision
+  const originalRevision = await version()
+  await savePlan({ [finance.id]: 12.5 }).expect(200)
+  assert.notEqual(await version(), originalRevision)
+  await savePlan({ [finance.id]: 15 }).expect(409)
+  const after = (await agent.get(charts).expect(200)).body
+  assert.equal(after.version, 1)
+  assert.equal(after.plan.effort[finance.id], 12.5)
+  const cases = (await agent.get(base + '/opportunities').expect(200)).body.opportunities
+  assert.ok(cases.find((item: { id: string }) => item.id === finance.id).functionName)
+
+  const sendActual = (key: string, sourceId: string) => agent.put(charts).set('Origin','http://localhost:5173')
+    .send({expectedVersion:1,plan:{ ...after.plan,realised:{[key]:{benefit:100,sourceId}} }})
+  await sendActual('GBP:2999 Q1',batch.body.ids[0]).expect(400)
+  await sendActual('GBP:2024 Q1',finance.id).expect(400)
+  await sendActual('GBP:2024 Q1',batch.body.ids[0]).expect(200)
+  const splitBenefit = (data: Record<string,unknown>) => agent.put(charts).set('Origin','http://localhost:5173')
+    .send({expectedVersion:2,plan:{ ...after.plan,composition:{[finance.id]:data}}})
+  await splitBenefit({cashablePct:60,marginPct:50}).expect(400)
+  await splitBenefit({extraAvoidance:100,sourceId:finance.id}).expect(400)
+  await splitBenefit({extraAvoidance:100,sourceId:batch.body.ids[0]}).expect(200)
+  const amended = await refreshPack()
+  const packed = (await pool.query('SELECT sections FROM report_snapshots WHERE id=$1',[amended.id])).rows[0].sections.reportContext
+  assert.ok(packed.chartExhibits.some((chart: { kind: string, rows: unknown[][] }) =>
+    chart.kind === 'effort' && chart.rows.some(row => row[1] === 12.5)))
+  const standalone = (await write('/roadmap').send({title:'Calendar check',stage:'near_term',
+    startDate:'2025-07-01',targetDate:'2025-07-31'}).expect(201)).body.initiative
+  assert.equal(standalone.startDate,'2025-07-01')
+  const assign = {capacity:{assignments:{[standalone.id]:{standaloneDays:2}}}}
+  await agent.put(charts).set('Origin','http://localhost:5173').send({expectedVersion:3,plan:assign}).expect(200)
+  await agent.delete(base+'/roadmap/'+standalone.id).set('Origin','http://localhost:5173')
+    .query({expectedVersion:standalone.version}).expect(204)
+  const cleaned = (await agent.get(charts).expect(200)).body
+  assert.equal(cleaned.version,5)
+  assert.deepEqual(cleaned.plan.capacity.assignments,{})
+  await agent.put(charts).set('Origin','http://localhost:5173').send({expectedVersion:5,plan:after.plan}).expect(200)
   const register=(await agent.get('/api/organisations/'+organisationId+'/assessments').expect(200)).body.assessments
   const openProgress=(await agent.get(base+'/progress').expect(200)).body
   const listed=register.find((assessment:{id:string})=>assessment.id===assessmentId)

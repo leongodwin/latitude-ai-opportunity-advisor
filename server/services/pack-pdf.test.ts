@@ -293,3 +293,28 @@ test('PDF plots label zero and peak funding, and preserve a connected architectu
   assert.match(full, /Peak funding in the base scenario · GBP 24,250 at month 3/)
   assert.doesNotMatch(full, /\[U\+2192\]/)
 })
+
+test('An active case in a mixed-currency decision has scoped figures and names the actual risk', async () => {
+  const pack = sample()
+  pack.context.governanceDecisions = [{id:'test', opportunityId:'o1',decision:'validate',createdAt:'2026-12-13',
+    rationale:'Collect evidence before funding.',decidedByName:'Alex'}]
+  const focus = pack.context.valueRanges[0]
+  pack.context.valueRanges.push({...focus, id:'o2',title:'Dispatch',currency:'USD'})
+  pack.context.materialRisks = [{...pack.context.materialRisks![0], title:'Dispatch has no accountable owner'}]
+  const [page] = await extract(pack,'summary')
+  assert.match(page,/Further validation requested/)
+  assert.match(page,/GBP 23,000/)
+  assert.match(page,/Supplier invoice review only/)
+  assert.match(page,/Dispatch has no accountable owner/)
+  assert.doesNotMatch(page,/46,000/)
+})
+
+test('summary leads with the active request when the last decision deferred a different case', async () => {
+  const pack = sample()
+  pack.context.governanceDecisions = [{ id:'test', opportunityId:'o2', decision:'defer', createdAt:'2026-12-13',
+    rationale:'Reconsider next year.', decidedByName:'Alex' }]
+  pack.context.valueRanges.push({ ...pack.context.valueRanges[0], id:'o2', title:'Old scope', status:'deferred' })
+  const [page] = await extract(pack,'summary')
+  assert.match(page,/Supplier invoice review/)
+  assert.doesNotMatch(page,/Latest decision|Funding deferred|Reconsider next year/)
+})

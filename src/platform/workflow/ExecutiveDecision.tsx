@@ -181,7 +181,7 @@ export function ExecutiveDecision({ report, organisationName }: Pick<Props, 'rep
   const currencies = [...new Set(cases.map((item) => item.currency))]
   const gates = context?.decisionReadiness?.gates ?? []
   const metrics = context?.decisionRoomMetrics
-  const disputes = context?.financialDisputes ?? []
+  const disputes = (context?.financialDisputes ?? []).filter(d => !cases.length || cases.some(c => c.id === d.opportunityId))
   const decisions = context?.governanceDecisions ?? []
   const portfolio = latestDecisionFor(null, decisions)
   const single = context?.valueRanges?.length === 1 ? context.valueRanges[0] : undefined

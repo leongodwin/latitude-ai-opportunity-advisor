@@ -86,7 +86,7 @@ function finishRequest(method: string | undefined, error?: ApiError, path?: stri
     requestActivity.lastSavedAt = Date.now()
     requestActivity.lastError = null
     const preview = path?.endsWith('/delivery/programme') && !(result && typeof result === 'object' && 'created' in result)
-    if (path && !preview && typeof window !== 'undefined' && !/\/(preview|suggest|refresh|export|exports|downloads?|transcribe|validate-roadmap)(?:\/|\?|$)/.test(path)) {
+    if (path && !path.endsWith('/assistant') && !preview && typeof window !== 'undefined' && !/\/(preview|suggest|refresh|export|exports|downloads?|transcribe|validate-roadmap)(?:\/|\?|$)/.test(path)) {
       inFlight.clear()
       window.dispatchEvent(new CustomEvent('latitude:record-saved', { detail: path }))
       // Only broadcast an invalidation path. Never send evidence, responses or credentials.

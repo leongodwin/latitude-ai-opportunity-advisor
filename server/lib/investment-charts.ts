@@ -23,6 +23,7 @@ type Case = Omit<OpportunityValueInputs, 'valueConfidence'> & {
   latestDecision?: string | null
 }
 export type EvidenceReference = {
+  version?: number | null
   id?: string | null
   opportunityId?: string | null
   subjectType?: string

@@ -100,6 +100,7 @@ export function useRecoverableDraft<T>(key: string, initialValue: T, revision = 
   }
   return {
     value: state.value,
+    baseline: state.baseline,
     setValue,
     dirty,
     conflict,

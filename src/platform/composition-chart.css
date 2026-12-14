@@ -1,0 +1,9 @@
+.composition-chart table { min-width: 565px; }
+.composition-chart th:nth-child(2) { width: 46%; text-align: left; }
+.composition-chart .composition-bar { display: flex; background: #eff3f5; height: 20px; padding-right: 3px; }
+.composition-chart .composition-inputs { display: flex; flex-wrap: wrap; gap: 10px; }
+.composition-inputs label { display: grid; gap: 4px; font-size: 13px; min-width: 0; max-width: 100%; }
+.composition-inputs :is(select,input) { color:#173b4d; font:inherit; border: 1px solid #91a9b0; border-radius: 5px; padding: 7px; min-width: 0; max-width: 100%; }
+.composition-inputs input { width: 10em; }
+.composition-inputs select { width: 18em; }
+.composition-chart .lat-chart-detail { overflow-wrap: anywhere; }

@@ -1,0 +1,22 @@
+.snapshot-charts summary {
+  cursor:pointer;
+  color:#09655d;
+  font-weight:650;
+  padding:10px 0;
+}
+.snapshot-charts > details { border-top:1px solid #dce5ea; min-width:0; }
+.snapshot-charts .report-figure {
+  display:grid;
+  grid-template-columns:minmax(0,1fr);
+  gap:12px;
+  margin:16px 0 22px;
+  break-inside:avoid;
+  overflow-wrap:anywhere;
+}
+.snapshot-charts .report-plot { min-width:680px; width:100%; display:block; font-family:Arial,sans-serif; }
+.snapshot-charts .report-figure p { font-size:14px; line-height:1.5; }
+.snapshot-charts td { max-width:360px; white-space:normal; }
+@media print {
+  .snapshot-charts .report-plot { min-width:0; }
+  .snapshot-charts .report-figure > details { display:none; }
+}

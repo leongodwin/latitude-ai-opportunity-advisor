@@ -18,6 +18,7 @@ function changedSections(before: ReportContext | undefined, current: ReportConte
   const next: ReportContext = JSON.parse(JSON.stringify(current))
   const areas: Array<[keyof ReportContext, string]> = [
     ['baseline', 'Organisation profile'],
+    ['chartExhibits', 'Investment and delivery charts'],
     ['sourceArtifacts', 'Source documents'],
     ['evidenceAppendix', 'Evidence'],
     ['solutionDetail', 'Solution options'],

@@ -19,7 +19,9 @@ export const exportSchema = z.discriminatedUnion('format', [
 
 async function render(pack: ExportPack, format: ExportFormat): Promise<Buffer> {
   if (format === 'xlsx') return (await import('./pack-xlsx')).buildPackWorkbook(pack)
-  if (format === 'pptx') return (await import('./pack-pptx')).buildPackSlides(pack)
+  if (format === 'pptx' || format === 'appendix') {
+    return (await import('./pack-pptx')).buildPackSlides(pack, format === 'pptx' ? 'board' : 'full')
+  }
   return (await import('./pack-pdf')).buildPackPdf(pack, format)
 }
 

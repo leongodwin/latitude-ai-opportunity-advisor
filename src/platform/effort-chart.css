@@ -1,0 +1,23 @@
+.effort-chart .effort-group {
+  display: grid;
+  gap: 12px;
+  min-width: 0;
+  grid-template-columns: minmax(0, 1fr);
+  padding-block: 12px;
+  border-top: 1px solid #d8e1e4;
+  overflow-wrap: anywhere;
+}
+.effort-chart .effort-labels text { font-weight: 650; fill: #365768; }
+.effort-chart table { min-width: 625px; }
+.effort-chart table input[type="number"] {
+  font: inherit;
+  width: 7.2em;
+  padding: 6px;
+  border: 1px solid #9ab5bf;
+  border-radius: 5px;
+  background: white;
+  color: #122e43;
+}
+.effort-chart .lat-legend span { text-transform: capitalize; }
+.effort-chart table th:first-child { min-width: 11em; }
+.effort-chart table :is(td, th):not(:first-child) { overflow-wrap: normal; }

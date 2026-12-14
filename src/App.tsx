@@ -35,6 +35,8 @@ import {
 import { useAuth } from './auth/authContext'
 import { activitySnapshot, ApiError, apiRequest, type RequestActivitySnapshot } from './lib/api'
 
+const AssessmentAssistant = lazy(() => import('./platform/AssessmentAssistant'))
+
 interface ReportErrorBoundaryState {
   error: Error | null
 }
@@ -501,6 +503,14 @@ function App() {
             onNavigate={navigate}
             requestActivity={requestActivity}
             activeAssessment={activeAssessment}
+            assistant={mode === 'authenticated' && activeAssessment && activeAssessment.status !== 'archived'
+              && capabilities.canEditAssessment && view !== 'dashboard' && view !== 'admin' && (
+                <Suspense fallback={null}>
+                  <AssessmentAssistant key={session.user.id + assessmentPath} scope={assessmentPath}
+                    userId={session.user.id} name={activeAssessment.name} target={targetCaseId}
+                    onNavigate={navigate} />
+                </Suspense>
+              )}
           />
           {activeAssessment && ['assessment', 'process', 'portfolio', 'value', 'roadmap', 'decision', 'report'].includes(view) && (
             <AssessmentFlightPath
@@ -868,6 +878,7 @@ function Sidebar({
 }
 
 interface TopbarProps {
+  assistant: ReactNode
   onOpenMenu: () => void
   onNotify: (message: string) => void
   onNavigate: (view: ViewId) => void
@@ -876,6 +887,7 @@ interface TopbarProps {
 }
 
 function Topbar({
+  assistant,
   onOpenMenu,
   onNotify,
   onNavigate,
@@ -967,6 +979,7 @@ function Topbar({
         )}
       </form>
       <div className="topbar-actions">
+        {assistant}
         <span className={`synced-mark ${requestActivity.status}`}>
           <i />
           {statusCopy}

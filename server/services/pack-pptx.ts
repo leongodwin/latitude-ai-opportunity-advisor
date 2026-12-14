@@ -1,13 +1,17 @@
 import PptxGenJS from 'pptxgenjs'
 import { strFromU8, strToU8, unzipSync, zipSync } from 'fflate'
-import type { ExportPack } from '../lib/export-pack'
+import { exportLabels, suggestedTasks, type ExportPack } from '../lib/export-pack'
 import { evidenceReference, linkedEvidenceReference } from '../lib/evidence-trail'
-import { disputeForecast, excludedFromInvestment, investmentSeries, peakFunding, scenarios } from '../lib/investment-charts'
+import {
+  confirmedEvidence, disputeForecast, excludedFromInvestment, financialWarnings, investmentCurrency,
+  investmentSeries, peakFunding, scenarios, summariseInvestment,
+} from '../lib/investment-charts'
 import { calculateOpportunityValue, summariseBenefitPools } from '../lib/opportunity-value'
 import { formatDisputeValue } from '../lib/financial-disputes'
 import { latestDecisionFor } from '../lib/governance'
 import { programmeTimeline } from '../lib/programme'
 import { unmarkedRationale } from '../lib/solution-options'
+import { boardExhibits, exhibitWidth, printed, exportExhibits } from './pack-exhibits'
 
 type Slide = PptxGenJS.Slide
 type Text = PptxGenJS.TextPropsOptions
@@ -134,6 +138,24 @@ function proposalName(s?: string) {
 // Attach the report reference below its plotted range, never in a numeric cell.
 function documentCharts(buffer: Buffer, source: string): Buffer {
   const pkg = unzipSync(buffer)
+  // PptxGenJS emits the notes master after the slides and writes bar/3D
+  // settings into 2D line series. Normalise only those generated structures.
+  const presentation = 'ppt/presentation.xml'
+  pkg[presentation] = strToU8(strFromU8(pkg[presentation]).replace(
+    /(<p:sldIdLst>[\s\S]*?<\/p:sldIdLst>)\s*(<p:notesMasterIdLst>[\s\S]*?<\/p:notesMasterIdLst>)/,
+    '$2$1',
+  ))
+  for (const part of Object.keys(pkg).filter(path => /^ppt\/charts\/chart\d+\.xml$/.test(path))) {
+    const chart = strFromU8(pkg[part])
+      .replace(/<c:lineChart>[\s\S]*?<\/c:lineChart>/g, line => line
+        .replace(/<c:lineChart>(?!\s*<c:grouping)/, '<c:lineChart><c:grouping val="standard"/>')
+        .replace(/<c:invertIfNegative[^>]*\/>/g, '')
+        .replace(/<c:ser>[\s\S]*?<\/c:ser>/g, series => series.replace(
+          /(<c:dLbls>[\s\S]*?<\/c:dLbls>)\s*(<c:marker>[\s\S]*?<\/c:marker>)/, '$2$1'))
+        .replace(/(<c:axId[^>]+\/>\s*<c:axId[^>]+\/>)\s*<c:axId[^>]+\/>/, '$1'))
+      .replace(/(<c:noMultiLvlLbl[^>]+\/>)\s*(<c:tickLblSkip[^>]+\/>)/g, '$2$1')
+    pkg[part] = strToU8(chart)
+  }
   const worksheet = 'xl/worksheets/sheet1.xml'
   for (const path of Object.keys(pkg).filter((key) => /^ppt\/embeddings\/.+\.xlsx$/.test(key))) {
     const book = unzipSync(pkg[path])
@@ -160,7 +182,8 @@ function documentCharts(buffer: Buffer, source: string): Buffer {
   return Buffer.from(zipSync(pkg, { level: 1 }))
 }
 
-export async function buildPackSlides(pack: ExportPack): Promise<Buffer> {
+export async function buildPackSlides(pack: ExportPack, edition: 'board' | 'full' = 'full'): Promise<Buffer> {
+  const board = edition === 'board'
   const pptx = new PptxGenJS()
   pptx.layout = 'LAYOUT_WIDE'
   pptx.author = 'Latitude'
@@ -177,9 +200,13 @@ export async function buildPackSlides(pack: ExportPack): Promise<Buffer> {
     return { ...row, governanceDecision, latestDecision: governanceDecision?.decision ?? row.latestDecision }
   })
   const active = cases.filter(row => !excludedFromInvestment(row))
-  const disputes = ctx.financialDisputes ?? []
+  const allDisputes = ctx.financialDisputes ?? []
+  const disputes = active.length ? allDisputes.filter(d => active.some(c => c.id === d.opportunityId)) : allDisputes
   const portfolio = latestDecisionFor(null, decisions)
   const recorded = portfolio ?? (cases.length === 1 ? cases[0].governanceDecision : null)
+  const latestCase = active.length || recorded || !decisions[0]?.opportunityId ? undefined :
+    cases.find(item => item.id === decisions[0].opportunityId)
+  const caseDecision = latestCase?.governanceDecision
   const held = recorded?.decision === 'reject' || recorded?.decision === 'defer'
   const safeTitle = held ? recorded.decision === 'defer' ? 'Funding deferred' : 'Funding declined'
     : cases.length && cases.every(item => item.status === 'deferred' || item.latestDecision === 'defer') ? 'Funding deferred'
@@ -189,6 +216,7 @@ export async function buildPackSlides(pack: ExportPack): Promise<Buffer> {
       ? 'Approval recorded' : proposalName(decision?.recommendation)
 
   const evidence = ctx.evidenceAppendix ?? []
+  const confirmed = board ? evidence.filter(confirmedEvidence).length : 0
   const reference = (i: number) => evidenceReference(evidence[i].id, i + 1)
   const caseLinks: { slide: Slide; citations: number[]; right?: boolean }[] = []
   let slideCount = 1 // cover
@@ -250,19 +278,26 @@ export async function buildPackSlides(pack: ExportPack): Promise<Buffer> {
     fill: { color: accent },
     line: { transparency: 100 },
   })
-  text(cover, pack.client, left, 0.49, width, 0.52, 21, { color: 'B6E5DF', bold: true })
+  text(cover, excerpt(pack.client, 55), left, 0.49, 8.2, 0.52, 21, { color: 'B6E5DF', bold: true })
+  text(cover, board ? 'BOARD BRIEFING' : 'DETAILED APPENDICES', 9, 0.49, 3.69, 0.52, 14,
+    { align: 'right', bold: true, color: 'B6E5DF' })
   text(cover, breaks(pack.title) || 'AI investment review', left, 1.05, width, 0.75, 25, {
     color: 'E0F1F1', bold: true,
   })
   text(cover, safeTitle, left, 2.02, width, 0.96, 42, { color: 'FFFFFF', bold: true, objectName: 'Title' })
-  const rationale = recorded?.rationale || (disputes.length
+  const focus = latestCase && caseDecision
+    ? [latestCase.title, human(caseDecision.decision), caseDecision.decidedByName, date(caseDecision.createdAt instanceof Date ? caseDecision.createdAt.toISOString() : caseDecision.createdAt)].filter(Boolean).join('   /   ')
+    : active.map(item => item.title).join(' · ')
+  const rationale = recorded?.rationale || caseDecision?.rationale || (disputes.length
     ? 'Reconcile the disputed costs or benefits before committing funds.'
     : decision?.rationale?.split('The original decision was')[0] || pack.sections.executiveSummary || '')
   const author = recorded && [held ? 'Recorded decision' : 'Recorded decision to ' + human(recorded.decision), recorded.decidedByName, date(String(recorded.createdAt))].filter(Boolean).join('   /   ')
-  const conclusions = [author, rationale].filter(Boolean).join('\n')
+  const conclusions = [author || focus, rationale].filter(Boolean).join('\n')
   const scope = [ctx.intendedDecision && 'Original question   /   ' + ctx.intendedDecision, ctx.scopeExclusions?.length ? 'Outside scope   /   ' + ctx.scopeExclusions.join(', ') : ''].filter(Boolean).join('\n')
-  text(cover, conclusions, left, 3.1, width, scope ? 1.8 : 3, conclusions.length > 220 ? 16 : 20, { color: 'FFFFFF', valign: 'top' })
-  if (scope) text(cover, scope, left, 5.03, width, 1.33, scope.length > 200 ? 15 : 17, { color: 'B6E5DF', valign: 'top' })
+  text(cover, board ? [author || focus, summary(rationale, 205)].filter(Boolean).join('\n') : conclusions,
+    left, 3.1, width, scope ? 1.8 : 3, conclusions.length > 220 ? 16 : 20, { color: 'FFFFFF', valign: 'top' })
+  if (scope) text(cover, board ? excerpt(scope, 215) : scope,
+    left, 5.03, width, 1.33, scope.length > 200 ? 15 : 17, { color: 'B6E5DF', valign: 'top' })
   text(cover, pack.date + '   /   ' + stamp, left, 6.66, width, 0.38, 14, { color: 'E0F1F1' })
   notes(cover, [
     safeTitle, conclusions, scope,
@@ -323,7 +358,7 @@ export async function buildPackSlides(pack: ExportPack): Promise<Buffer> {
     })
   }
 
-  for (const dispute of disputes) {
+  for (const dispute of board ? [] : allDisputes) {
     const row = cases.find(item => item.id === dispute.opportunityId)
     const citation = linkedEvidenceReference(evidence, dispute.validationId)
     const evidenceIndex = evidence.findIndex(entry => !!dispute.validationId && entry.id === dispute.validationId)
@@ -369,9 +404,70 @@ export async function buildPackSlides(pack: ExportPack): Promise<Buffer> {
     }
   }
 
+  // Keep the brief bounded as new cases, currencies and evidence are added.
+  // Resolve the complete portfolio before choosing a single chart for the board.
+  const lead = (latestCase && active.includes(latestCase) && latestCase)
+    || active.find(row => row.priorityBand === 'now') || active[0] || cases[0]
   const pools = summariseBenefitPools(active)
-  for (const currency of new Set(active.map((item) => item.currency))) {
-    const rows = active.filter((row) => row.currency === currency)
+  const currencies = new Set(board ? [] : active.map((item) => item.currency))
+  if (board) {
+    if (lead) addCase(lead)
+    else {
+      const slide = body('Business problem', 'No opportunity has been recorded for this assessment')
+      text(slide, summary(ctx.originalProblem || 'Confirm the process and the outcome to improve.', 330),
+        left, 1.86, width, 2.1, 24, { valign: 'top' })
+      notes(slide, [ctx.originalProblem, ctx.intendedDecision])
+    }
+    const totals = summariseInvestment(active)
+    const byCurrency = totals.currencySummaries.map(item => {
+      const rows = active.filter(row => investmentCurrency(row.currency) === item.currency)
+      const disputed = disputes.some(dispute => rows.some(row => row.id === dispute.opportunityId))
+      const warnings = financialWarnings(active, item.currency)
+      const forecast = held || disputed || warnings.length ? null : investmentSeries(rows, 'Base', 3)
+      const status = held ? 'On hold' : disputed ? 'Disputed' : warnings.length ? 'Review' :
+        !forecast ? 'Incomplete' : item.provisionalCount ? 'Provisional' : 'Validated'
+      return {
+        currency: item.currency, rows, forecast, disputed,
+        cells: [human(item.currency), String(rows.length), money(item.totalInvestmentRequired),
+          forecast ? money(forecast.annual[0].net) : 'Unknown',
+          !forecast ? 'Unknown' : forecast.payback == null ? 'No payback' : money(forecast.payback) + ' months', status],
+      }
+    })
+    const selected = byCurrency.find(group => group.forecast && group.rows.includes(lead)) || byCurrency.find(group => group.forecast)
+    if (selected) {
+      currencies.add(selected.currency)
+      byCurrency.sort((a, b) => Number(b === selected) - Number(a === selected))
+    }
+    const scope = (!cases.length ? 'No investment cases recorded. ' : active.length + ' of ' + cases.length + ' cases in scope. ')
+      + (byCurrency.length > 4 ? 'Showing 4 of ' + byCurrency.length + ' currencies. All figures in notes. '
+        : byCurrency.length > 1 ? 'Currencies are shown separately. ' : '') + 'Returns are forecasts.'
+    const slide = body('Investment and first year return', scope)
+    if (byCurrency.length) {
+      table(slide, ['Currency', 'Cases', 'Investment', 'Year 1 net', 'Payback', 'Value status'],
+        byCurrency.slice(0, 4).map(group => group.cells), [1.5, 1.15, 2.39, 2.25, 2.48, 2.28], [1, 2, 3, 4])
+    } else {
+      text(slide, 'No cases in the funding request', left, 1.8, width, 0.8, 26, { bold: true, color: amber })
+    }
+    const caveat = held ? safeTitle + '. No cash flow is presented for approval.'
+      : byCurrency.some(g => g.disputed) ? 'Disputed inputs need review. Investment shows the saved estimate.'
+      : totals.warnings[0] || (byCurrency.some(g => !g.forecast) ? 'Forecast unavailable where model inputs are incomplete.'
+      : 'Year 1 net includes implementation and recurring costs. Payback includes the delay before benefits start.')
+    const y = Math.min(6.49, 2.62 + byCurrency.length * 1.18)
+    if (byCurrency.length) text(slide, excerpt(caveat, 115), left, y, width, 0.32, 14,
+      { color: byCurrency.some(g => !g.forecast) ? amber : grey })
+    if (byCurrency.length <= 2) {
+      const details = active.length ? active.map(row => caseId(cases.indexOf(row)) + '   ' + row.title).join('   /   ')
+        : cases.map(row => row.title + '   /   ' + human(row.latestDecision || row.status)).join('   /   ')
+      if (details) text(slide, excerpt(details, 172), left, 5.67, width, 0.87, 15, { color: grey })
+    }
+    notes(slide, [scope, caveat, ...totals.warnings,
+      'Currency / Cases / Investment / Year 1 net / Payback / Value status',
+      ...byCurrency.flatMap(g => [g.cells.join(' / '), ...g.rows.map(row => caseId(cases.indexOf(row)) + '   ' + row.title)]),
+      ...cases.filter(excludedFromInvestment).map(row => 'Excluded   ' + row.title),
+    ])
+  }
+  for (const currency of currencies) {
+    const rows = active.filter((row) => (board ? investmentCurrency(row.currency) : row.currency) === currency)
     const poolIssue = pools.some(
       (pool) =>
         pool.currencies.has(currency) && (pool.currencyMismatch || pool.overAllocated || pool.missing),
@@ -383,7 +479,8 @@ export async function buildPackSlides(pack: ExportPack): Promise<Buffer> {
     const scope = validated + ' of ' + rows.length + ' cases have validated values'
     const financial = body(
       'Cumulative cash flow in ' + currency,
-      scope + '. Costs start on day one and annual assumptions stay constant',
+      scope + (board ? '. Monthly estimates include running costs from day one and any delay in benefits'
+        : '. Costs start on day one and annual assumptions stay constant'),
     )
     if (!base || poolIssue) {
       text(financial, 'Forecast unavailable', left, 1.75, width, 0.66, 28, { color: amber, bold: true })
@@ -440,7 +537,7 @@ export async function buildPackSlides(pack: ExportPack): Promise<Buffer> {
     ])
   }
 
-  for (const page of groups(cases.length > 1 ? cases : [], 5)) {
+  for (const page of groups(!board && cases.length > 1 ? cases : [], 5)) {
     const slide = body(
       'Investment cases',
       'Base estimates in the currency shown. Each case needs its own investment decision',
@@ -486,19 +583,23 @@ export async function buildPackSlides(pack: ExportPack): Promise<Buffer> {
     )
   }
 
-  for (const [i, row] of cases.entries()) {
+  if (!board) cases.forEach(addCase)
+
+  function addCase(row: typeof cases[number]) {
+    const i = cases.indexOf(row)
     const solution = (ctx.solutionDetail ?? []).find((detail) => row.id && detail.id === row.id)
     const citations = related(row.id)
     const id = caseId(i)
     const caption = [
-      id,
+      board && cases.length > 1 ? 'Selected case   /   ' + id : id,
       excludedFromInvestment(row) ? row.latestDecision === 'defer' ? 'Deferred' : 'Excluded' : human(row.priorityBand),
-      row.valueValidated ? 'Validated value' : 'Provisional value',
+      board && disputes.some(d => d.opportunityId === row.id) ? 'Disputed value'
+        : row.valueValidated ? 'Validated value' : 'Provisional value',
       'Solution confidence ' + human(solution?.solutionConfidence),
     ].join('   /   ')
     const slide = body(excerpt(row.title, 45) || 'Opportunity ' + id, caption)
     const problem = (cases.length===1 && ctx.originalProblem) || row.description || 'The business problem needs a description.'
-    const outcome = row.desiredOutcome?.split(' · ').filter(part => part.trim() !== ctx.intendedDecision?.trim() && part.trim() !== problem.trim()).join(' ') ||
+    const outcome = row.desiredOutcome?.split(' · ').filter(part => part.trim() !== ctx.intendedDecision?.trim() && part.trim() !== problem.trim() && part.trim() !== ctx.originalProblem?.trim()).join(' ') ||
       row.desiredOutcome || 'The intended outcome needs confirmation.'
     const rationale =
       (solution && unmarkedRationale(solution)) ||
@@ -565,13 +666,50 @@ export async function buildPackSlides(pack: ExportPack): Promise<Buffer> {
       excerpt(item.text, 134), excerpt(item.owner || 'Unassigned', 45), date(item.dueDate), human(item.status),
     ]), [6.22, 2.5, 1.78, 1.55], [], top)
   }
+  for (const {title, rows, chart, draw} of board ? [] : boardExhibits(exportExhibits(ctx))) {
+    const compactTitle = chart.currency && title.length>54 ? excerpt(chart.title,46)+'   ·   '+chart.currency : excerpt(title,54)
+    // Keep the source pointer visible. The full note and table remain in the notes.
+    const caption = chart.kind === 'readiness' && chart.readinessSources?.length
+      ? `Scale 1–5. See Ratings in Excel for the source of each planning estimate.${chart.rows.some(row => String(row[0]).endsWith(' (disputed)')) ? ' Check disputed rows.' : ''}`
+      : chart.note
+    const slide = body(compactTitle, excerpt(caption, 134))
+    if (chart.kind === 'adoption' || chart.kind === 'tornado') {
+      text(slide,'Selected case   /   See the full pack and workbook for every modelled case',left,6.48,width,.28,12,{color:grey})
+    }
+    const scale = width/exhibitWidth
+    const px = (v:number) => left + v*scale
+    const py = (v:number) => 1.72 + v*scale
+    draw({
+      box(x,y,w,h,colour) {
+        slide.addShape(pptx.ShapeType.rect,{x:px(x),y:py(y),w:w*scale,h:h*scale,
+          fill:{color:colour}, line:{transparency:100}})
+      },
+      line(x,y,x2,y2,colour,weight) {
+        slide.addShape(pptx.ShapeType.line,{x:px(Math.min(x,x2)),y:py(Math.min(y,y2)),w:Math.abs(x2-x)*scale,
+          h:Math.abs(y2-y)*scale,flipV:(x2-x)*(y2-y)<0,line:{color:colour,width:weight}})
+      },
+      dot(x,y,r,colour,hollow) {
+        slide.addShape(pptx.ShapeType.ellipse,{x:px(x-r),y:py(y-r),w:r*2*scale,h:r*2*scale,
+          fill:{color:hollow?'FFFFFF':colour},line:{color:colour,width:hollow?1.4:0.2}})
+      },
+      label(value,x,y,w,size,colour,bold,centre) {
+        text(slide,excerpt(value,w/(size*0.5)),px(x),py(y),w*scale,size*1.4*scale,size*72*scale,
+          {color:colour,bold,align:centre?'center':'left',wrap:false})
+      },
+    })
+    notes(slide,[title,chart.note,chart.columns.join('   /   '),...rows.map(row=>row.map(printed).join('   /   '))])
+  }
   const roadmap = programmeTimeline(ctx.roadmapSummary ?? [])
-  const combinedPlan = roadmap.rows.length === 1 && actions.length > 0 && actions.length <= 2
+  const combinedPlan = !board && roadmap.rows.length === 1 && actions.length > 0 && actions.length <= 2
+  const work = board ? roadmap.rows.filter(row => row.item.status !== 'cancelled') : roadmap.rows
+  const overloads = board ? (ctx.chartExhibits ?? []).filter(chart => chart.kind === 'capacity')
+    .flatMap(chart => chart.rows.filter(row => row[5] === 'Over capacity')) : []
 
-  for (const page of groups(roadmap.rows, 5)) {
+  for (const page of groups(board ? work.slice(0, 4) : work, 5)) {
     const slide = body(
-      combinedPlan ? 'Open actions and proposed delivery dates' : 'Delivery programme',
-      !active.length && cases.length ? 'Planning dates only. Funding remains outside the active request' : 'Target dates mark planned milestones. Confirm draft dates and responsibilities',
+      board ? 'Proposed delivery and owners' : combinedPlan ? 'Open actions and proposed delivery dates' : 'Delivery programme',
+      (board && work.length > page.length ? 'First ' + page.length + ' of ' + work.length + ' workstreams. ' : '') +
+      (!active.length && cases.length ? 'Planning dates only. Funding remains outside the active request' : 'Target dates mark planned milestones. Confirm draft dates and responsibilities'),
     )
     const format = (value: number | null) =>
       value == null ? 'Unknown' : new Date(value * 86_400_000).toISOString().slice(0, 10)
@@ -630,21 +768,22 @@ export async function buildPackSlides(pack: ExportPack): Promise<Buffer> {
       )
     })
     if (combinedPlan) actionsTable(slide, actions, 3.27)
-    notes(
-      slide,
-      page.map((row) =>
-        fullText([
-          ...(combinedPlan ? actions.map(item => fullText([item.text, item.owner, item.dueDate, item.status])) : []),
-          row.item.title,
-          row.item.ownerName,
-          ...row.dependencies,
-          ...row.gaps,
-          ...(row.item.successMeasures ?? []),
-        ]),
-      ),
-    )
+    if (board) {
+      const measures = page.flatMap(row => row.item.successMeasures ?? [])
+      const detail = overloads.length
+        ? 'Over capacity   /   ' + overloads.map(row => row[0] + ' in ' + row[1]).join(', ')
+        : measures.length ? 'Proposed measures   /   ' + measures.join(', ') : 'Agree how to measure changes before launch.'
+      text(slide, excerpt(detail, 108), left, 5.98, width, 0.56, 15, { color: overloads.length ? amber : teal, bold: true })
+    }
+    notes(slide, [
+      ...overloads.map(row => 'Over capacity   /   ' + row[0] + '   /   ' + row[1]),
+      ...(combinedPlan ? actions.map(item => fullText([item.text, item.owner, item.dueDate, item.status])) : []),
+      ...page.map(row => fullText([
+        row.item.title, row.item.ownerName, ...row.dependencies, ...row.gaps, ...(row.item.successMeasures ?? []),
+      ])),
+    ])
   }
-  for (const pilot of ctx.pilots ?? []) {
+  for (const pilot of board ? [] : ctx.pilots ?? []) {
     for (const page of groups(pilot.measuredOutcomes ?? [], 4)) {
       const slide = body(
         'Pilot outcomes',
@@ -686,7 +825,7 @@ export async function buildPackSlides(pack: ExportPack): Promise<Buffer> {
   const risks = ctx.materialRisks?.length
     ? ctx.materialRisks.filter(r => !/^(dispute|evidence):/.test(r.id)).map((r) => ({ risk: r.title, control: r.mitigation }))
     : (decision?.risksControls ?? [])
-  for (const page of groups(risks, 4)) {
+  for (const page of groups(board ? [] : risks, 4)) {
     const slide = body(
       'Risks and proposed controls',
       'Confirm the owner and test each control before relying on it',
@@ -702,7 +841,7 @@ export async function buildPackSlides(pack: ExportPack): Promise<Buffer> {
       page.map((row) => fullText([row.risk, row.control])),
     )
   }
-  for (const page of groups(combinedPlan ? [] : actions, 4)) {
+  for (const page of groups(board || combinedPlan ? [] : actions, 4)) {
     const slide = body('Open actions', page.some(item => item.status === 'proposed')
       ? 'Confirm the owner and target date for the proposed review' : 'Recorded responsibilities and target dates')
     actionsTable(slide, page)
@@ -711,6 +850,23 @@ export async function buildPackSlides(pack: ExportPack): Promise<Buffer> {
   // Add links only after the optional sections have established the page numbers.
   const registerSize = 5
   const registerStart = slideCount + 1
+  // Use the original indices for the short register too. Filtering must never
+  // renumber a legacy citation or send a link to an omitted appendix slide.
+  const activeIds = new Set(active.map(row => row.id))
+  const priority = (i: number) => {
+    const row = evidence[i]
+    if (row.sourceArtifactActive === false || row.outcome === 'rejected') return -1
+    if (row.opportunityId && !activeIds.has(row.opportunityId)) return 0
+    // Prioritise client material over unverified process template questions.
+    return (row.sourceArtifactId ? 4 : 0) + (confirmedEvidence(row) ? 2 : 0)
+      + (row.opportunityId && row.opportunityId === lead?.id ? 1 : 0)
+  }
+  const register = board
+    ? [...new Set([
+      ...disputes.map(d => evidence.findIndex(item => d.validationId && item.id === d.validationId)).filter(i => i >= 0),
+      ...[...evidence.keys()].sort((a, b) => priority(b) - priority(a)),
+    ])].slice(0, registerSize).map(i => evidence[i])
+    : evidence
   for (const { slide, citations, right } of caseLinks) {
     if (right) {
       const index = citations[0]
@@ -720,20 +876,22 @@ export async function buildPackSlides(pack: ExportPack): Promise<Buffer> {
       continue
     }
     text(slide, 'Evidence', left, 6.42, 1, 0.31, 11, { color: grey })
-    const visible = citations.slice(0, 6)
+    const visible = board ? citations.filter(i => register.includes(evidence[i])) : citations.slice(0, 6)
     visible.forEach((index, position) => {
       text(slide, reference(index), left + 1 + position * 1.57, 6.42, 1.54, 0.31, 11, {
         color: teal,
-        hyperlink: { slide: registerStart + Math.floor(index / registerSize), tooltip: 'View ' + reference(index) },
+        hyperlink: { slide: board ? registerStart : registerStart + Math.floor(index / registerSize), tooltip: 'View ' + reference(index) },
       })
     })
     if (citations.length > visible.length)
       text(slide, '+' + (citations.length - visible.length) + ' in notes', left + 10.5, 6.42, 1.55, 0.31, 11, { color: grey })
   }
-  for (const page of groups(evidence, registerSize)) {
+  for (const page of groups(register, registerSize)) {
     const slide = body(
-      'Evidence register',
-      'Full questions and responses appear in the speaker notes. Open items still need review',
+      board ? 'Evidence behind the decision' : 'Evidence register',
+      board ? confirmed + ' of ' + evidence.length + ' confirmed. Showing '
+        + page.length + ' of ' + evidence.length + '. Full responses in speaker notes'
+        : 'Full questions and responses appear in the speaker notes. Open items still need review',
     )
     table(
       slide,
@@ -748,7 +906,9 @@ export async function buildPackSlides(pack: ExportPack): Promise<Buffer> {
         return [
           reference(n) + (linked >= 0 ? '\n' + caseId(linked) : ''),
           excerpt(sourceName(source(n), cases[linked]?.title), 46),
-          summary(proposed || entry.quote?.text || entry.response || 'No response recorded', 93),
+          summary(proposed || (entry.quote?.text || entry.response || 'No response recorded')
+            .replace(/\d{2}:\d{2}:\d{2}[,.]\d{3}\s*-->\s*\d{2}:\d{2}:\d{2}[,.]\d{3}/g, '')
+            .replace(/<\/?v(?:\s+[^>]+)?>/gi, ''), 93),
           entry.sourceArtifactActive === false
             ? 'Source archived'
             : dispute ? 'Disputed' : human(entry.status) + '\n' + human(entry.outcome),
@@ -768,6 +928,55 @@ export async function buildPackSlides(pack: ExportPack): Promise<Buffer> {
         ]),
       ),
     )
+  }
+  if (board && !evidence.length) {
+    const slide = body('Evidence still needed', 'No source records are attached to this assessment')
+    const questions = pack.sections.nextQuestions?.filter(Boolean) ?? []
+    const prompts = questions.length ? questions : [
+      'Which records show the current workload, costs and exceptions?',
+      'Who can confirm those figures and how will they measure the pilot outcome?',
+    ]
+    prompts.slice(0, 3).forEach((question, i) => {
+      text(slide, String(i + 1).padStart(2, '0'), left, 1.84 + 1.43 * i, 1, 0.66, 25, { color: teal, bold: true })
+      text(slide, summary(question, 141), left + 1, 1.78 + 1.43 * i, width - 1, 0.9, 20)
+    })
+    notes(slide, prompts)
+  }
+  if (board) {
+    if (!held && active.length && !actions.length) {
+      for (const task of suggestedTasks(pack)) {
+        actions.push({ kind: 'task', text: task, owner: 'To assign', dueDate: 'To agree', status: 'proposed' })
+      }
+    }
+    const open = actions.slice(0, 2)
+    const measures = (ctx.pilots ?? []).flatMap(pilot => (pilot.measuredOutcomes ?? [])
+      .filter(item => item.observed?.trim()).map(item =>
+        [pilot.title, item.measure, item.observed, item.unit, date(item.observedOn)].join('   /   ')))
+    const next = held ? recorded?.rationale || safeTitle
+      : disputes.length ? 'Resolve disputed inputs with Finance before relying on the forecast.'
+      : !active.length ? 'Confirm which cases, if any, should enter the funding request.'
+      : !confirmed ? 'Confirm the evidence with the process owner before committing funds.'
+      : risks[0] ? [risks[0].risk, risks[0].control].filter(Boolean).join('. ')
+      : decision?.decisionAsks?.[0] || rationale || 'Record the funding decision and its conditions.'
+    const category = open.every(item => item.status === 'proposed') ? ' proposed actions' : ' open actions'
+    const slide = body('Decision and next steps', safeTitle + (actions.length > open.length
+      ? '   /   Showing ' + open.length + ' of ' + actions.length + category : ''))
+    text(slide, summary(next, 170), left, 1.55, width, 0.79, 19, { color: teal, bold: true })
+    if (open.length) actionsTable(slide, open, 2.55)
+    else {
+      text(slide, 'No open actions recorded', left, 2.79, width, 0.55, 19, { bold: true })
+      text(slide, 'Agree who will own the next review and set a date.', left, 3.37, width, 0.54, 17)
+    }
+    const reported = (ctx.chartExhibits ?? []).filter(item => item.kind === 'realisation')
+      .flatMap(item => item.rows.flatMap(row => typeof row[5] === 'number'
+        ? ['Reported benefit   /   ' + row[0] + '   /   ' + item.currency + ' ' + money(row[5])] : []))
+    text(slide, measures.length ? 'Reported outcome   /   ' + excerpt(measures[0], 95)
+      : reported.length ? excerpt(reported.join('   ·   '), 110) : 'No measured pilot outcomes recorded.',
+      left, 5.66, width, 0.4, 14, { color: grey })
+    text(slide, 'Open ' + exportLabels.appendix + ' for the case models, delivery plan and full evidence register.',
+      left, 6.22, width, 0.41, 14, { bold: true })
+    notes(slide, [next, ...actions.map(item => fullText([item.text, item.owner, item.dueDate, item.status])),
+      ...risks.map(row => fullText([row.risk, row.control])), ...measures, ...reported])
   }
   const result = await pptx.write({ outputType: 'nodebuffer', compression: true })
   if (!Buffer.isBuffer(result)) throw new Error('PowerPoint export did not return a presentation.')

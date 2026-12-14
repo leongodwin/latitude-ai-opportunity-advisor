@@ -1,0 +1,23 @@
+.conf-plot section { min-width: 0; overflow-wrap: anywhere; }
+.conf-plot .conf-row {
+  display: grid; align-items: center; grid-template-columns: 30% minmax(0,1fr) 18%;
+  padding: 10px; gap: 20px; color: #203e4c; font-size: 13px; text-align: left;
+}
+.conf-plot .conf-row > :last-child { text-align: right; }
+.conf-plot .conf-scale { display: flex; justify-content: space-between; gap: 10px; }
+.conf-plot details { border-top: 1px solid #d5e0e3; }
+.conf-plot summary.conf-row { cursor: pointer; font-weight: 500; }
+.conf-plot summary.conf-row::-webkit-details-marker { display: none; }
+.conf-plot summary.conf-row strong { display: block; text-transform: capitalize; }
+.conf-plot summary.conf-row strong::before { content: '＋ '; }
+.conf-plot details[open] summary.conf-row strong::before { content: '− '; }
+.conf-plot .conf-current, .conf-plot summary.conf-row:hover { background: #f0f8f7; }
+.conf-track { position: relative; height: 2px; background: #cedbdb; }
+.conf-track > i { position: absolute; top: 50%; }
+.conf-zero { transform: translateY(-50%); height: 28px; width: 1px; background: #788e95; }
+.conf-interval { height: 4px; transform: translateY(-50%); }
+.conf-point { width: 14px; height: 14px; border: 2px solid white; border-radius: 50%; transform: translate(-50%,-50%); }
+@media (max-width: 650px) {
+  .conf-plot .conf-row { grid-template-columns: 2fr 1fr; gap: 12px; padding-bottom: 18px; }
+  .conf-plot .conf-row > :nth-child(2) { grid-area: 2/1/3/-1; }
+}

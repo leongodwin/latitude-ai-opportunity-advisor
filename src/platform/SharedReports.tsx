@@ -1,3 +1,4 @@
+import { ReportCharts } from './ReportCharts'
 import { useCallback, useEffect, useMemo, useRef, useState, type ReactNode } from 'react'
 import {
   ArrowRight,
@@ -782,6 +783,7 @@ export function SharedReports({
                       </section>
                   </ReportChapter>
                 }
+                <ReportCharts context={reportContext}/>
                 <ReportChapter id="finance" label="Financial model and cash flow" meta={countLabel(reportContext.valueRanges.filter(row => !excludedFromInvestment(row)).length, 'active case')}>
                   <section className="report-section report-cashflow-section">
                     <h2>Cash flow after costs</h2>

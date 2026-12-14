@@ -130,7 +130,7 @@ export function EvidenceInbox({
         ' proposed cases. ' +
         (result.drafts.length
           ? 'Review the inferred details, currency and quotations before selecting cases.'
-          : 'No pattern matched. Choose a passage below to define your own case.'),
+          : 'No new cases detected. Review readiness ratings under Roadmap for active functions, or choose a passage below to define a case.'),
     )
   }
   const capture = () =>
@@ -364,6 +364,7 @@ export function EvidenceInbox({
               <small>
                 Proposed · {item.area} · {item.process} · {item.role}
               </small>
+              {item.classification?.area === item.area && <small>{item.classification.basis}</small>}
               <p>{item.problem}</p>
               {item.match && (
                 <div className="inbox-existing-case">

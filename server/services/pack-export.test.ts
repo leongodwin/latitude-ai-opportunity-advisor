@@ -30,12 +30,15 @@ test('ZIP accepts only a nonempty, unique selection of known deliverables with o
   assert.equal(exportSchema.safeParse({ ...options, formats: ['pdf'] }).success, true)
 })
 
-test('complete ZIP contains seven versioned, readable files with shared branding', async () => {
+test('complete ZIP contains eight versioned, readable files with shared branding', async () => {
   const pack = sample()
   const input = exportSchema.parse({ format: 'zip', expectedVersion: pack.version, formats: exportFormats })
   const files = unzipSync(await buildPackExport(pack, input))
   assert.equal(exportFileName('zip', pack), 'Latitude-decision-pack-ab123456-v3.zip')
   assert.deepEqual(Object.keys(files), exportFormats.map(key => exportFileName(key, pack)))
+  assert.equal(exportFileName('pptx', pack), 'Latitude-board-ab123456-v3.pptx')
+  assert.equal(exportFileName('appendix', pack), 'Latitude-appendix-ab123456-v3.pptx')
+  assert.notDeepEqual(files[exportFileName('pptx', pack)], files[exportFileName('appendix', pack)])
   for (const [name, file] of Object.entries(files)) {
     assert.match(name, /^Latitude-\w+-ab123456-v3\.(pdf|pptx|xlsx)$/)
     if (name.endsWith('.pdf')) {

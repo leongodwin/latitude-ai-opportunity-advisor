@@ -247,8 +247,7 @@ export function AuthScreen({
               <ArrowRight size={15} />
             </button>
             <p>
-              Demo changes remain in this browser and never enter the shared
-              production database.
+              Explore a read-only assessment with fictional data, interactive charts and downloadable reports.
             </p>
           </div>
         </div>

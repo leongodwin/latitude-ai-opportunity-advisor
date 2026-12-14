@@ -1,3 +1,4 @@
+import { organisationId as demoId } from '../../demo/ids.json'
 import { apiTransport } from '../../lib/apiTransport'
 import { useState } from 'react'
 import { Download, FileArchive, FileCheck2 } from 'lucide-react'
@@ -71,11 +72,11 @@ export function ExportTools({ report, organisationName, organisationId, blocked 
     <div className="pack-download" id="pack-download">
       <label>
         Client name
-        <input disabled={busy} maxLength={160} value={client} onChange={(event) => setClient(event.target.value)} />
+        <input disabled={busy || organisationId === demoId} maxLength={160} value={client} onChange={(event) => setClient(event.target.value)} />
       </label>
       <label>
         Accent
-        <input disabled={busy} type="color" value={accent} onChange={(event) => setAccent(event.target.value)} />
+        <input disabled={busy || organisationId === demoId} type="color" value={accent} onChange={(event) => setAccent(event.target.value)} />
       </label>
       <label>
         Deliverable

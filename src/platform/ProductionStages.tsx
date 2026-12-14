@@ -168,6 +168,7 @@ function StageHeader({
   description,
   onNavigate,
 }: ProductionStageProps & { title: string; description: string }) {
+  const { mode } = useAuth()
   return (
     <>
       <div className="page-heading">
@@ -179,7 +180,7 @@ function StageHeader({
           <p>{description}</p>
         </div>
         <div className="heading-actions">
-          <span className="data-label">Shared production record</span>
+          <span className="data-label">{mode === 'demo' ? 'Synthetic demonstration' : 'Shared production record'}</span>
           <button className="secondary-button" onClick={() => onNavigate('assessment')}>
             <ClipboardList size={15} /> Open assessment
           </button>

@@ -158,7 +158,7 @@ export function SharedReports({
   canGenerate,
   onNotify,
 }: SharedReportsProps) {
-  const { session } = useAuth()
+  const { mode, session } = useAuth()
   const [reports, setReports] = useState<SharedReport[]>([])
   const [selectedId, setSelectedId] = useState<string | null>(null)
   const [creating, setCreating] = useState(false)
@@ -453,7 +453,7 @@ export function SharedReports({
           <h1>Executive reporting</h1>
           <div className="heading-meta">
             <p>The working pack updates automatically. Final reports stay fixed.</p>
-            <span className="production-data-mark">Shared production record</span>
+            <span className="production-data-mark">{mode === 'demo' ? 'Synthetic demonstration' : 'Shared production record'}</span>
           </div>
         </div>
         <div className="heading-actions">

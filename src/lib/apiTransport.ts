@@ -1,3 +1,4 @@
+import { organisationId as demoId } from '../demo/ids.json'
 /// <reference types="vite/client" />
 import { isLatitudeOrigin } from '../../supabase/functions/api/origins'
 
@@ -27,6 +28,9 @@ function sessionToken(): string | null {
 
 export function apiTransport(path: string, options: RequestInit = {}, base = hostedOrigin) {
   if (!path.startsWith('/api/') || path.includes('\\')) throw new Error('Invalid API path')
+  if (path.split('/')[3] === demoId) {
+    return import('../demo/transport').then(({ demoResponse }) => demoResponse(path, options))
+  }
   if (base) {
     const url = new URL(base)
     if (url.origin !== base || (url.protocol !== 'https:' &&

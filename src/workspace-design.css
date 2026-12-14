@@ -318,3 +318,7 @@ summary {
   .app-shell .flight-path-steps { flex-basis:100%; }
   .app-shell .flight-path-assessment-tag strong { max-width:75vw; }
 }
+
+.demo-notice {display:flex; align-items:center; justify-content:center; gap:1rem; padding:.65rem 1rem; color:#12524e; background:#dcf5ed; font-size:.85rem; font-weight:600}
+.demo-notice button {background:none; border:none; color:inherit; text-decoration:underline; cursor:pointer}
+@media print { .demo-notice {display:none} }

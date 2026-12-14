@@ -6,6 +6,7 @@ import {
 } from 'react'
 import { ApiError, apiRequest, clearSessionToken } from '../lib/api'
 import { AuthContext, type AuthValue, type UserSession } from './authContext'
+import { organisationId } from '../demo/ids.json'
 import { AuthScreen } from './AuthScreen'
 
 interface RegisterInput {
@@ -17,6 +18,7 @@ interface RegisterInput {
 }
 
 const demoStorageKey = 'latitude-demo-mode'
+const isDemo = () => new URLSearchParams(window.location.search).get('demo') === '1' || window.localStorage.getItem(demoStorageKey) === 'true'
 const pendingInviteToken = () =>
   new URLSearchParams(window.location.search).get('invite')
 
@@ -35,10 +37,10 @@ const demoSession: UserSession = {
   },
   organisations: [
     {
-      id: 'synthetic-organisation',
-      name: 'Arcline Advisory',
-      slug: 'arcline-advisory',
-      role: 'owner',
+      id: organisationId,
+      name: 'Northstar Services',
+      slug: 'northstar-services',
+      role: 'viewer',
     },
   ],
 }
@@ -52,7 +54,7 @@ type AuthState =
 
 export function AuthProvider({ children }: { children: React.ReactNode }) {
   const [state, setState] = useState<AuthState>(() =>
-    window.localStorage.getItem(demoStorageKey) === 'true'
+    isDemo()
       ? { status: 'demo', session: demoSession }
       : { status: 'loading' },
   )
@@ -96,7 +98,7 @@ export function AuthProvider({ children }: { children: React.ReactNode }) {
   }, [applySessionError, fetchSession])
 
   useEffect(() => {
-    if (window.localStorage.getItem(demoStorageKey) === 'true') return
+    if (isDemo()) return
     void fetchSession()
       .then((session) => setState({ status: 'authenticated', session }))
       .catch(applySessionError)
@@ -120,21 +122,22 @@ export function AuthProvider({ children }: { children: React.ReactNode }) {
   }
 
   const enterDemo = () => {
-    window.localStorage.setItem(demoStorageKey, 'true')
+    window.history.replaceState({}, '', '?demo=1')
     setState({ status: 'demo', session: demoSession })
   }
 
   const signOut = useCallback(async () => {
     if (state.status === 'demo') {
       window.localStorage.removeItem(demoStorageKey)
-      setState({ status: 'unauthenticated' })
+      window.history.replaceState({}, '', window.location.pathname)
+      await restoreSession()
       return
     }
 
     await apiRequest('/api/auth/logout', { method: 'POST' })
     clearSessionToken()
     setState({ status: 'unauthenticated' })
-  }, [state.status])
+  }, [state.status, restoreSession])
 
   const value = useMemo<AuthValue | null>(() => {
     if (state.status !== 'authenticated' && state.status !== 'demo') return null

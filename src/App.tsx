@@ -1,10 +1,10 @@
+import { assessmentId as primaryDemoKey } from './demo/ids.json'
 import { useRemoteRefresh } from './hooks/useWorkspaceReads'
 import { changedReads } from './lib/workspaceReads'
 import { Component, Suspense, lazy, useEffect, useMemo, useState, type ErrorInfo, type ReactNode } from 'react'
 import { readWorkspaceLink,writeWorkspaceLink } from './lib/workspace-link'
 import {
   ArrowRight,
-  ArrowUpRight,
   BarChart3,
   Bell,
   Check,
@@ -13,9 +13,7 @@ import {
   CircleAlert,
   Compass,
   Database,
-  Download,
   FileText,
-  Filter,
   Layers3,
   LayoutDashboard,
   Lightbulb,
@@ -26,7 +24,6 @@ import {
   Route,
   Search,
   Settings2,
-  Share2,
   Sparkles,
   Target,
   Users,
@@ -68,24 +65,8 @@ export class ReportErrorBoundary extends Component<{ children: ReactNode, worksp
 }
 import type { ActiveAssessmentContext, MembershipRole, SharedAssessment, WorkflowCapabilities } from './platform/types'
 import type { AdminTab } from './platform/WorkspaceAdmin'
-import {
-  clients,
-  functionAreas,
-  invoiceActivities,
-  maturity,
-  opportunities,
-  roadmap,
-} from './data/knowledge'
 import { usePersistentState } from './hooks/usePersistentState'
-import {
-  formatCurrency,
-  paybackMonths,
-  totalAnnualValue,
-  totalInvestment,
-  weightedConfidence,
-} from './lib/scoring'
-import type { Activity, Opportunity, ViewId } from './types'
-
+import type { ViewId } from './types'
 const SharedReports = lazy(() =>
   import('./platform/SharedReports').then((module) => ({ default: module.SharedReports })),
 )
@@ -129,17 +110,6 @@ const navItems: Array<{
   { id: 'report', label: 'Executive report', icon: FileText },
   { id: 'admin', label: 'Workspace admin', icon: Settings2 },
 ]
-
-const assessmentSteps = [
-  'Organisation',
-  'Functions',
-  'Roles',
-  'Processes',
-  'Opportunities',
-  'Value',
-  'Roadmap',
-]
-
 const flightPathStages: Array<{ id: ViewId; label: string }> = [
   { id: 'decision', label: 'Decision Room' },
   { id: 'assessment', label: 'Discovery' },
@@ -237,19 +207,19 @@ function AssessmentFlightPath({ currentView, assessmentName, onNavigate }: {
 }
 
 function App() {
-  const { mode, session } = useAuth()
+  const { mode, session, signOut } = useAuth()
   const [entry,setEntry]=useState(()=>mode==='authenticated'?readWorkspaceLink(window.location.search):null)
   const [linkError,setLinkError]=useState('')
   const [view, setView] = usePersistentState<ViewId>(
-    'latitude-current-view',
-    'dashboard',
+    mode === 'demo' ? 'latitude-demo-view' : 'latitude-current-view',
+    mode === 'demo' ? 'decision' : 'dashboard',
   )
   const [mobileNavOpen, setMobileNavOpen] = useState(false)
   const [adminTab, setAdminTab] = useState<AdminTab>('knowledge')
   const [toast, setToast] = useState<string | null>(null)
   const [selectedAssessment, setSelectedAssessment] =
     usePersistentState<SharedAssessment | null>(
-      'latitude-selected-shared-assessment:'+session.user.id,
+      'latitude-selected-shared-assessment:'+(mode === 'demo' ? primaryDemoKey : session.user.id),
       null,
     )
   const [selectedOrganisationId, setSelectedOrganisationId] =
@@ -263,7 +233,6 @@ function App() {
       (organisation) => organisation.id === selectedOrganisationId,
     ) ?? session.organisations[0]
   const activeAssessment =
-    mode === 'authenticated' &&
     primaryOrganisation &&
     selectedAssessment?.organisationId === primaryOrganisation.id
       ? selectedAssessment
@@ -301,8 +270,9 @@ function App() {
   }, [activeAssessment, capabilities, primaryOrganisation])
   const requestActivity = useRequestActivity()
   const [focusField,setFocusField]=useState<string>()
+  const [demoCase,setDemoCase]=useState<string|null>(null)
   const route=readWorkspaceLink(window.location.search)
-  const targetCaseId=route && !route.invalid && route.assessmentId===activeAssessment?.id
+  const targetCaseId=mode === "demo" ? demoCase : route && !route.invalid && route.assessmentId===activeAssessment?.id
     && route.organisationId===primaryOrganisation?.id && route.view===view ? route.caseId : null
   const assessmentPath=activeAssessment && primaryOrganisation
     ? `/api/organisations/${primaryOrganisation.id}/assessments/${activeAssessment.id}` : ''
@@ -407,7 +377,7 @@ function App() {
   }, [mode, primaryOrganisation])
 
   useEffect(() => {
-    if (entry || mode !== 'authenticated' || !primaryOrganisation) {
+    if (entry || !primaryOrganisation) {
       return
     }
     let cancelled = false
@@ -443,7 +413,6 @@ function App() {
     }
   }, [
     entry,
-    mode,
     primaryOrganisation,
     selectedAssessment?.id,
     selectedAssessment?.version,
@@ -451,8 +420,10 @@ function App() {
   ])
 
   const navigate = (nextView: ViewId, caseId?:string, targetOrField:SharedAssessment|string|null=activeAssessment) => {
+    if(mode==='demo' && nextView==='admin') return notify('Workspace settings are unavailable in this read-only demonstration.')
     const target=typeof targetOrField==='string'?activeAssessment:targetOrField
     const field=typeof targetOrField==='string'?targetOrField:undefined
+    if(mode==='demo')setDemoCase(caseId ?? null)
     setFocusField(field)
     if(mode==='authenticated')writeWorkspaceLink(nextView,primaryOrganisation?.id,target?.id,caseId,false,field)
     if (nextView === 'admin') setAdminTab('profile')
@@ -513,6 +484,7 @@ function App() {
                 </Suspense>
               )}
           />
+          {mode === 'demo' && <div className="demo-notice">Synthetic demonstration · Read only <button onClick={() => void signOut()}>Exit demonstration</button></div>}
           {activeAssessment && ['assessment', 'process', 'portfolio', 'value', 'roadmap', 'decision', 'report'].includes(view) && (
             <AssessmentFlightPath
               currentView={view}
@@ -530,7 +502,7 @@ function App() {
             />
           )}
           {view === 'assessment' && (
-            mode === 'authenticated' && !activeAssessment ? (
+            !activeAssessment ? (
               <ProductionStageNotice
                 title="No assessment selected"
                 description="Create your first assessment from the client portfolio before recording evidence."
@@ -547,7 +519,7 @@ function App() {
             )
           )}
           {view === 'process' &&
-            (mode === 'authenticated' && primaryOrganisation && activeAssessment ? (
+            (primaryOrganisation && activeAssessment ? (
               <LazyStage>
                 <ProductionProcessStage
                   key={`${session.user.id}:${activeContext?.scopeKey}`}
@@ -559,25 +531,16 @@ function App() {
                   onNotify={notify}
                 />
               </LazyStage>
-            ) : mode === 'authenticated' ? (
+            ) : (
               <ProductionStageNotice
                 title="No assessment selected"
                 description="Create or select an assessment before reviewing its process context."
                 actionLabel="Open client portfolio"
                 onAction={() => navigate('dashboard')}
               />
-            ) : (
-              <Assessment
-                onNavigate={navigate}
-                onManageAccess={() => navigateToAdmin('access')}
-                sharedAssessment={activeAssessment}
-                activeContext={activeContext}
-              />
             ))}
           {view === 'portfolio' && (
-            mode === 'demo' ? (
-              <Portfolio onNavigate={navigate} />
-            ) : primaryOrganisation && activeAssessment ? (
+            primaryOrganisation && activeAssessment ? (
               <LazyStage>
                 <ProductionOpportunitiesStage
                   targetCaseId={targetCaseId} targetField={focusField}
@@ -599,7 +562,7 @@ function App() {
             )
           )}
           {view === 'decision' &&
-            (mode === 'authenticated' && primaryOrganisation && activeAssessment ? (
+            (primaryOrganisation && activeAssessment ? (
               <LazyStage>
                 <DecisionRoom
                   key={`${session.user.id}:${activeContext?.scopeKey}`}
@@ -609,18 +572,16 @@ function App() {
                   capabilities={capabilities}
                 />
               </LazyStage>
-            ) : mode === 'authenticated' ? (
+            ) : (
               <ProductionStageNotice
                 title="No assessment selected"
                 description="Create or select an assessment before opening the leadership decision room."
                 actionLabel="Open client portfolio"
                 onAction={() => navigate('dashboard')}
               />
-            ) : (
-              <Portfolio onNavigate={navigate} />
             ))}
           {view === 'value' &&
-            (mode === 'authenticated' && primaryOrganisation && activeAssessment ? (
+            (primaryOrganisation && activeAssessment ? (
               <LazyStage>
                 <ProductionValueStage
                   targetCaseId={targetCaseId} targetField={focusField}
@@ -631,20 +592,16 @@ function App() {
                   canEdit={capabilities.canEditAssessment}
                 />
               </LazyStage>
-            ) : mode === 'authenticated' ? (
+            ) : (
               <ProductionStageNotice
                 title="No assessment selected"
                 description="Create or select an assessment before reviewing value readiness."
                 actionLabel="Open client portfolio"
                 onAction={() => navigate('dashboard')}
               />
-            ) : (
-              <Portfolio onNavigate={navigate} />
             ))}
           {view === 'roadmap' &&
-            (mode === 'demo' ? (
-              <Roadmap onNavigate={navigate} />
-            ) : primaryOrganisation && activeAssessment ? (
+            (primaryOrganisation && activeAssessment ? (
               <LazyStage>
                 <ProductionRoadmapStage
                   targetCaseId={targetCaseId} targetField={focusField}
@@ -664,7 +621,7 @@ function App() {
               />
             ))}
           {view === 'report' &&
-            (mode === 'authenticated' &&
+            (
             primaryOrganisation &&
             activeAssessment ? (
               <LazyStage>
@@ -679,15 +636,13 @@ function App() {
                   />
                 </ReportErrorBoundary>
               </LazyStage>
-            ) : mode === 'authenticated' ? (
+            ) : (
               <ProductionStageNotice
                 title="No assessment selected"
                 description="Create or select an assessment before generating an executive report."
                 actionLabel="Open client portfolio"
                 onAction={() => navigate('dashboard')}
               />
-            ) : (
-              <Report onNotify={notify} />
             ))}
           {view === 'admin' &&
             (mode === 'authenticated' && primaryOrganisation ? (
@@ -807,9 +762,7 @@ function Sidebar({
           {navItems
             .filter(
               (item) =>
-                (mode === 'authenticated' || item.id !== 'admin') &&
-                (mode === 'authenticated' ||
-                  !['process', 'value'].includes(item.id)),
+                mode === 'authenticated' || item.id !== 'admin',
             )
             .map((item) => {
             const Icon = item.icon
@@ -836,12 +789,12 @@ function Sidebar({
             <p>
               {mode === 'authenticated'
                 ? 'Your organisation methodology'
-                : 'Your methodology library contains'}
+                : 'Northstar Services'}
             </p>
             <strong>
               {mode === 'authenticated'
                 ? 'Shared knowledge workspace'
-                : '20 functions · 186 processes'}
+                : 'Five investment cases'}
             </strong>
             <button
               onClick={() =>
@@ -850,7 +803,7 @@ function Sidebar({
             >
               {mode === 'authenticated'
                 ? 'Manage knowledge base'
-                : 'Open knowledge base'}
+                : 'Open assessment'}
             </button>
           </div>
           <div className="profile-row">
@@ -895,15 +848,17 @@ function Topbar({
   requestActivity,
   activeAssessment,
 }: TopbarProps) {
+  const { mode } = useAuth()
   const [query, setQuery] = useState('')
   const [paletteOpen, setPaletteOpen] = useState(false)
   const searchResults = useMemo(() => {
     const clean = query.trim().toLowerCase()
     if (!clean) return []
     return navItems
+      .filter(item => mode !== 'demo' || item.id !== 'admin')
       .filter((item) => item.label.toLowerCase().includes(clean) || item.id.includes(clean))
       .slice(0, 5)
-  }, [query])
+  }, [query, mode])
   const statusCopy =
     requestActivity.status === 'dirty'
       ? 'Unsaved draft'
@@ -1059,7 +1014,7 @@ function Dashboard({
     useState<SharedAssessment[]>([])
   const sharedAssessments=records.map(row=>row.id===selectedAssessment?.id && row.organisationId===selectedAssessment.organisationId
     ? {...row,progress:selectedAssessment.progress} : row)
-  const [sharedLoading, setSharedLoading] = useState(mode === 'authenticated')
+  const [sharedLoading, setSharedLoading] = useState(true)
   const [sharedError, setSharedError] = useState<string | null>(null)
   const [creating, setCreating] = useState(false)
   const [newAssessmentName, setNewAssessmentName] = useState('')
@@ -1071,15 +1026,9 @@ function Dashboard({
   const [newAssessmentOutcomes, setNewAssessmentOutcomes] = useState('')
   const [newAssessmentExclusions, setNewAssessmentExclusions] = useState('')
   const canCreateAssessment =
-    mode === 'demo' ||
     ['owner', 'admin', 'consultant'].includes(primaryOrganisation?.role ?? '')
-  const activeValue = clients.reduce(
-    (sum, client) => sum + client.potentialValue,
-    0,
-  )
-
   useEffect(() => {
-    if (mode !== 'authenticated' || !primaryOrganisation) return
+    if (!primaryOrganisation) return
     let cancelled = false
     void apiRequest<{ assessments: typeof sharedAssessments }>(
       `/api/organisations/${primaryOrganisation.id}/assessments`,
@@ -1113,7 +1062,6 @@ function Dashboard({
       cancelled = true
     }
   }, [
-    mode,
     onSelectAssessment,
     primaryOrganisation,
     selectedAssessment?.id,
@@ -1167,7 +1115,7 @@ function Dashboard({
         description={
           mode === 'authenticated'
             ? 'Create an assessment, bring the right people in, and build a shared evidence record.'
-            : 'Four active engagements, translated from operating detail into decisions.'
+            : 'Explore the Northstar assessment, compare investment cases and download the decision pack.'
         }
         dataLabel={
           mode === 'authenticated'
@@ -1178,12 +1126,7 @@ function Dashboard({
           <button
             className="primary-button"
             onClick={() => {
-              if (mode === 'demo') {
-                onNotify('New demonstration workspace created')
-                onNavigate('assessment')
-              } else {
                 setCreating(true)
-              }
             }}
           >
             <Plus size={17} />
@@ -1335,8 +1278,6 @@ function Dashboard({
           )}
         </section>
       )}
-
-      {mode === 'authenticated' ? (
         <ProductionPortfolio
           assessments={sharedAssessments}
           loading={sharedLoading}
@@ -1349,190 +1290,6 @@ function Dashboard({
           }}
           onManageWorkspace={() => onNavigate('admin')}
         />
-      ) : (
-        <>
-          <section className="portfolio-summary" aria-label="Portfolio summary">
-            <div>
-              <small>Active assessments</small>
-              <strong>4</strong>
-              <span>2 need a decision this week</span>
-            </div>
-            <div>
-              <small>Potential annual value</small>
-              <strong>{formatCurrency(activeValue, true)}</strong>
-              <span>Across modelled opportunities</span>
-            </div>
-            <div>
-              <small>Opportunities mapped</small>
-              <strong>71</strong>
-              <span>19 validated by clients</span>
-            </div>
-            <div>
-              <small>Evidence confidence</small>
-              <strong>74%</strong>
-              <span>Up 6 points this month</span>
-            </div>
-          </section>
-
-          <div className="dashboard-focus-grid">
-            <section className="atlas-panel">
-              <div className="panel-heading">
-                <div>
-                  <h2>Northstar operating model</h2>
-                  <p>Value contours across validated functions</p>
-                </div>
-                <button
-                  className="text-button"
-                  onClick={() => onNavigate('assessment')}
-                >
-                  Open assessment <ArrowUpRight size={15} />
-                </button>
-              </div>
-              <OperatingAtlas onNavigate={onNavigate} />
-              <div className="atlas-legend" aria-label="Map legend">
-                <span><i className="legend-value" /> Annual value</span>
-                <span><i className="legend-validated" /> Client validated</span>
-                <span><i className="legend-review" /> Evidence needed</span>
-                <span className="atlas-scale">0 — 25 — 50 processes</span>
-              </div>
-            </section>
-
-            <section className="decision-panel">
-              <div className="panel-heading">
-                <div>
-                  <h2>Decision register</h2>
-                  <p>Work that will change the recommendation</p>
-                </div>
-                <span className="count-badge">4 open</span>
-              </div>
-              <div className="decision-list">
-                <button onClick={() => onNavigate('assessment')}>
-                  <span className="decision-symbol urgent">!</span>
-                  <span>
-                    <strong>Confirm invoice exception rate</strong>
-                    <small>Northstar · Finance · Due today</small>
-                  </span>
-                  <ChevronRight size={16} />
-                </button>
-                <button onClick={() => onNavigate('portfolio')}>
-                  <span className="decision-symbol">?</span>
-                  <span>
-                    <strong>Approve opportunity shortlist</strong>
-                    <small>Hale Manufacturing · 8 items</small>
-                  </span>
-                  <ChevronRight size={16} />
-                </button>
-                <button onClick={() => onNavigate('assessment')}>
-                  <span className="decision-symbol">↗</span>
-                  <span>
-                    <strong>Invite operations participant</strong>
-                    <small>Meridian Living · Discovery gap</small>
-                  </span>
-                  <ChevronRight size={16} />
-                </button>
-                <button onClick={() => onNavigate('roadmap')}>
-                  <span className="decision-symbol">◇</span>
-                  <span>
-                    <strong>Review roadmap dependency</strong>
-                    <small>Northstar · Governance owner</small>
-                  </span>
-                  <ChevronRight size={16} />
-                </button>
-              </div>
-              <div className="advisor-note">
-                <Sparkles size={18} aria-hidden="true" />
-                <p>
-                  <strong>Advisor signal</strong>
-                  Finance validation would increase Northstar’s confidence-adjusted
-                  value by approximately {formatCurrency(92000)}.
-                </p>
-              </div>
-            </section>
-          </div>
-
-          <section className="client-ledger">
-            <div className="panel-heading">
-              <div>
-                <h2>Engagement ledger</h2>
-                <p>Assessment progress and next material decision</p>
-              </div>
-              <div className="ledger-tools">
-                <button className="icon-text-button">
-                  <Filter size={15} /> Filter
-                </button>
-                <button className="icon-text-button">
-                  <Layers3 size={15} /> All clients
-                </button>
-              </div>
-            </div>
-            <div className="table-scroll">
-              <table>
-                <thead>
-                  <tr>
-                    <th>Client</th>
-                    <th>Assessment</th>
-                    <th>Progress</th>
-                    <th>Potential value</th>
-                    <th>Next decision</th>
-                    <th><span className="sr-only">Open</span></th>
-                  </tr>
-                </thead>
-                <tbody>
-                  {clients.map((client) => (
-                    <tr
-                      key={client.id}
-                      onClick={() => onNavigate('assessment')}
-                      tabIndex={0}
-                      onKeyDown={(event) => {
-                        if (event.key === 'Enter') onNavigate('assessment')
-                      }}
-                    >
-                      <td>
-                        <div className="client-cell">
-                          <span className={`client-monogram ${client.id}`}>
-                            {client.monogram}
-                          </span>
-                          <span>
-                            <strong>{client.name}</strong>
-                            <small>{client.industry} · {client.employees} people</small>
-                          </span>
-                        </div>
-                      </td>
-                      <td>
-                        <strong>{client.depth}</strong>
-                        <small>{client.opportunities || '—'} opportunities</small>
-                      </td>
-                      <td>
-                        <div className="progress-cell">
-                          <span>
-                            <i style={{ width: `${client.progress}%` }} />
-                          </span>
-                          <small>{client.progress}%</small>
-                        </div>
-                      </td>
-                      <td>
-                        <strong>
-                          {client.potentialValue
-                            ? formatCurrency(client.potentialValue, true)
-                            : 'Not modelled'}
-                        </strong>
-                        <small className={`status-text ${client.status.toLowerCase().replaceAll(' ', '-')}`}>
-                          {client.status}
-                        </small>
-                      </td>
-                      <td>
-                        <strong>{client.nextDecision}</strong>
-                        <small>Lead: {client.lead}</small>
-                      </td>
-                      <td><ChevronRight size={17} /></td>
-                    </tr>
-                  ))}
-                </tbody>
-              </table>
-            </div>
-          </section>
-        </>
-      )}
     </div>
   )
 }
@@ -1694,78 +1451,6 @@ function ProductionPortfolio({
     </>
   )
 }
-
-function OperatingAtlas({
-  onNavigate,
-}: {
-  onNavigate: (view: ViewId) => void
-}) {
-  return (
-    <div className="operating-atlas">
-      <svg viewBox="0 0 800 400" role="img" aria-label="Operating model value map">
-        <defs>
-          <pattern id="minorGrid" width="20" height="20" patternUnits="userSpaceOnUse">
-            <path d="M 20 0 L 0 0 0 20" fill="none" stroke="currentColor" strokeWidth="0.4" />
-          </pattern>
-          <pattern id="majorGrid" width="100" height="100" patternUnits="userSpaceOnUse">
-            <rect width="100" height="100" fill="url(#minorGrid)" />
-            <path d="M 100 0 L 0 0 0 100" fill="none" stroke="currentColor" strokeWidth="0.8" />
-          </pattern>
-        </defs>
-        <rect width="800" height="400" fill="url(#majorGrid)" className="atlas-grid-fill" />
-        <path className="contour contour-a" d="M44 273 C118 201, 178 340, 282 278 S437 135, 536 215 S694 301, 776 222" />
-        <path className="contour contour-b" d="M41 305 C127 234, 197 371, 305 304 S439 173, 545 245 S677 342, 780 257" />
-        <path className="contour contour-c" d="M86 109 C196 45, 251 149, 355 94 S548 21, 727 104" />
-        <path className="network-line primary" d="M137 176 L309 135 L433 211 L618 150 L690 279" />
-        <path className="network-line" d="M309 135 L280 296 L433 211 L520 320 L690 279" />
-        <path className="network-line" d="M137 176 L201 326 L280 296" />
-        <circle cx="137" cy="176" r="42" className="value-zone zone-high" />
-        <circle cx="309" cy="135" r="51" className="value-zone zone-mid" />
-        <circle cx="433" cy="211" r="38" className="value-zone zone-high" />
-        <circle cx="618" cy="150" r="32" className="value-zone zone-mid" />
-        <circle cx="690" cy="279" r="28" className="value-zone zone-low" />
-        <g className="registration-mark" transform="translate(56 54)">
-          <path d="M-10 0 H10 M0 -10 V10" />
-          <circle r="5" />
-        </g>
-        <g className="registration-mark" transform="translate(742 346)">
-          <path d="M-10 0 H10 M0 -10 V10" />
-          <circle r="5" />
-        </g>
-      </svg>
-      <button className="map-node finance" onClick={() => onNavigate('assessment')}>
-        <span className="node-pin validated" />
-        <strong>Finance</strong>
-        <small>7 opportunities · {formatCurrency(386000, true)}</small>
-      </button>
-      <button className="map-node sales" onClick={() => onNavigate('portfolio')}>
-        <span className="node-pin validated" />
-        <strong>Sales</strong>
-        <small>5 opportunities · {formatCurrency(274000, true)}</small>
-      </button>
-      <button className="map-node operations" onClick={() => onNavigate('portfolio')}>
-        <span className="node-pin review" />
-        <strong>Operations</strong>
-        <small>4 opportunities · {formatCurrency(248000, true)}</small>
-      </button>
-      <button className="map-node service" onClick={() => onNavigate('portfolio')}>
-        <span className="node-pin validated" />
-        <strong>Customer service</strong>
-        <small>4 opportunities · {formatCurrency(168000, true)}</small>
-      </button>
-      <button className="map-node people" onClick={() => onNavigate('roadmap')}>
-        <span className="node-pin validated" />
-        <strong>People & culture</strong>
-        <small>2 opportunities · {formatCurrency(94000, true)}</small>
-      </button>
-      <div className="map-title-block">
-        <span>NORTHSTAR / OPERATING SURVEY</span>
-        <small>Revision 07 · Synthetic demonstration</small>
-      </div>
-    </div>
-  )
-}
-
 interface AssessmentProps {
   onNavigate: (view: ViewId) => void
   onManageAccess: () => void
@@ -1781,56 +1466,9 @@ function Assessment({
 }: AssessmentProps) {
   const { mode, session } = useAuth()
   const primaryOrganisation = activeContext?.organisation ?? session.organisations[0]
-  const canEditAssessment =
-    mode === 'demo' ||
-    Boolean(activeContext?.capabilities.canEditAssessment)
   const canManageAccess =
     mode === 'authenticated' &&
     ['owner', 'admin'].includes(primaryOrganisation?.role ?? '')
-  const [activities, setActivities] = usePersistentState<Activity[]>(
-    `latitude-invoice-activities:${activeContext?.scopeKey ?? 'demo'}`,
-    invoiceActivities,
-  )
-  const [selectedFunction, setSelectedFunction] = useState('finance')
-  const [customFunctions, setCustomFunctions] = usePersistentState<string[]>(
-    `latitude-custom-functions:${activeContext?.scopeKey ?? 'demo'}`,
-    [],
-  )
-  const [response, setResponse] = usePersistentState(
-    `latitude-exception-response:${activeContext?.scopeKey ?? 'demo'}`,
-    '',
-  )
-  const [questionResolved, setQuestionResolved] = usePersistentState(
-    `latitude-exception-resolved:${activeContext?.scopeKey ?? 'demo'}`,
-    false,
-  )
-  const [evidenceName, setEvidenceName] = usePersistentState<string | null>(
-    `latitude-evidence-name:${activeContext?.scopeKey ?? 'demo'}`,
-    null,
-  )
-  const [libraryOpen, setLibraryOpen] = useState(false)
-
-  const confirmed = activities.filter(
-    (activity) => activity.validation === 'Confirmed',
-  ).length
-
-  const updateValidation = (
-    id: string,
-    validation: Activity['validation'],
-  ) => {
-    setActivities((current) =>
-      current.map((activity) =>
-        activity.id === id ? { ...activity, validation } : activity,
-      ),
-    )
-  }
-
-  const addCustomFunction = () => {
-    const name = `Client-specific function ${customFunctions.length + 1}`
-    setCustomFunctions((current) => [...current, name])
-    setSelectedFunction(`custom-${customFunctions.length}`)
-  }
-
   return (
     <div className="page assessment-page">
       <PageHeading
@@ -1842,7 +1480,7 @@ function Assessment({
         }
         back="Client portfolio"
         dataLabel={
-          sharedAssessment
+          mode === 'authenticated'
             ? 'Shared production record'
             : 'Synthetic demonstration data'
         }
@@ -1874,253 +1512,7 @@ function Assessment({
           </div>
         }
       />
-
-      {mode === 'demo' && <AssessmentRail activeStep={3} />}
-
-      {mode === 'demo' ? (
-        <div className="assessment-workspace">
-        <aside className="function-index">
-          <div className="index-heading">
-            <div>
-              <h2>Operating model</h2>
-              <p>8 functions · 62 roles</p>
-            </div>
-            {canEditAssessment && (
-              <button aria-label="Add function" onClick={addCustomFunction}>
-                <Plus size={16} />
-              </button>
-            )}
-          </div>
-          <div className="function-list">
-            {functionAreas.map((item) => (
-              <button
-                key={item.id}
-                className={selectedFunction === item.id ? 'active' : ''}
-                onClick={() => setSelectedFunction(item.id)}
-              >
-                <span>
-                  <strong>{item.name}</strong>
-                  <small>{item.roles} roles · {item.processes} processes</small>
-                </span>
-                <i style={{ '--completion': `${item.completion}%` } as React.CSSProperties} />
-              </button>
-            ))}
-            {customFunctions.map((name, index) => (
-              <button
-                key={`${name}-${index}`}
-                className={selectedFunction === `custom-${index}` ? 'active' : ''}
-                onClick={() => setSelectedFunction(`custom-${index}`)}
-              >
-                <span>
-                  <strong>{name}</strong>
-                  <small>0 roles · 0 processes</small>
-                </span>
-                <i style={{ '--completion': '0%' } as React.CSSProperties} />
-              </button>
-            ))}
-          </div>
-          {canEditAssessment && (
-            <button className="add-outline-button" onClick={addCustomFunction}>
-              <Plus size={15} /> Add client-specific function
-            </button>
-          )}
-        </aside>
-
-        <section className="process-sheet">
-          <div className="sheet-coordinate coordinate-top">FIN / AP / P-04</div>
-          <div className="sheet-coordinate coordinate-side">REV 07</div>
-          <div className="process-heading">
-            <div>
-              <span className="breadcrumb-line">
-                Finance <ChevronRight size={13} /> Accounts payable
-              </span>
-              <h2>Invoice processing</h2>
-              <p>
-                10 activities mapped · {confirmed} client confirmed · 1 material
-                question open
-              </p>
-            </div>
-            <button
-              className="icon-text-button"
-              onClick={() => setLibraryOpen((current) => !current)}
-              aria-expanded={libraryOpen}
-            >
-              <Layers3 size={15} /> Process library
-            </button>
-          </div>
-
-          {libraryOpen && (
-            <div className="process-library-drawer">
-              <span>Suggested from the finance knowledge library</span>
-              <button onClick={() => setLibraryOpen(false)}>Supplier onboarding</button>
-              <button onClick={() => setLibraryOpen(false)}>Payment run</button>
-              <button onClick={() => setLibraryOpen(false)}>Expense processing</button>
-            </div>
-          )}
-
-          <div className="process-route" aria-label="Invoice process activities">
-            {activities.map((activity, index) => (
-              <div className="activity-row" key={activity.id}>
-                <div className="route-index">
-                  <span>{String(index + 1).padStart(2, '0')}</span>
-                  {index < activities.length - 1 && <i />}
-                </div>
-                <div className="activity-copy">
-                  <strong>{activity.name}</strong>
-                  <small>{activity.currentState}</small>
-                </div>
-                <span
-                  className={`opportunity-tag ${activity.opportunity
-                    .toLowerCase()
-                    .replaceAll(' ', '-')
-                    .replaceAll('+', 'plus')}`}
-                >
-                  {activity.opportunity}
-                </span>
-                <select
-                  aria-label={`Validation for ${activity.name}`}
-                  value={activity.validation}
-                  disabled={!canEditAssessment}
-                  onChange={(event) =>
-                    updateValidation(
-                      activity.id,
-                      event.target.value as Activity['validation'],
-                    )
-                  }
-                  className={`validation-select ${activity.validation.toLowerCase()}`}
-                >
-                  <option>Confirmed</option>
-                  <option>Partial</option>
-                  <option>Review</option>
-                </select>
-              </div>
-            ))}
-          </div>
-          {canEditAssessment && (
-            <button
-              className="add-activity-button"
-              onClick={() =>
-                setActivities((current) => [
-                  ...current,
-                  {
-                    id: `custom-${Date.now()}`,
-                    name: 'New client-specific activity',
-                    currentState: 'Describe current state',
-                    opportunity: 'No opportunity',
-                    validation: 'Review',
-                  },
-                ])
-              }
-            >
-              <Plus size={15} /> Add activity
-            </button>
-          )}
-        </section>
-
-        <aside className="advisor-rail">
-          <div className="advisor-heading">
-            <span><Sparkles size={17} /></span>
-            <div>
-              <h2>Advisor</h2>
-              <p>Progressive discovery</p>
-            </div>
-          </div>
-
-          {!questionResolved ? (
-            <div className="advisor-question">
-              <span className="question-type">MATERIAL QUESTION</span>
-              <h3>How often does an invoice need manual exception handling?</h3>
-              <p>
-                This changes the achievable automation rate, annual saving and
-                payback period for intelligent invoice handling.
-              </p>
-              <label htmlFor="exception-rate">Exception rate</label>
-              <div className="answer-field">
-                <input
-                  id="exception-rate"
-                  aria-label="Exception rate"
-                  value={response}
-                  onChange={(event) => setResponse(event.target.value)}
-                  placeholder="e.g. approximately 18%"
-                  disabled={!canEditAssessment}
-                />
-                <button
-                  aria-label="Submit answer"
-                  disabled={!canEditAssessment || !response.trim()}
-                  onClick={() => setQuestionResolved(true)}
-                >
-                  <ArrowRight size={17} />
-                </button>
-              </div>
-              <label className="evidence-button">
-                <Plus size={14} />
-                {evidenceName ?? 'Attach supporting evidence'}
-                <input
-                  type="file"
-                  accept=".pdf,.doc,.docx,.xls,.xlsx,.csv,.png,.jpg,.jpeg"
-                  disabled={!canEditAssessment}
-                  onChange={(event) =>
-                    setEvidenceName(event.target.files?.[0]?.name ?? null)
-                  }
-                />
-              </label>
-            </div>
-          ) : (
-            <div className="advisor-question resolved">
-              <span className="question-type"><Check size={13} /> ANSWER RECORDED</span>
-              <h3>Assumption updated to {response}</h3>
-              <p>
-                The estimated annual value remains within the current range.
-                Confidence increased from medium to high.
-              </p>
-              {canEditAssessment && (
-                <button
-                  className="evidence-button"
-                  onClick={() => setQuestionResolved(false)}
-                >
-                  Change answer
-                </button>
-              )}
-            </div>
-          )}
-
-          <div className="advisor-finding">
-            <div className="finding-title">
-              <Target size={16} />
-              <strong>Opportunity signal</strong>
-            </div>
-            <h3>Intelligent invoice handling</h3>
-            <p>
-              Seven activities form one coherent AI + automation opportunity.
-              The existing SharePoint and Power Platform environment improves
-              delivery fit.
-            </p>
-            <div className="finding-value">
-              <span>
-                <small>Potential annual value</small>
-                <strong>{formatCurrency(214000)}</strong>
-              </span>
-              <span>
-                <small>Opportunity score</small>
-                <strong>91 / 100</strong>
-              </span>
-            </div>
-            <button onClick={() => onNavigate('portfolio')}>
-              Open business case <ArrowRight size={15} />
-            </button>
-          </div>
-
-          <div className="assumption-note">
-            <CircleAlert size={16} />
-            <p>
-              <strong>Assumption discipline</strong>
-              Estimates are not guaranteed outcomes. Material decisions require
-              client validation.
-            </p>
-          </div>
-        </aside>
-        </div>
-      ) : sharedAssessment ? (
+      {sharedAssessment ? (
         <ProductionAssessmentOverview
           assessment={sharedAssessment}
           onManageWorkspace={() => onNavigate('admin')}
@@ -2134,8 +1526,7 @@ function Assessment({
           }
         />
       ) : null}
-
-      {mode === 'authenticated' &&
+      {
         primaryOrganisation &&
         sharedAssessment && (
           <LazyStage>
@@ -2204,9 +1595,9 @@ function ProductionAssessmentOverview({
             are relevant.
           </p>
         </div>
-        <button className="secondary-button" onClick={onManageWorkspace}>
+        {canEdit && <button className="secondary-button" onClick={onManageWorkspace}>
           Edit organisation library
-        </button>
+        </button>}
       </section>
       <LazyStage>
         <GuidedDiscovery
@@ -2218,549 +1609,6 @@ function ProductionAssessmentOverview({
     </>
   )
 }
-
-function AssessmentRail({ activeStep }: { activeStep: number }) {
-  return (
-    <nav className="assessment-rail" aria-label="Assessment progress">
-      {assessmentSteps.map((step, index) => (
-        <div
-          key={step}
-          className={`${index < activeStep ? 'complete' : ''} ${index === activeStep ? 'active' : ''}`}
-        >
-          <span>{index < activeStep ? <Check size={13} /> : index + 1}</span>
-          <small>{step}</small>
-          {index < assessmentSteps.length - 1 && <i />}
-        </div>
-      ))}
-    </nav>
-  )
-}
-
-function Portfolio({ onNavigate }: { onNavigate: (view: ViewId) => void }) {
-  const [filter, setFilter] = useState<'All' | Opportunity['stage']>('All')
-  const [selectedId, setSelectedId] = useState(opportunities[0].id)
-
-  const filtered = useMemo(
-    () =>
-      filter === 'All'
-        ? opportunities
-        : opportunities.filter((item) => item.stage === filter),
-    [filter],
-  )
-  const selected =
-    opportunities.find((item) => item.id === selectedId) ?? opportunities[0]
-  const annualValue = totalAnnualValue(opportunities)
-  const investment = totalInvestment(opportunities)
-
-  return (
-    <div className="page portfolio-page">
-      <PageHeading
-        title="Opportunity portfolio"
-        description="Northstar Services · Evidence-adjusted priorities across the operating model"
-        back="Assessment"
-        action={
-          <button
-            className="primary-button"
-            onClick={() => onNavigate('roadmap')}
-          >
-            Build roadmap <ArrowRight size={16} />
-          </button>
-        }
-      />
-
-      <section className="portfolio-summary opportunity-summary">
-        <div>
-          <small>Modelled annual value</small>
-          <strong>{formatCurrency(annualValue, true)}</strong>
-          <span>{formatCurrency(weightedConfidence(opportunities), true)} confidence-adjusted</span>
-        </div>
-        <div>
-          <small>Estimated investment</small>
-          <strong>{formatCurrency(investment, true)}</strong>
-          <span>Across 8 modelled initiatives</span>
-        </div>
-        <div>
-          <small>Portfolio return</small>
-          <strong>{(annualValue / investment).toFixed(1)}×</strong>
-          <span>Illustrative first-year value / investment</span>
-        </div>
-        <div>
-          <small>Quick wins</small>
-          <strong>{opportunities.filter((item) => item.stage === 'Quick win').length}</strong>
-          <span>{formatCurrency(opportunities.filter((item) => item.stage === 'Quick win').reduce((sum, item) => sum + item.annualValue, 0), true)} annual value</span>
-        </div>
-      </section>
-
-      <div className="portfolio-analysis">
-        <section className="matrix-panel">
-          <div className="panel-heading">
-            <div>
-              <h2>Value / implementation effort</h2>
-              <p>Select a plotted opportunity to inspect the evidence</p>
-            </div>
-            <span className="axis-note">Bubble size = annual value</span>
-          </div>
-          <OpportunityMatrix
-            selectedId={selected.id}
-            onSelect={setSelectedId}
-          />
-        </section>
-
-        <aside className="opportunity-inspector">
-          <div className="inspector-heading">
-            <span className="score-stamp">{selected.score}</span>
-            <div>
-              <small>{selected.function} / {selected.process}</small>
-              <h2>{selected.title}</h2>
-            </div>
-          </div>
-          <p className="inspector-description">{selected.description}</p>
-          <div className="inspector-measures">
-            <span>
-              <small>Annual value</small>
-              <strong>{formatCurrency(selected.annualValue)}</strong>
-            </span>
-            <span>
-              <small>Investment</small>
-              <strong>{formatCurrency(selected.investment)}</strong>
-            </span>
-            <span>
-              <small>Payback</small>
-              <strong>{paybackMonths(selected)} months</strong>
-            </span>
-            <span>
-              <small>Confidence</small>
-              <strong>{selected.confidence}</strong>
-            </span>
-          </div>
-          <div className="solution-route">
-            <span>BUSINESS PROBLEM</span>
-            <strong>{selected.activity}</strong>
-            <i />
-            <span>REQUIRED CAPABILITY</span>
-            <strong>{selected.capability}</strong>
-            <i />
-            <span>MICROSOFT SOLUTION</span>
-            <strong>{selected.solution}</strong>
-          </div>
-          <div className="evidence-strip">
-            <small>Evidence and assumptions</small>
-            <p>{selected.provenance}</p>
-          </div>
-          <button
-            className="inspector-action"
-            onClick={() => onNavigate('report')}
-          >
-            Review full business case <ArrowRight size={15} />
-          </button>
-        </aside>
-      </div>
-
-      <section className="opportunity-ledger">
-        <div className="panel-heading">
-          <div>
-            <h2>Prioritisation ledger</h2>
-            <p>Every recommendation remains traceable to process evidence</p>
-          </div>
-          <div className="filter-tabs" aria-label="Opportunity stage filter">
-            {(['All', 'Quick win', 'Near-term', 'Strategic', 'Monitor'] as const).map(
-              (stage) => (
-                <button
-                  key={stage}
-                  className={filter === stage ? 'active' : ''}
-                  onClick={() => setFilter(stage)}
-                >
-                  {stage}
-                </button>
-              ),
-            )}
-          </div>
-        </div>
-        <div className="opportunity-list">
-          {filtered.map((item) => (
-            <button
-              key={item.id}
-              className={selected.id === item.id ? 'selected' : ''}
-              onClick={() => setSelectedId(item.id)}
-            >
-              <span className="score-cell">{item.score}</span>
-              <span className="opportunity-name">
-                <strong>{item.title}</strong>
-                <small>{item.function} · {item.process}</small>
-              </span>
-              <span>
-                <small>Type</small>
-                <strong>{item.type}</strong>
-              </span>
-              <span>
-                <small>Annual value</small>
-                <strong>{formatCurrency(item.annualValue)}</strong>
-              </span>
-              <span>
-                <small>Readiness</small>
-                <strong>{item.readiness}%</strong>
-              </span>
-              <span className={`stage-chip ${item.stage.toLowerCase().replaceAll(' ', '-')}`}>
-                {item.stage}
-              </span>
-              <ChevronRight size={16} />
-            </button>
-          ))}
-        </div>
-      </section>
-    </div>
-  )
-}
-
-function OpportunityMatrix({
-  selectedId,
-  onSelect,
-}: {
-  selectedId: string
-  onSelect: (id: string) => void
-}) {
-  return (
-    <div className="opportunity-matrix">
-      <div className="matrix-quadrant top-left">STRATEGIC BETS</div>
-      <div className="matrix-quadrant top-right">PRIORITISE</div>
-      <div className="matrix-quadrant bottom-left">MONITOR</div>
-      <div className="matrix-quadrant bottom-right">FOUNDATIONAL</div>
-      <span className="matrix-axis y">BUSINESS VALUE</span>
-      <span className="matrix-axis x">LOWER EFFORT →</span>
-      {opportunities.map((item, index) => {
-        const size = 32 + item.annualValue / 9500
-        return (
-          <button
-            key={item.id}
-            className={`${selectedId === item.id ? 'selected' : ''} risk-${item.risk.toLowerCase()}`}
-            style={{
-              width: size,
-              height: size,
-              left: `${13 + (100 - item.complexity) * 0.75}%`,
-              bottom: `${10 + item.score * 0.72}%`,
-              '--delay': `${index * 55}ms`,
-            } as React.CSSProperties}
-            onClick={() => onSelect(item.id)}
-            aria-label={`${item.title}, score ${item.score}, annual value ${formatCurrency(item.annualValue)}`}
-          >
-            {item.score}
-          </button>
-        )
-      })}
-    </div>
-  )
-}
-
-function Roadmap({ onNavigate }: { onNavigate: (view: ViewId) => void }) {
-  const periods = ['Now', 'Q4 2026', 'Q1 2027', 'Q2 2027'] as const
-
-  return (
-    <div className="page roadmap-page">
-      <PageHeading
-        title="12-month roadmap"
-        description="Northstar Services · Sequenced by value, readiness and dependency"
-        back="Opportunity portfolio"
-        action={
-          <button
-            className="primary-button"
-            onClick={() => onNavigate('report')}
-          >
-            Prepare executive report <ArrowRight size={16} />
-          </button>
-        }
-      />
-
-      <div className="roadmap-advisory">
-        <div>
-          <Compass size={21} />
-          <p>
-            <strong>Recommended route</strong>
-            Begin with two bounded workflow pilots while establishing the
-            governance and data foundations required by later AI initiatives.
-          </p>
-        </div>
-        <span>7 initiatives · {formatCurrency(902000)} modelled annual value</span>
-      </div>
-
-      <section className="roadmap-sheet">
-        <div className="roadmap-grid">
-          {periods.map((period, periodIndex) => (
-            <div className="roadmap-column" key={period}>
-              <div className="period-heading">
-                <span>{String(periodIndex + 1).padStart(2, '0')}</span>
-                <div>
-                  <strong>{period}</strong>
-                  <small>
-                    {periodIndex === 0
-                      ? '0–30 days'
-                      : `${periodIndex * 3}-${periodIndex * 3 + 3} months`}
-                  </small>
-                </div>
-              </div>
-              <div className="period-track">
-                {roadmap
-                  .filter((item) => item.period === period)
-                  .map((item) => (
-                    <article
-                      key={item.id}
-                      className={`initiative ${item.stage.toLowerCase().replaceAll(' ', '-')}`}
-                    >
-                      <div className="initiative-state">
-                        <span>{item.stage}</span>
-                        <i>{item.status}</i>
-                      </div>
-                      <h3>{item.title}</h3>
-                      <p>{item.owner}</p>
-                      {item.value > 0 && (
-                        <strong>{formatCurrency(item.value)} / year</strong>
-                      )}
-                      {item.dependency && (
-                        <small className="dependency">
-                          <Route size={12} /> Depends on governance
-                        </small>
-                      )}
-                    </article>
-                  ))}
-              </div>
-            </div>
-          ))}
-        </div>
-        <div className="dependency-line line-one" aria-hidden="true" />
-        <div className="dependency-line line-two" aria-hidden="true" />
-      </section>
-
-      <div className="roadmap-lower">
-        <section className="readiness-table">
-          <div className="panel-heading">
-            <div>
-              <h2>Delivery conditions</h2>
-              <p>Foundations that determine whether value can be realised</p>
-            </div>
-          </div>
-          <div className="condition-row">
-            <span className="condition-status good"><Check size={14} /></span>
-            <span>
-              <strong>Executive sponsorship</strong>
-              <small>COO named as accountable sponsor</small>
-            </span>
-            <em>Ready</em>
-          </div>
-          <div className="condition-row">
-            <span className="condition-status warning">!</span>
-            <span>
-              <strong>Data ownership</strong>
-              <small>Skills and delivery data owners not agreed</small>
-            </span>
-            <em>Action needed</em>
-          </div>
-          <div className="condition-row">
-            <span className="condition-status warning">!</span>
-            <span>
-              <strong>Responsible AI controls</strong>
-              <small>Human review and escalation thresholds required</small>
-            </span>
-            <em>Action needed</em>
-          </div>
-          <div className="condition-row">
-            <span className="condition-status good"><Check size={14} /></span>
-            <span>
-              <strong>Microsoft foundation</strong>
-              <small>M365, SharePoint and Power Platform already adopted</small>
-            </span>
-            <em>Ready</em>
-          </div>
-        </section>
-
-        <section className="maturity-panel">
-          <div className="panel-heading">
-            <div>
-              <h2>AI maturity baseline</h2>
-              <p>Level 3 · Adopting</p>
-            </div>
-            <span className="maturity-level">2.9 / 5</span>
-          </div>
-          <div className="maturity-bars">
-            {maturity.map((item) => (
-              <div key={item.dimension}>
-                <span>
-                  <strong>{item.dimension}</strong>
-                  <small>{item.score.toFixed(1)}</small>
-                </span>
-                <i><b style={{ width: `${item.score * 20}%` }} /></i>
-              </div>
-            ))}
-          </div>
-        </section>
-      </div>
-    </div>
-  )
-}
-
-function Report({ onNotify }: { onNotify: (message: string) => void }) {
-  const reportSections = [
-    'Cover',
-    'Executive summary',
-    'Top opportunities',
-  ]
-
-  return (
-    <div className="page report-page">
-      <PageHeading
-        title="Executive report"
-        description="Northstar Services · Assessment revision 07"
-        back="Roadmap"
-        action={
-          <div className="heading-actions">
-            <button
-              className="secondary-button"
-              onClick={() => onNotify('Secure review link copied')}
-            >
-              <Share2 size={16} /> Share review
-            </button>
-            <button className="primary-button" onClick={() => window.print()}>
-              <Download size={16} /> Export report
-            </button>
-          </div>
-        }
-      />
-
-      <div className="report-layout">
-        <aside className="report-contents">
-          <h2>Report contents</h2>
-          {reportSections.map((item, index) => (
-            <a
-              key={item}
-              href={index === 0 ? '#report-cover' : index === 1 ? '#report-0' : '#report-4'}
-              className={index === 0 ? 'active' : ''}
-            >
-              <span>{String(index + 1).padStart(2, '0')}</span>
-              {item}
-            </a>
-          ))}
-          <div className="report-status">
-            <Check size={16} />
-            <p>
-            <strong>Preview ready</strong>
-            3 rendered sections
-            </p>
-          </div>
-        </aside>
-
-        <article className="report-document">
-          <header className="report-cover" id="report-cover">
-            <div className="report-brand">
-              <Compass size={24} />
-              <strong>Latitude</strong>
-            </div>
-            <div className="cover-map" aria-hidden="true">
-              <svg viewBox="0 0 700 300">
-                <path d="M16 191 C100 107 180 255 271 179 S421 66 506 147 S626 233 690 170" />
-                <path d="M12 225 C108 139 187 289 290 211 S430 101 518 181 S627 269 696 202" />
-                <path d="M72 78 C167 14 264 123 352 69 S523 19 657 83" />
-                <circle cx="145" cy="170" r="35" />
-                <circle cx="317" cy="137" r="50" />
-                <circle cx="487" cy="174" r="29" />
-              </svg>
-            </div>
-            <div className="report-title">
-              <p>Prepared for Northstar Services · Synthetic demonstration</p>
-              <h1>AI & Automation<br />Opportunity Assessment</h1>
-              <div>
-                <span>Assessment date<strong>02 September 2026</strong></span>
-                <span>Prepared by<strong>Arcline Advisory</strong></span>
-                <span>Classification<strong>Leadership confidential</strong></span>
-              </div>
-            </div>
-          </header>
-
-          <section className="report-section executive-summary" id="report-0">
-            <div className="report-section-heading">
-              <span>EXECUTIVE SUMMARY</span>
-              <small>NORTHSTAR / REV 07</small>
-            </div>
-            <h2>A practical route to {formatCurrency(1240000, true)} in modelled annual value</h2>
-            <p className="report-lead">
-              Northstar has a credible opportunity to reduce administrative
-              effort, improve service responsiveness and strengthen delivery
-              decisions. The strongest immediate case is not broad AI
-              transformation—it is a focused sequence of governed workflow
-              improvements built on technology already in place.
-            </p>
-            <div className="report-finding-band">
-              <div>
-                <strong>24</strong>
-                <span>opportunities identified</span>
-              </div>
-              <div>
-                <strong>{formatCurrency(902000, true)}</strong>
-                <span>value in the recommended roadmap</span>
-              </div>
-              <div>
-                <strong>3</strong>
-                <span>high-confidence quick wins</span>
-              </div>
-              <div>
-                <strong>2.9 / 5</strong>
-                <span>AI maturity · Adopting</span>
-              </div>
-            </div>
-            <div className="report-columns">
-              <div>
-                <h3>What we recommend now</h3>
-                <p>
-                  Pilot intelligent invoice handling and employee lifecycle
-                  orchestration while establishing a small, accountable AI
-                  governance forum.
-                </p>
-              </div>
-              <div>
-                <h3>What we would not implement yet</h3>
-                <p>
-                  Defer contract obligation analysis and cash-flow prediction
-                  until data quality, risk thresholds and accountable owners
-                  are established.
-                </p>
-              </div>
-            </div>
-          </section>
-
-          <section className="report-section report-opportunities" id="report-4">
-            <div className="report-section-heading">
-              <span>TOP OPPORTUNITIES</span>
-              <small>VALUE / FEASIBILITY / EVIDENCE</small>
-            </div>
-            <h2>The first three moves are bounded, measurable and ready to validate</h2>
-            <div className="report-opportunity-list">
-              {opportunities.slice(0, 3).map((item, index) => (
-                <div key={item.id}>
-                  <span className="report-rank">{index + 1}</span>
-                  <span>
-                    <small>{item.function} · {item.type}</small>
-                    <strong>{item.title}</strong>
-                    <p>{item.nextStep}</p>
-                  </span>
-                  <span className="report-value">
-                    <strong>{formatCurrency(item.annualValue)}</strong>
-                    <small>annual value · score {item.score}</small>
-                  </span>
-                </div>
-              ))}
-            </div>
-            <footer>
-              <p>
-                Values are estimates, not guaranteed outcomes. Each business
-                case identifies organisation-provided data, calculations,
-                benchmarks, AI estimates and assumptions.
-              </p>
-              <span>08</span>
-            </footer>
-          </section>
-        </article>
-      </div>
-    </div>
-  )
-}
-
 interface PageHeadingProps {
   title: string
   description: string

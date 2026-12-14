@@ -3,7 +3,7 @@ import { createApp } from './app'
 import { config } from './config'
 import { pool, recreatePoolWithConnectionString } from './db'
 import { runMigrations } from './migrate'
-import { startEmbeddedPostgres } from './lib/pglite-server'
+import { closeEmbeddedPostgres, startEmbeddedPostgres } from './lib/pglite-server'
 import { reclaimExpiredReportJobs } from './services/report-jobs'
 import { refreshWatchedPacks } from './services/working-pack'
 
@@ -23,9 +23,8 @@ const refreshTimer = setInterval(async () => {
 refreshTimer.unref()
 
 async function bootstrap() {
-  if (!process.env.DATABASE_URL) {
+  if (config.databaseUrl === 'embedded-pglite') {
     const embeddedUrl = await startEmbeddedPostgres()
-    process.env.DATABASE_URL = embeddedUrl
     recreatePoolWithConnectionString(embeddedUrl)
   }
   await runMigrations({ closePool: false })
@@ -48,6 +47,7 @@ async function shutdown(signal: string) {
   console.log(`${signal} received; closing server`)
   server.close(async (error) => {
     await pool.end()
+    await closeEmbeddedPostgres()
     if (error) {
       console.error('Server shutdown failed', error)
       process.exitCode = 1

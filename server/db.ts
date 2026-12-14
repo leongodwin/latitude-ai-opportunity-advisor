@@ -10,8 +10,8 @@ export interface Queryable {
 
 export let pool = new Pool({
   connectionString:
-    process.env.DATABASE_URL && process.env.DATABASE_URL !== 'embedded-pglite'
-      ? process.env.DATABASE_URL
+    config.databaseUrl !== 'embedded-pglite'
+      ? config.databaseUrl
       : undefined,
   max: 15,
   idleTimeoutMillis: 30_000,

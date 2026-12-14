@@ -2,28 +2,29 @@
 
 ## Product intent & audience
 
-- App includes an authentication flow (sign-in page with account creation and session handling).
-- Runs inside Bolt: local Docker PostgreSQL is not available; embedded database is the supported data layer.
+- Vite + React app with an API server and PostgreSQL database layer.
+- Runs inside Bolt's managed environment; user is debugging server startup and database connectivity issues rather than building new features.
 
 ## Brand personality & voice
 
-- No explicit brand direction observed yet; error/fix messaging has been plain and technical.
+- Not yet inferred; no brand/UI content observed.
 
 ## Visual design & UX direction
 
-- Sign-in page surfaces server-availability errors to the user ("Application server unavailable…"), suggesting visible, actionable API/DB status messaging.
-- Framework: Vite + React. Dev flow relies on Vite proxying `/api/*` to the backend API.
+- Web UI displays error banners (e.g., "Application server unavailable… Start PostgreSQL and the API, then retry.") — a status/health-check pattern exists connecting frontend to API availability.
+- No styling, layout, or component conventions observed yet.
 
 ## Decisions, constraints & rationale
 
-- `.env` override pointing API at Docker PostgreSQL (port 5432) was removed: Bolt-incompatible and caused API startup failure before Vite could proxy auth requests.
-- Embedded database is used instead of external PostgreSQL.
-- A corrupted/unusable embedded database folder was preserved as a backup (not deleted) and a fresh database was initialized automatically.
-- Verified end-to-end after fix: API starts, health check passes, account creation works, `/api/auth/me` returns session, full build passes.
+- The default Docker PostgreSQL URL in `.env` (`postgres://latitude:...@localhost:5432/latitude`) is treated as a placeholder, not a real connection target; the server falls back to an embedded database instead. The line may remain in `.env` but is deliberately ignored.
+- Real external database URLs, when supplied, are still honored.
+- Embedded database folder can be left in a bad state when Bolt stops the process; startup now recovers it in place without deleting, and shutdown closes the embedded DB explicitly.
+- Bolt regenerates/restores `.env` from template, so editing `.env` alone is unreliable — robustness must live in server code.
+- Authentication exists (sign-in flow referenced); credentials/secrets are kept in secure storage, never in memory files.
+- Verified: API startup, health check, full stop-and-restart cycle, and full build all pass.
 
 ## Open questions & assumptions
 
-- Assumption: embedded database directory can become stale/corrupt across restarts; recovery path (backup + recreate) may be needed again.
-- Assumption: users must create a new account after the fresh database reset (previous accounts were lost with the corrupted folder).
-- Unknown whether data migration from the backed-up database folder is desired later.
-- Any credentials/secrets (if introduced later) must go in secure storage; never store them in this memory or in code.
+- Assumed the embedded database is the intended data store for this environment; production deployment target is unknown.
+- It's unclear whether the user wants the `.env` line physically removed or just ignored (current approach: ignored).
+- Long-term data persistence of the embedded DB across Bolt sessions is unverified beyond restart cycles.

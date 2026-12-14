@@ -27,7 +27,10 @@ const configSchema = z
     OPENROUTER_TOTAL_TIMEOUT_MS: z.coerce.number().int().min(1000).max(60000).default(30000),
   })
   .superRefine((value, context) => {
-    if (!value.DATABASE_URL) {
+    if (
+      !value.DATABASE_URL ||
+      value.DATABASE_URL === 'postgres://latitude:latitude@localhost:5432/latitude'
+    ) {
       value.DATABASE_URL = 'embedded-pglite'
     }
     if (!value.APP_ORIGIN && value.NODE_ENV !== 'production') {

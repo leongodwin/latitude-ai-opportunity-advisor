@@ -1,4 +1,4 @@
-import { apiTransport } from './apiTransport'
+import { apiTransport, storeSessionToken } from './apiTransport'
 import { sharedReads } from './workspaceReads'
 
 const inFlight = sharedReads()
@@ -114,6 +114,17 @@ export function apiRequest<T>(path: string, options: RequestInit = {}): Promise<
   return request<T>(path, options)
 }
 
+/** Session tokens are set on login/register and cleared on logout so the
+ * Authorization header fallback keeps working when cookies are blocked. */
+export function bindSessionTokenFromResponse(response: Response) {
+  const header = response.headers.get('x-session-token')
+  if (header) storeSessionToken(header)
+}
+
+export function clearSessionToken() {
+  storeSessionToken(null)
+}
+
 async function request<T>(
   path: string,
   options: RequestInit = {},
@@ -142,6 +153,8 @@ async function request<T>(
     finishRequest(options.method, undefined, path)
     return undefined as T
   }
+
+  bindSessionTokenFromResponse(response)
 
   const body = (await response.json().catch(() => null)) as (T & ErrorResponse) | null
   if (body === null) {

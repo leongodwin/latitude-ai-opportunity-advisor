@@ -27,7 +27,7 @@ test('Bolt JSON and binary requests use the same API transport and reject unsafe
   await apiTransport('/api/auth/me', {}, '')
   await apiTransport('/api/reports/export', { method: 'POST' }, 'https://api.example.org')
   assert.equal(send.mock.calls[0].arguments[1]?.credentials, 'same-origin')
-  assert.equal(send.mock.calls[1].arguments[0], 'https://api.example.org/api/reports/export')
+  assert.equal(send.mock.calls[1].arguments[0], 'https://api.example.org/functions/v1/api/reports/export')
   assert.equal(send.mock.calls[1].arguments[1]?.credentials, 'include')
   assert.throws(() => apiTransport('//other.org/api/auth/me'))
   assert.throws(() => apiTransport('/api/auth/me', {}, 'http://api.example.org'))

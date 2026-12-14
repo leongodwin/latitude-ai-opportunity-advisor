@@ -1,0 +1,126 @@
+/*
+# Latitude assessment progress triggers
+
+1. New Functions
+- `recalculate_assessment_progress(uuid)`: recomputes the persisted progress column.
+- `assessment_progress_trigger()`: trigger wrapper.
+2. Triggers
+- On `assessment_discovery_items`, `assessment_opportunities`,
+  `assessment_validation_records`, `roadmap_initiatives`.
+3. Security
+- Private schema; no client grants.
+*/
+SET search_path TO latitude, extensions;
+
+CREATE OR REPLACE FUNCTION recalculate_assessment_progress(target_assessment uuid)
+RETURNS void
+LANGUAGE plpgsql
+AS $$
+DECLARE
+  selected_discovery integer;
+  opportunity_count integer;
+  complete_opportunities integer;
+  confirmed_evidence integer;
+  process_validations integer;
+  confirmed_process_validations integer;
+  value_count integer;
+  roadmap_ready integer;
+  confirmed_decisions integer;
+  calculated integer;
+BEGIN
+  WITH opportunities AS (
+    SELECT id, discovery_item_id, process_knowledge_id
+    FROM assessment_opportunities
+    WHERE assessment_id = target_assessment AND status <> 'archived'
+  ),
+  validations AS (
+    SELECT v.*,
+      EXISTS (
+        SELECT 1 FROM opportunities o
+        WHERE o.id = v.opportunity_id
+           OR (v.opportunity_id IS NULL AND o.discovery_item_id = v.discovery_item_id)
+           OR (v.opportunity_id IS NULL AND o.process_knowledge_id = v.knowledge_item_id)
+      ) AS linked
+    FROM assessment_validation_records v
+    WHERE v.assessment_id = target_assessment AND v.status <> 'superseded'
+  ),
+  roadmap AS (
+    SELECT DISTINCT r.opportunity_id
+    FROM roadmap_initiatives r
+    WHERE r.assessment_id = target_assessment AND r.opportunity_id IS NOT NULL
+      AND r.status <> 'cancelled' AND r.owner_user_id IS NOT NULL
+      AND r.target_date IS NOT NULL AND jsonb_array_length(r.success_measures) > 0
+  )
+  SELECT
+    (SELECT count(*)::int FROM assessment_discovery_items
+     WHERE assessment_id = target_assessment AND kind = 'use_case' AND status = 'selected'),
+    (SELECT count(*)::int FROM opportunities),
+    (SELECT count(*)::int FROM assessment_opportunities
+     WHERE assessment_id = target_assessment AND status <> 'archived'
+       AND title <> '' AND description <> '' AND desired_outcome <> ''
+       AND owner_user_id IS NOT NULL AND next_step <> ''),
+    (SELECT count(*)::int FROM validations WHERE linked AND (status = 'validated' OR outcome = 'confirmed')),
+    (SELECT count(*)::int FROM validations WHERE subject_type IN ('process', 'activity')),
+    (SELECT count(*)::int FROM validations
+     WHERE subject_type IN ('process', 'activity')
+       AND (status = 'validated' OR outcome = 'confirmed')),
+    (SELECT count(*)::int FROM assessment_opportunities
+     WHERE assessment_id = target_assessment AND status <> 'archived'
+       AND (annual_value IS NOT NULL OR annual_value_low IS NOT NULL
+         OR annual_value_base IS NOT NULL OR annual_value_high IS NOT NULL)),
+    (SELECT count(*)::int FROM roadmap
+     WHERE opportunity_id IN (SELECT id FROM opportunities)),
+    (SELECT count(*)::int FROM validations
+     WHERE linked AND subject_type = 'decision'
+       AND (status = 'validated' OR outcome = 'confirmed'))
+  INTO selected_discovery, opportunity_count, complete_opportunities,
+       confirmed_evidence, process_validations, confirmed_process_validations,
+       value_count, roadmap_ready, confirmed_decisions;
+
+  calculated := LEAST(100,
+    CASE WHEN selected_discovery > 0 THEN 15 ELSE 0 END
+    + round(15 * LEAST(confirmed_evidence::numeric / GREATEST(opportunity_count, 1), 1))
+    + round(15 * CASE WHEN process_validations > 0
+                      THEN LEAST(confirmed_process_validations::numeric / process_validations, 1)
+                      ELSE 0 END)
+    + round(15 * LEAST(complete_opportunities::numeric / GREATEST(opportunity_count, 1), 1))
+    + round(15 * LEAST(value_count::numeric / GREATEST(opportunity_count, 1), 1))
+    + round(15 * LEAST(roadmap_ready::numeric / GREATEST(opportunity_count, 1), 1))
+    + round(10 * LEAST(confirmed_decisions::numeric / GREATEST(opportunity_count, 1), 1))
+  );
+
+  UPDATE assessments
+  SET progress = calculated, updated_at = now()
+  WHERE id = target_assessment;
+END;
+$$;
+
+CREATE OR REPLACE FUNCTION assessment_progress_trigger()
+RETURNS trigger
+LANGUAGE plpgsql
+AS $$
+BEGIN
+  PERFORM recalculate_assessment_progress(COALESCE(NEW.assessment_id, OLD.assessment_id));
+  RETURN COALESCE(NEW, OLD);
+END;
+$$;
+
+DROP TRIGGER IF EXISTS assessment_discovery_progress_trigger ON assessment_discovery_items;
+CREATE TRIGGER assessment_discovery_progress_trigger
+AFTER INSERT OR UPDATE OR DELETE ON assessment_discovery_items
+FOR EACH ROW EXECUTE FUNCTION assessment_progress_trigger();
+
+DROP TRIGGER IF EXISTS assessment_opportunity_progress_trigger ON assessment_opportunities;
+CREATE TRIGGER assessment_opportunity_progress_trigger
+AFTER INSERT OR UPDATE OR DELETE ON assessment_opportunities
+FOR EACH ROW EXECUTE FUNCTION assessment_progress_trigger();
+
+DROP TRIGGER IF EXISTS assessment_validation_progress_trigger ON assessment_validation_records;
+CREATE TRIGGER assessment_validation_progress_trigger
+AFTER INSERT OR UPDATE OR DELETE ON assessment_validation_records
+FOR EACH ROW EXECUTE FUNCTION assessment_progress_trigger();
+
+DROP TRIGGER IF EXISTS roadmap_progress_trigger ON roadmap_initiatives;
+CREATE TRIGGER roadmap_progress_trigger
+AFTER INSERT OR UPDATE OR DELETE ON roadmap_initiatives
+FOR EACH ROW EXECUTE FUNCTION assessment_progress_trigger();

@@ -1,0 +1,17 @@
+{
+  "imports": {
+    "express": "./shims/express.ts",
+    "express-rate-limit": "./shims/express-rate-limit.ts",
+    "cookie-parser": "./shims/cookie-parser.ts",
+    "helmet": "./shims/helmet.ts",
+    "pino": "./shims/pino.ts",
+    "pino-http": "./shims/pino-http.ts",
+    "pg": "npm:pg@8.23.0",
+    "zod": "npm:zod@4.5.4",
+    "fflate": "npm:fflate@0.8.4",
+    "hash-wasm": "npm:hash-wasm@4.13.0",
+    "exceljs": "npm:exceljs@4.4.0",
+    "pptxgenjs": "npm:pptxgenjs@4.0.1",
+    "pdfkit": "npm:pdfkit@0.21.0"
+  }
+}

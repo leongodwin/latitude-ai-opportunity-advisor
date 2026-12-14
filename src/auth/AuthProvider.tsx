@@ -4,7 +4,7 @@ import {
   useMemo,
   useState,
 } from 'react'
-import { ApiError, apiRequest } from '../lib/api'
+import { ApiError, apiRequest, clearSessionToken } from '../lib/api'
 import { AuthContext, type AuthValue, type UserSession } from './authContext'
 import { AuthScreen } from './AuthScreen'
 
@@ -132,6 +132,7 @@ export function AuthProvider({ children }: { children: React.ReactNode }) {
     }
 
     await apiRequest('/api/auth/logout', { method: 'POST' })
+    clearSessionToken()
     setState({ status: 'unauthenticated' })
   }, [state.status])
 

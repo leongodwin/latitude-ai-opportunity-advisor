@@ -1,0 +1,6 @@
+# Bolt server function configuration
+project_id = "latitude-ai-opportunity-advisor"
+
+[functions.api]
+verify_jwt = false
+import_map = "./functions/api/import_map.json"

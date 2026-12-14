@@ -2,7 +2,7 @@ name: Validate Latitude
 
 on:
   push:
-    branches: [main]
+    branches: [main, bolt]
   pull_request:
 
 permissions:
@@ -45,3 +45,4 @@ jobs:
         env:
           NODE_ENV: production
       - run: npm test
+      - run: npm run test:bolt

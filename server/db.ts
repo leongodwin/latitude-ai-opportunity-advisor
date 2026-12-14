@@ -13,10 +13,11 @@ export let pool = new Pool({
     config.databaseUrl !== 'embedded-pglite'
       ? config.databaseUrl
       : undefined,
-  max: 15,
+  options: config.databaseSchema === 'latitude' ? '-c search_path=latitude,extensions' : undefined,
+  max: config.databaseSchema === 'latitude' ? 5 : 15,
   idleTimeoutMillis: 30_000,
   connectionTimeoutMillis: 5_000,
-  ssl: config.nodeEnv === 'production' ? { rejectUnauthorized: true } : false,
+  ssl: config.nodeEnv === 'production' ? { rejectUnauthorized: true, ca: config.databaseCa } : false,
 })
 
 export function recreatePoolWithConnectionString(connectionString: string) {
@@ -26,7 +27,7 @@ export function recreatePoolWithConnectionString(connectionString: string) {
     max: 15,
     idleTimeoutMillis: 30_000,
     connectionTimeoutMillis: 5_000,
-    ssl: config.nodeEnv === 'production' ? { rejectUnauthorized: true } : false,
+    ssl: config.nodeEnv === 'production' ? { rejectUnauthorized: true, ca: config.databaseCa } : false,
   })
   attachPoolErrorHandler(pool)
   void oldPool.end().catch(() => undefined)

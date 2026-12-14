@@ -11,12 +11,14 @@ test('a save elsewhere cannot hide an unsaved draft or a conflicting edit', asyn
   const fetch = globalThis.fetch
   try {
     globalThis.fetch=async()=>new Response(null,{status:204})
-    await apiRequest('/test',{method:'PATCH'})
+    await apiRequest('/api/test',{method:'PATCH'})
     assert.equal(activitySnapshot().status,'dirty')
     release()
     assert.equal(activitySnapshot().status,'saved')
     globalThis.fetch=async()=>new Response(null,{status:404})
-    await assert.rejects(apiRequest('/test'))
+    await assert.rejects(apiRequest('/api/test'))
+    globalThis.fetch=async()=>new Response('<html>Static page</html>',{status:200})
+    await assert.rejects(apiRequest('/api/test'), /unexpected response/)
     assert.equal(activitySnapshot().status,'saved')
   }finally{
     globalThis.fetch=fetch

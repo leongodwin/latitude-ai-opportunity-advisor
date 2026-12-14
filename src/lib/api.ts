@@ -1,3 +1,4 @@
+import { apiTransport } from './apiTransport'
 import { sharedReads } from './workspaceReads'
 
 const inFlight = sharedReads()
@@ -120,9 +121,8 @@ async function request<T>(
   let response: Response
   beginRequest(options.method)
   try {
-    response = await fetch(path, {
+    response = await apiTransport(path, {
       ...options,
-      credentials: 'same-origin',
       headers: {
         ...(options.body ? { 'Content-Type': 'application/json' } : {}),
         ...options.headers,
@@ -143,7 +143,13 @@ async function request<T>(
     return undefined as T
   }
 
-  const body = (await response.json().catch(() => ({}))) as T & ErrorResponse
+  const body = (await response.json().catch(() => null)) as (T & ErrorResponse) | null
+  if (body === null) {
+    const error = new ApiError(response.status === 401 ? 0 : response.status, 'api_unavailable',
+      'The API returned an unexpected response. Check the API address and deployment')
+    finishRequest(options.method, error)
+    throw error
+  }
   if (!response.ok) {
     if ([401, 403, 409].includes(response.status)) {
       inFlight.clear()

@@ -13,7 +13,9 @@ const configSchema = z
   .object({
     NODE_ENV: z.enum(['development', 'test', 'production']).default('development'),
     PORT: z.coerce.number().int().min(1).max(65535).default(3001),
-    DATABASE_URL: z.string().min(1).optional(),
+    DATABASE_URL: z.string().optional(),
+    DATABASE_SCHEMA: z.enum(['public', 'latitude']).default('public'),
+    DATABASE_CA_CERT: z.string().optional(),
     APP_ORIGIN: z.string().url().optional(),
     SESSION_COOKIE_NAME: z.string().regex(/^[a-zA-Z0-9_-]+$/).default('latitude_session'),
     SESSION_TTL_DAYS: z.coerce.number().int().min(1).max(30).default(14),
@@ -27,16 +29,29 @@ const configSchema = z
     OPENROUTER_TOTAL_TIMEOUT_MS: z.coerce.number().int().min(1000).max(60000).default(30000),
   })
   .superRefine((value, context) => {
-    if (
-      !value.DATABASE_URL ||
-      value.DATABASE_URL === 'postgres://latitude:latitude@localhost:5432/latitude'
-    ) {
+    // A synced Docker template in the in-browser Bolt runtime cannot reach a laptop database.
+    if (!value.DATABASE_URL || (process.versions.webcontainer && value.NODE_ENV === 'development' &&
+      value.DATABASE_URL === 'postgres://latitude:latitude@localhost:5432/latitude')) {
       value.DATABASE_URL = 'embedded-pglite'
+    }
+    if (value.NODE_ENV !== 'development' && value.DATABASE_URL === 'embedded-pglite') {
+      context.addIssue({ code: 'custom', path: ['DATABASE_URL'], message: 'A PostgreSQL connection is required outside preview' })
+    }
+    if (value.NODE_ENV === 'production' && value.DATABASE_URL !== 'embedded-pglite') {
+      const url = z.string().url().safeParse(value.DATABASE_URL).success ? new URL(value.DATABASE_URL) : null
+      if (!url || !['postgres:', 'postgresql:'].includes(url.protocol) ||
+          [...url.searchParams.keys()].some(k => /^(ssl|options)/i.test(k))) {
+        context.addIssue({ code: 'custom', path: ['DATABASE_URL'], message: 'Use a PostgreSQL URL without SSL or options overrides' })
+      }
+    }
+    if (value.NODE_ENV === 'production' && value.DATABASE_SCHEMA === 'public' &&
+        /\.supabase\.(co|com)(:|\/|$)/i.test(value.DATABASE_URL)) {
+      context.addIssue({ code: 'custom', path: ['DATABASE_SCHEMA'], message: 'Use the private latitude schema on Supabase' })
     }
     if (!value.APP_ORIGIN && value.NODE_ENV !== 'production') {
       value.APP_ORIGIN = `http://localhost:${process.env.VITE_PORT ?? 5173}`
     }
-    if (!value.IP_HASH_SECRET) {
+    if (!value.IP_HASH_SECRET || /^(replace-with-|development-only-)/.test(value.IP_HASH_SECRET)) {
       if (value.NODE_ENV === 'production') {
         context.addIssue({
           code: z.ZodIssueCode.custom,
@@ -49,8 +64,7 @@ const configSchema = z
     }
     if (
       value.NODE_ENV === 'production' &&
-      value.APP_ORIGIN !== undefined &&
-      !value.APP_ORIGIN.startsWith('https://')
+      (!value.APP_ORIGIN?.startsWith('https://') || !z.string().url().safeParse(value.APP_ORIGIN).success || new URL(value.APP_ORIGIN).origin !== value.APP_ORIGIN)
     ) {
       context.addIssue({
         code: z.ZodIssueCode.custom,
@@ -83,6 +97,8 @@ if (!parsed.success) {
 export const config = {
   nodeEnv: parsed.data.NODE_ENV,
   port: parsed.data.PORT,
+  databaseSchema: parsed.data.DATABASE_SCHEMA,
+  databaseCa: parsed.data.DATABASE_CA_CERT?.replace(/\\n/g, '\n'),
   databaseUrl: parsed.data.DATABASE_URL ?? 'embedded-pglite',
   appOrigin: parsed.data.APP_ORIGIN ?? 'http://localhost:5173',
   sessionCookieName: parsed.data.SESSION_COOKIE_NAME,

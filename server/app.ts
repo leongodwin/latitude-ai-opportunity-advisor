@@ -6,7 +6,7 @@ import pino from 'pino'
 import pinoHttp from 'pino-http'
 import { config } from './config'
 import { pool } from './db'
-import { errorHandler, asyncHandler, requireTrustedOrigin } from './lib/http'
+import { errorHandler, asyncHandler, allowAppOrigin, requireTrustedOrigin } from './lib/http'
 import { assistantRouter } from './routes/assistant'
 import { assessmentRouter } from './routes/assessments'
 import { advisorRouter } from './routes/advisor'
@@ -46,6 +46,7 @@ export function createApp() {
       crossOriginResourcePolicy: { policy: 'same-site' },
     }),
   )
+  app.use(allowAppOrigin)
   app.use(express.json({ limit: '1mb' }))
   app.use(cookieParser())
   app.use(

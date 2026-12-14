@@ -29,7 +29,12 @@ export async function startApplication(options: { listen?: boolean } = {}) {
     const embeddedUrl = await startEmbeddedPostgres()
     recreatePoolWithConnectionString(embeddedUrl)
   }
-  await runMigrations({ closePool: false })
+  if (config.nodeEnv !== 'production') await runMigrations({ closePool: false })
+  else {
+    const { rows } = await pool.query('SELECT current_schema() AS name')
+    if (rows[0]?.name !== config.databaseSchema) throw new Error('Unexpected application schema')
+    await pool.query('SELECT 1 FROM assessment_assistant_turns LIMIT 0')
+  }
 
   if (options.listen !== false) {
     await new Promise<void>((resolve, reject) => {

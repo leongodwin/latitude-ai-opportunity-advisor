@@ -1,6 +1,7 @@
 import { readdir, readFile } from 'node:fs/promises'
 import { join } from 'node:path'
 import { fileURLToPath } from 'node:url'
+import { config } from './config'
 import { pool } from './db'
 
 const migrationDirectory = fileURLToPath(
@@ -9,8 +10,21 @@ const migrationDirectory = fileURLToPath(
 
 export async function runMigrations(options?: { closePool?: boolean }) {
   const closePool = options?.closePool ?? true
+  if (closePool && config.databaseUrl === 'embedded-pglite') {
+    throw new Error('Preview migrations run inside npm run dev. Set DATABASE_URL for standalone migration.')
+  }
   const client = await pool.connect()
   try {
+    if (config.databaseSchema === 'latitude') {
+      // Only use a dedicated schema. Never fall through to the extensions schema.
+      await client.query('CREATE SCHEMA IF NOT EXISTS latitude')
+      await client.query('REVOKE ALL ON SCHEMA latitude FROM PUBLIC, anon, authenticated, service_role')
+      const result = await client.query('SELECT current_schema() AS name')
+      if (result.rows[0]?.name !== 'latitude') throw new Error('Missing private Latitude schema')
+      for (const extension of ['citext', 'pgcrypto']) {
+        await client.query(`CREATE EXTENSION IF NOT EXISTS ${extension} WITH SCHEMA extensions`)
+      }
+    }
     await client.query(`
       CREATE TABLE IF NOT EXISTS schema_migrations (
         filename text PRIMARY KEY,
@@ -43,6 +57,20 @@ export async function runMigrations(options?: { closePool?: boolean }) {
         await client.query('ROLLBACK')
         throw error
       }
+    }
+    if (config.databaseSchema === 'latitude') {
+      // The API owns its tables. No direct client access, even if the schema is later exposed.
+      await client.query(`
+        REVOKE ALL ON ALL TABLES IN SCHEMA latitude FROM PUBLIC, anon, authenticated, service_role;
+        REVOKE ALL ON ALL FUNCTIONS IN SCHEMA latitude FROM PUBLIC, anon, authenticated, service_role;
+        REVOKE ALL ON ALL SEQUENCES IN SCHEMA latitude FROM PUBLIC, anon, authenticated, service_role;
+        DO $rls$ DECLARE obj record;
+        BEGIN
+          FOR obj IN SELECT tablename FROM pg_tables WHERE schemaname = 'latitude' LOOP
+            EXECUTE format('ALTER TABLE latitude.%I ENABLE ROW LEVEL SECURITY', obj.tablename);
+          END LOOP;
+        END $rls$;
+      `)
     }
   } finally {
     client.release()

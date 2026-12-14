@@ -1,4 +1,4 @@
-import { defineConfig, type Plugin } from 'vite'
+import { defineConfig, loadEnv, type Plugin } from 'vite'
 import react from '@vitejs/plugin-react'
 
 function applicationServer(): Plugin {
@@ -32,12 +32,12 @@ function applicationServer(): Plugin {
   }
 }
 
-export default defineConfig({
-  plugins: [react(), applicationServer()],
+export default defineConfig(({ mode }) => ({
+  plugins: [react(), !loadEnv(mode, process.cwd(), 'VITE_').VITE_API_ORIGIN && applicationServer()],
   server: {
     // PDF/Office render checks can hold exclusive file locks on Windows.
     watch: { ignored: ['**/.tmp/**', '**/pgdata-latitude*/**'] },
-    fs: { deny: ['.env', '.env.*', '*.{crt,pem}', '**/.git/**', '**/.tmp/**'] },
+    fs: { deny: ['.env', '.env.*', '*.{crt,pem}', '**/.git/**', '**/.tmp/**', '**/pgdata-latitude*/**', '**/*.dump', '**/*.sql.gz'] },
   },
   build: {
     // Match tsconfig.app.json so PDF.js can keep native private fields and methods.
@@ -55,4 +55,4 @@ export default defineConfig({
       },
     },
   },
-})
+}))

@@ -23,6 +23,22 @@ export const asyncHandler = (handler: AsyncHandler): RequestHandler => (
   void handler(request, response, next).catch(next)
 }
 
+// For split hosting, both HTTPS origins must share a registrable domain (Lax cookies).
+export const allowAppOrigin: RequestHandler = (request, response, next) => {
+  response.vary('Origin')
+  if (request.get('origin') === config.appOrigin) {
+    response.set('Access-Control-Allow-Origin', config.appOrigin)
+    response.set('Access-Control-Allow-Credentials', 'true')
+    if (request.method === 'OPTIONS') {
+      response.set('Access-Control-Allow-Methods', 'GET, HEAD, POST, PATCH, PUT, DELETE')
+      response.set('Access-Control-Allow-Headers', 'Content-Type')
+      response.sendStatus(204)
+      return
+    }
+  }
+  next()
+}
+
 export const requireTrustedOrigin: RequestHandler = (
   request,
   _response,
@@ -35,13 +51,9 @@ export const requireTrustedOrigin: RequestHandler = (
 
   const origin = request.get('origin')
   const fetchSite = request.get('sec-fetch-site')
-  // A same-origin fetch site can only be produced by the app's own origin,
-  // which keeps hosted previews (whose public origin differs from
-  // APP_ORIGIN) working without opening the API to cross-site callers.
   const isTrusted =
-    (fetchSite === 'same-origin' ||
-      (origin === config.appOrigin &&
-        (!fetchSite || fetchSite === 'same-origin' || fetchSite === 'same-site')))
+    (config.nodeEnv === 'development' && fetchSite === 'same-origin') ||
+    (origin === config.appOrigin && (!fetchSite || fetchSite === 'same-origin' || fetchSite === 'same-site'))
 
   if (!isTrusted) {
     next(new AppError(403, 'untrusted_origin', 'Request origin is not trusted'))

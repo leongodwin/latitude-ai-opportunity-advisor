@@ -1,3 +1,4 @@
+import { apiTransport } from '../../lib/apiTransport'
 import { useState } from 'react'
 import { Download, FileArchive, FileCheck2 } from 'lucide-react'
 import { exportFileName, exportFormats, exportLabels, type ExportFormat } from '../../../server/lib/export-pack'
@@ -34,9 +35,8 @@ export function ExportTools({ report, organisationName, organisationId, blocked 
     setMessage('')
     setPreparing(target)
     try {
-      const response = await fetch(`/api/organisations/${organisationId}/reports/${report.id}/export`, {
+      const response = await apiTransport(`/api/organisations/${organisationId}/reports/${report.id}/export`, {
         method: 'POST',
-        credentials: 'same-origin',
         headers: { 'Content-Type': 'application/json' },
         body: JSON.stringify({
           format: target,

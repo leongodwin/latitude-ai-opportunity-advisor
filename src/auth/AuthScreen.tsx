@@ -156,7 +156,9 @@ export function AuthScreen({
               <CircleAlert size={17} />
               <p>
                 <strong>Application server unavailable</strong>
-                {apiUnavailable}. Start PostgreSQL and the API, then retry.
+                {apiUnavailable}. {import.meta.env.DEV
+                  ? 'Wait for the preview server to start, then retry.'
+                  : 'Check the deployed API connection, then retry.'}
               </p>
               <button onClick={() => void onRetry()}>
                 <RefreshCw size={14} /> Retry

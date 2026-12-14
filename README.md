@@ -6,12 +6,20 @@ API and PostgreSQL application layer for authenticated, multi-organisation work.
 
 New users should start with the [Latitude User Guide](USER_GUIDE.md).
 
+## Bolt deployment
+
+See the [Bolt setup and release guide](docs/bolt.md). For an isolated preview run
+`npm ci` and `npm run dev` with an empty `DATABASE_URL`. Register a synthetic account.
+Published deployments require a running API and persistent PostgreSQL.
+
 ## Local setup
 
 Use Node.js 24, npm and Docker to match CI. The web app targets ES2022 browsers.
 
 ```powershell
 Copy-Item .env.example .env
+# For the included Compose database set DATABASE_URL in .env to
+# postgres://latitude:latitude@localhost:5432/latitude
 # Add OPENROUTER_API_KEY to .env.local when production AI is required.
 docker compose up -d
 npm install
@@ -19,8 +27,8 @@ npm run db:migrate
 npm run dev
 ```
 
-The web application runs at `http://localhost:5173`; the API runs at
-`http://localhost:3001`. Vite proxies `/api` to the API during development.
+Vite serves the UI and API together at `http://localhost:5173` by default.
+Use `npm run dev:server` for a separate API process on port 3001.
 
 If the API is unavailable, the sign-in screen surfaces the failure explicitly.
 The **synthetic demonstration** remains available as a separate browser-local

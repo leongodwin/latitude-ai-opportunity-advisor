@@ -2,8 +2,8 @@
 
 ## Product intent & audience
 
-- App includes user sign-in (email/password authentication) with server-side password verification and existing stored password hashes.
-- Runs in Bolt's in-browser preview environment; user tests sign-in there and reports errors back.
+- Private web app ("Latitude AI Opportunity" tool) with registration/login/logout/session restore, organisation-scoped data, financial logic, AI assistant, reporting, file exports, and local Node tests.
+- User tests in Bolt's in-browser preview and on the private bolt.host site; they publish the frontend themselves.
 
 ## Brand personality & voice
 
@@ -11,18 +11,24 @@
 
 ## Visual design & UX direction
 
+- Existing UI is preserved as-is during backend migration; no redesign requested.
 - Sign-in page includes a "Retry" affordance after failures.
-- No other visual details observed yet.
 
 ## Decisions, constraints & rationale
 
-- A native password-checking module (not loadable in Bolt's browser preview) was replaced with a compatible JS version, preserving compatibility with existing password hashes.
-- Server runs inside Bolt's preview environment, which constrains native module availability — prefer portable, browser-compatible implementations.
-- Preview startup was reworked so the preview process itself launches the application server and waits for readiness, instead of relying on a separate process.
-- Latest fix: removed the preview's separate server connection entirely and routed sign-in requests directly through the preview process. Server-side auth flows (account creation, sign-in, sessions) verified on this new path, including persistence after a clean restart.
-- Assistant cannot directly verify browser sign-in flows; user confirmation is the verification path. Assistant can verify server-side flows via the preview's server connection.
+- Backend fully migrated from local Node/Express + PGlite to a NEW built-in Supabase (this project only) with Bolt server functions.
+- All 25 SQL migrations from `server/migrations` applied in order to a private schema (`latitude`); `schema_migrations` recorded — verified: 25 rows, 46 tables, all RLS-enabled, zero grants to browser roles (no direct browser DB access).
+- Entire Express app ported into one Supabase edge function named `api` via an Express→fetch shim; protected server-side DB access (session-mode pool, private-schema search path), transactions, auth, and organisation access preserved.
+- Sessions: secure cookie (`SameSite=None` for bolt.host→supabase.co cross-origin) plus `Authorization: Bearer` token header fallback (Safari blocks third-party cookies); frontend stores token and sends the header.
+- Routing centralized through the function including file exports; PDF export uses edge-compatible font loading. Audio transcription degrades to a deterministic "unavailable" answer at the edge.
+- Secrets: server-only for privileged keys; OpenRouter optional with deterministic fallback when no key. No client secrets, no fake/local-only data, no public data policies.
+- Constraints: do not publish frontend (user does it), don't touch other projects or `main`, no paid external services, never print credentials.
+- Sandbox limits: outbound HTTPS to the project's Supabase subdomain is blocked; deploy tooling has a per-session cap — deploys may be deferred to a later session/turn.
+- Debug pattern that works: run the exact function bundle locally in Deno against the hosted DB to reproduce boot/request bugs, fix, then redeploy. Bugs fixed via this loop: broken import paths (Deno requires `.ts` extensions), missing body-parser `raw` shim, array-path routing in the shim, headers `.get()` lookup, and async fall-through dispatch answering 404 before handlers finish.
+- Assistant verifies server-side flows via the deployed/local function bundle; browser UI verification depends on user confirmation.
 
 ## Open questions & assumptions
 
-- Two prior fixes (preview-managed server startup, then direct-through-preview routing) each verified server-side but did not resolve the UI error as of the latest attempt; awaiting user confirmation after reload for the direct-routing fix.
-- If the error persists, remaining suspects: browser-side/network issues between the user's preview session and the server, or a client-side failure (e.g., request construction/response handling) not yet observed — next step is inspecting the actual client request path.
+- Final bridge fix (dispatch fall-through + origin-header correction) was verified locally but not redeployed due to deploy cap; after redeploy, `…/functions/v1/api/api/health` should return `{"status":"ok"}` — needs confirmation.
+- Live registration round-trip against the deployed instance not yet run from the sandbox (network block); user-side verification on bolt.host pending.
+- Assumed edge function instance recycling resets in-browser rate limiting — acceptable, but watch for user reports.

@@ -2,29 +2,26 @@
 
 ## Product intent & audience
 
-- Vite + React app with an API server and PostgreSQL database layer.
-- Runs inside Bolt's managed environment; user is debugging server startup and database connectivity issues rather than building new features.
+- App includes user sign-in (email/password authentication) with server-side password verification and existing stored password hashes.
+- Runs in Bolt's in-browser preview environment; user tests sign-in there and reports errors back.
 
 ## Brand personality & voice
 
-- Not yet inferred; no brand/UI content observed.
+- No explicit brand info yet.
 
 ## Visual design & UX direction
 
-- Web UI displays error banners (e.g., "Application server unavailable… Start PostgreSQL and the API, then retry.") — a status/health-check pattern exists connecting frontend to API availability.
-- No styling, layout, or component conventions observed yet.
+- Sign-in page includes a "Retry" affordance after failures.
+- No other visual details observed yet.
 
 ## Decisions, constraints & rationale
 
-- The default Docker PostgreSQL URL in `.env` (`postgres://latitude:...@localhost:5432/latitude`) is treated as a placeholder, not a real connection target; the server falls back to an embedded database instead. The line may remain in `.env` but is deliberately ignored.
-- Real external database URLs, when supplied, are still honored.
-- Embedded database folder can be left in a bad state when Bolt stops the process; startup now recovers it in place without deleting, and shutdown closes the embedded DB explicitly.
-- Bolt regenerates/restores `.env` from template, so editing `.env` alone is unreliable — robustness must live in server code.
-- Authentication exists (sign-in flow referenced); credentials/secrets are kept in secure storage, never in memory files.
-- Verified: API startup, health check, full stop-and-restart cycle, and full build all pass.
+- A native password-checking module (not loadable in Bolt's browser preview) was replaced with a compatible JS version, preserving compatibility with existing password hashes.
+- Server runs inside Bolt's preview environment, which constrains native module availability — prefer portable, browser-compatible implementations.
+- Assistant cannot directly verify browser sign-in flows; user confirmation (via Retry) is the verification path.
 
 ## Open questions & assumptions
 
-- Assumed the embedded database is the intended data store for this environment; production deployment target is unknown.
-- It's unclear whether the user wants the `.env` line physically removed or just ignored (current approach: ignored).
-- Long-term data persistence of the embedded DB across Bolt sessions is unverified beyond restart cycles.
+- Assumed the native-module replacement fully resolves the sign-in error; awaiting user confirmation after Retry.
+- Cause of the original sign-in error beyond the native module (if any) not yet confirmed.
+- Auth credentials/secrets must be kept in secure storage; never stored in memory.

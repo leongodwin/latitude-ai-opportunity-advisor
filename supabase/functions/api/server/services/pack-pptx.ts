@@ -1,3 +1,4 @@
+import { Buffer } from 'node:buffer'
 import PptxGenJS from 'pptxgenjs'
 import { strFromU8, strToU8, unzipSync, zipSync } from 'fflate'
 import { exportLabels, suggestedTasks, type ExportPack } from '../lib/export-pack.ts'

@@ -1,3 +1,4 @@
+import { Buffer } from 'node:buffer'
 import { execFile } from 'node:child_process'
 import { stat } from 'node:fs/promises'
 import { basename, dirname, isAbsolute } from 'node:path'

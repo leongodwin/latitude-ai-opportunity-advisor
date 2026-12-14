@@ -2,12 +2,11 @@ import { Router } from 'express'
 import { rateLimit } from 'express-rate-limit'
 import { randomUUID } from 'node:crypto'
 import { z } from 'zod'
-import { config } from '../config.ts'
 import { pool, withTransaction } from '../db.ts'
 import { AppError } from '../lib/errors.ts'
 import { asyncHandler } from '../lib/http.ts'
 import { hashPassword, hashToken, verifyPassword } from '../lib/security.ts'
-import { authenticate } from '../middleware/auth.ts'
+import { authenticate, sessionToken } from '../middleware/auth.ts'
 import {
   createUserSession,
   destroyUserSession,
@@ -219,9 +218,7 @@ router.get(
 router.post(
   '/logout',
   asyncHandler(async (request, response) => {
-    const token = request.cookies?.[config.sessionCookieName] as
-      | string
-      | undefined
+    const token = sessionToken(request)
     await destroyUserSession(token, response)
     response.status(204).send()
   }),

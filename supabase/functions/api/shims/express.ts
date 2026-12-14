@@ -1,3 +1,4 @@
+import { Buffer } from 'node:buffer'
 // Minimal Express-compatible layer so the ported Latitude API routes run on the
 // edge runtime. Implements only the surface the copied server code uses:
 // method routes with :params (single or array paths), mounted sub-routers,
@@ -142,7 +143,7 @@ function matchRoute(path: string, compiled: CompiledRoute): Match | null {
   if (!result) return null
   const params: Record<string, string> = {}
   compiled.names.forEach((name, index) => {
-    params[name] = decodeURIComponent(result[index + 1])
+    if (result[index + 1] !== undefined) params[name] = decodeURIComponent(result[index + 1])
   })
   return { params, remainder: '/' }
 }

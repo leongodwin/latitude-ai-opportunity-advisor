@@ -51,10 +51,7 @@ export const requireTrustedOrigin: RequestHandler = (
   }
 
   const origin = request.get('origin')
-  const fetchSite = request.get('sec-fetch-site')
-  const isTrusted =
-    (config.nodeEnv === 'development' && fetchSite === 'same-origin') ||
-    (origin === config.appOrigin && (!fetchSite || fetchSite === 'same-origin' || fetchSite === 'same-site'))
+  const isTrusted = origin === config.appOrigin
 
   if (!isTrusted) {
     next(new AppError(403, 'untrusted_origin', 'Request origin is not trusted'))

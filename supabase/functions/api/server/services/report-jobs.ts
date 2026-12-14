@@ -564,7 +564,8 @@ export async function startReportJob(runId: string) {
     activeJobs.delete(runId)
   })
   activeJobs.set(runId, task)
-  queueMicrotask(() => void task)
+  if (typeof EdgeRuntime !== 'undefined') EdgeRuntime.waitUntil(task)
+  else await task
 }
 
 export async function createReportJob(input: {

@@ -1,6 +1,6 @@
 // Supabase Edge Function entry: bridges fetch requests onto the ported
 // Latitude Express application with mandatory CORS on every response.
-import express from './shims/express.ts'
+import { config } from './server/config.ts'
 import { parseCookieHeader } from './shims/express.ts'
 import { createApp } from './server/app.ts'
 
@@ -14,7 +14,10 @@ const corsHeaders = {
 }
 
 function withCors(origin: string | null, headers: Headers) {
-  headers.set('Access-Control-Allow-Origin', origin ?? '*')
+  headers.set('Vary', 'Origin')
+  headers.set('Cache-Control', 'private, no-store')
+  headers.set('Access-Control-Expose-Headers', 'X-Session-Token, Content-Disposition')
+  if (origin === config.appOrigin) headers.set('Access-Control-Allow-Origin', origin)
   for (const [name, value] of Object.entries(corsHeaders)) headers.set(name, value)
   return headers
 }
@@ -40,14 +43,15 @@ interface BridgeRequest {
 
 Deno.serve(async (request: Request) => {
   const origin = request.headers.get('origin')
+  if (origin && origin !== config.appOrigin) return new Response(null, { status: 403 })
   if (request.method === 'OPTIONS') {
     return new Response(null, { status: 204, headers: withCors(origin, new Headers()) })
   }
 
   try {
     const incoming = new URL(request.url)
-    const apiIndex = incoming.pathname.indexOf('/api')
-    const apiPath = apiIndex >= 0 ? incoming.pathname.slice(apiIndex) : '/api'
+    const path = incoming.pathname.replace(/^\/functions\/v1(?=\/api\/)/, '')
+    const apiPath = path.replace(/^\/api\/api(?=\/|$)/, '/api')
     const query = Object.fromEntries(incoming.searchParams.entries())
 
     const headers: Record<string, string> = {}
@@ -57,7 +61,11 @@ Deno.serve(async (request: Request) => {
 
     let body: unknown = undefined
     if (!['GET', 'HEAD', 'OPTIONS'].includes(request.method)) {
+      if (request.headers.get('content-type')?.startsWith('application/octet-stream')) {
+        return Response.json({ error: { code: 'transcription_disabled', message: 'Upload a VTT, SRT or TXT transcript instead.' } }, { status: 503, headers: withCors(origin, new Headers()) })
+      }
       const raw = await request.text()
+      if (raw.length > 1048576) return new Response(null, { status: 413, headers: withCors(origin, new Headers()) })
       if (raw) {
         try {
           body = JSON.parse(raw)
@@ -110,10 +118,9 @@ async function bridge(app: AppLike, request: BridgeRequest): Promise<Response> {
   const response = createResponse()
   let pendingError: unknown = undefined
 
-  let fellThrough = false
   app(request, response, (error?: unknown) => {
     if (error === undefined) {
-      fellThrough = true
+      if (!response.finished) response.status(404).json({ error: { code: 'not_found', message: 'API route not found' } })
       return
     }
     pendingError = error
@@ -126,18 +133,6 @@ async function bridge(app: AppLike, request: BridgeRequest): Promise<Response> {
       response.resolve()
     }
   })
-
-  // Only fall through to 404 when no layer matched (express next() with no
-  // error). Async handlers finish later and must not be clobbered by a
-  // synchronous check.
-  if (fellThrough && !response.finished) {
-    response.statusCode = 404
-    response.headerBag.set('content-type', 'application/json; charset=utf-8')
-    response.chunks.push(
-      JSON.stringify({ error: { code: 'not_found', message: 'API route not found' } }),
-    )
-    response.resolve()
-  }
 
   await response.whenFinished
 

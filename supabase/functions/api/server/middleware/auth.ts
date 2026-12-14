@@ -6,12 +6,11 @@ import type { AuthenticatedRequest } from '../types.ts'
 
 // Session tokens arrive as an HttpOnly cookie or an Authorization bearer header
 // (the cross-site fallback for browsers that block third-party cookies).
-function sessionToken(request: Request): string | undefined {
+export function sessionToken(request: Request): string | undefined {
   const cookie = request.cookies?.[config.sessionCookieName] as string | undefined
-  if (cookie) return cookie
   const header = request.get('authorization')
   if (header?.startsWith('Bearer ')) return header.slice(7).trim() || undefined
-  return undefined
+  return cookie
 }
 
 export async function authenticate(

@@ -1,3 +1,4 @@
+import { Buffer } from 'node:buffer'
 import { zipSync } from 'fflate'
 import { z } from 'zod'
 import { exportFileName, exportFormats, type ExportFormat, type ExportPack } from '../lib/export-pack.ts'
@@ -18,11 +19,11 @@ export const exportSchema = z.discriminatedUnion('format', [
 ])
 
 async function render(pack: ExportPack, format: ExportFormat): Promise<Buffer> {
-  if (format === 'xlsx') return (await import('./pack-xlsx')).buildPackWorkbook(pack)
+  if (format === 'xlsx') return (await import('./pack-xlsx.ts')).buildPackWorkbook(pack)
   if (format === 'pptx' || format === 'appendix') {
-    return (await import('./pack-pptx')).buildPackSlides(pack, format === 'pptx' ? 'board' : 'full')
+    return (await import('./pack-pptx.ts')).buildPackSlides(pack, format === 'pptx' ? 'board' : 'full')
   }
-  return (await import('./pack-pdf')).buildPackPdf(pack, format)
+  return (await import('./pack-pdf.ts')).buildPackPdf(pack, format)
 }
 
 export async function buildPackExport(pack: ExportPack, input: z.infer<typeof exportSchema>): Promise<Buffer> {

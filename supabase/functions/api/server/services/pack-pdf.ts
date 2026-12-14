@@ -1,6 +1,7 @@
+import { Buffer } from 'node:buffer'
 import { formatDisputeValue } from '../lib/financial-disputes.ts'
 import PDFDocument from 'pdfkit'
-import { createRequire } from 'node:module'
+import { fontData, ranges } from './font-data.ts'
 import { suggestedTasks, type ExportPack } from '../lib/export-pack.ts'
 import { caseReferences, evidenceReference, linkedEvidenceReference } from '../lib/evidence-trail.ts'
 import {
@@ -16,8 +17,7 @@ import { unmarkedRationale } from '../lib/solution-options.ts'
 import { programmeTimeline, pilotMilestones, measureComparison } from '../lib/programme.ts'
 import { exhibitPages, exhibitWidth, exhibitHeight, exportExhibits } from './pack-exhibits.ts'
 
-const local = createRequire(import.meta.url)
-const subsets = Object.entries(local('@fontsource/noto-sans/unicode.json') as Record<string, string>)
+const subsets = Object.entries(ranges)
   .reverse()
   .map(([name, specification]) => ({
     name,
@@ -73,6 +73,7 @@ const readable = (v?: string | null) => (v || 'Unknown').replaceAll('_', ' ')
 
 export async function buildPackPdf(pack: ExportPack, format: Format): Promise<Buffer> {
   const doc = new PDFDocument({
+    font: Buffer.from(fontData.latin400, 'base64'),
     size: 'A4',
     margin: 0,
     autoFirstPage: false,
@@ -93,7 +94,7 @@ export async function buildPackPdf(pack: ExportPack, format: Format): Promise<Bu
     for (const weight of ['400', '700']) {
       doc.registerFont(
         name + weight,
-        local.resolve('@fontsource/noto-sans/files/noto-sans-' + name + '-' + weight + '-normal.woff'),
+        Buffer.from(fontData[name + weight], 'base64'),
       )
     }
   const accent = /^[\da-f]{6}$/i.test(pack.accent) ? '#' + pack.accent : teal

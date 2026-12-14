@@ -17,6 +17,10 @@ function resolveDatabaseUrl(): string {
   return url.toString()
 }
 
+function urlIsLocal() {
+  return ['127.0.0.1', 'localhost'].includes(new URL(resolveDatabaseUrl()).hostname)
+}
+
 type Client = pg.PoolClient
 
 class LatitudePool {
@@ -28,22 +32,21 @@ class LatitudePool {
       max: 4,
       idleTimeoutMillis: 30_000,
       connectionTimeoutMillis: 10_000,
-      ssl: { rejectUnauthorized: false },
-      options: '-c search_path=latitude,extensions',
+      ssl: urlIsLocal() ? false : { rejectUnauthorized: true },
+
     })
     this.inner.on('error', (error) => {
       console.error('Unexpected PostgreSQL pool error', error)
     })
-    this.inner.on('connect', (client) => {
-      void client.query('SET search_path TO latitude, extensions')
-    })
+
   }
 
   async query<R extends pg.QueryResultRow = pg.QueryResultRow>(
     text: string,
     values?: readonly unknown[],
   ): Promise<pg.QueryResult<R>> {
-    return this.inner.query<R>(text, values as unknown[])
+    const client = await this.connect()
+    try { return await client.query<R>(text, values as unknown[]) } finally { client.release() }
   }
 
   async connect(): Promise<Client> {

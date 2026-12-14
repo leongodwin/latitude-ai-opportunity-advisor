@@ -1,3 +1,4 @@
+import { Buffer } from 'node:buffer'
 import ExcelJS, { type Cell, type Worksheet } from 'exceljs'
 import type { ExportPack } from '../lib/export-pack.ts'
 import { caseReferences, evidenceReference, linkedEvidenceReference } from '../lib/evidence-trail.ts'

@@ -1,3 +1,4 @@
+import { Buffer } from 'node:buffer'
 import { strFromU8, strToU8, unzipSync, zipSync } from 'fflate'
 import type { ChartExhibit } from '../lib/chart-contract.ts'
 import { effortAxes } from '../lib/effort-chart.ts'

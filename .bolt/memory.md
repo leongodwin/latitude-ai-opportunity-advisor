@@ -2,28 +2,26 @@
 
 ## Product intent & audience
 
-- Multi-user app with accounts tied to organisations; a single registration creates account + organisation + owner role together.
-- Authentication is a core flow: register, sign in, session validation, sign out.
+- App includes a built-in AI assistant used for: assessment assistance, discovery suggestions, and executive decision drafting.
+- AI assistant is optional at runtime: falls back to a built-in deterministic advisor if the AI service is unreachable.
 
 ## Brand personality & voice
 
-- Not yet inferred from user input.
+- Assistant-facing copy is helpful and step-by-step (guides users through setup actions like adding an API key).
 
 ## Visual design & UX direction
 
-- Not yet inferred from user input.
+- Bolt's Secrets panel (lock icon) is used for storing sensitive environment values so they stay hidden from code/collaborators.
 
 ## Decisions, constraints & rationale
 
-- Stack: Vite + React frontend; backend API server with an embedded database.
-- Embedded database persists to disk (verified across multiple server restarts without re-running migrations).
-- Embedded DB accepts only a single connection held by the app; external/inspection connections cannot complete handshake. Persistence and data checks must go through the app's API/connection layer, not direct DB queries.
-- Sessions are cookie-based; logout invalidates only the calling session (concurrent sessions are independent).
-- Auth rules observed in implementation: duplicate emails rejected on registration; wrong passwords rejected with "invalid credentials" and no session issued; unauthenticated requests to session endpoint are refused.
-- No credentials, tokens, or recovery values are stored in memory; test accounts' secrets must never be recorded here.
+- AI provider: OpenRouter, via server-side key read from environment (`OPENROUTER_API_KEY`).
+- Model: `openai/gpt-5.6-luna`, with a cheaper fallback model when the primary is busy.
+- Key must never be hardcoded; stored in `.env` or Bolt Secrets; server restart required after adding.
+- One AI call per assistant request; free OpenRouter tier has limited usage — noted as a constraint for heavy testing.
+- API keys are credentials and must be kept in secure storage (env secrets), never written into code or memory.
 
 ## Open questions & assumptions
 
-- Test server processes are ephemeral (time-limited); restarting is routine and data survives, but long-running hosting behaviour is unverified.
-- Whether additional roles beyond "owner" exist, and how organisation membership/invitations work beyond the creating user, is unexplored.
-- Password policies, email verification, and password reset flows have not been tested.
+- Key value not yet provided by user; assistant remains inactive until they add `OPENROUTER_API_KEY` and restart the preview.
+- Assumed user will use OpenRouter free tier; actual usage volume unknown.

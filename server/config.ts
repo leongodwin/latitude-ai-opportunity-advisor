@@ -13,11 +13,11 @@ const configSchema = z
   .object({
     NODE_ENV: z.enum(['development', 'test', 'production']).default('development'),
     PORT: z.coerce.number().int().min(1).max(65535).default(3001),
-    DATABASE_URL: z.string().min(1),
-    APP_ORIGIN: z.string().url(),
+    DATABASE_URL: z.string().min(1).optional(),
+    APP_ORIGIN: z.string().url().optional(),
     SESSION_COOKIE_NAME: z.string().regex(/^[a-zA-Z0-9_-]+$/).default('latitude_session'),
     SESSION_TTL_DAYS: z.coerce.number().int().min(1).max(30).default(14),
-    IP_HASH_SECRET: z.string().min(32),
+    IP_HASH_SECRET: z.string().min(32).optional(),
     TRUST_PROXY: booleanString,
     LOG_LEVEL: z.enum(['fatal', 'error', 'warn', 'info', 'debug', 'trace']).default('info'),
     OPENROUTER_API_KEY: z.preprocess(value => value === '' ? undefined : value, z.string().min(20).optional()),
@@ -27,7 +27,28 @@ const configSchema = z
     OPENROUTER_TOTAL_TIMEOUT_MS: z.coerce.number().int().min(1000).max(60000).default(30000),
   })
   .superRefine((value, context) => {
-    if (value.NODE_ENV === 'production' && !value.APP_ORIGIN.startsWith('https://')) {
+    if (!value.DATABASE_URL) {
+      value.DATABASE_URL = 'embedded-pglite'
+    }
+    if (!value.APP_ORIGIN && value.NODE_ENV !== 'production') {
+      value.APP_ORIGIN = `http://localhost:${process.env.VITE_PORT ?? 5173}`
+    }
+    if (!value.IP_HASH_SECRET) {
+      if (value.NODE_ENV === 'production') {
+        context.addIssue({
+          code: z.ZodIssueCode.custom,
+          path: ['IP_HASH_SECRET'],
+          message: 'IP_HASH_SECRET is required in production',
+        })
+      } else {
+        value.IP_HASH_SECRET = 'development-only-ip-hash-secret-0123456789'
+      }
+    }
+    if (
+      value.NODE_ENV === 'production' &&
+      value.APP_ORIGIN !== undefined &&
+      !value.APP_ORIGIN.startsWith('https://')
+    ) {
       context.addIssue({
         code: z.ZodIssueCode.custom,
         path: ['APP_ORIGIN'],
@@ -59,11 +80,11 @@ if (!parsed.success) {
 export const config = {
   nodeEnv: parsed.data.NODE_ENV,
   port: parsed.data.PORT,
-  databaseUrl: parsed.data.DATABASE_URL,
-  appOrigin: parsed.data.APP_ORIGIN,
+  databaseUrl: parsed.data.DATABASE_URL ?? 'embedded-pglite',
+  appOrigin: parsed.data.APP_ORIGIN ?? 'http://localhost:5173',
   sessionCookieName: parsed.data.SESSION_COOKIE_NAME,
   sessionTtlDays: parsed.data.SESSION_TTL_DAYS,
-  ipHashSecret: parsed.data.IP_HASH_SECRET,
+  ipHashSecret: parsed.data.IP_HASH_SECRET ?? 'development-only-ip-hash-secret-0123456789',
   trustProxy: parsed.data.TRUST_PROXY,
   logLevel: parsed.data.LOG_LEVEL,
   secureCookies: parsed.data.NODE_ENV === 'production',

@@ -35,9 +35,13 @@ export const requireTrustedOrigin: RequestHandler = (
 
   const origin = request.get('origin')
   const fetchSite = request.get('sec-fetch-site')
+  // A same-origin fetch site can only be produced by the app's own origin,
+  // which keeps hosted previews (whose public origin differs from
+  // APP_ORIGIN) working without opening the API to cross-site callers.
   const isTrusted =
-    origin === config.appOrigin &&
-    (!fetchSite || fetchSite === 'same-origin' || fetchSite === 'same-site')
+    (fetchSite === 'same-origin' ||
+      (origin === config.appOrigin &&
+        (!fetchSite || fetchSite === 'same-origin' || fetchSite === 'same-site')))
 
   if (!isTrusted) {
     next(new AppError(403, 'untrusted_origin', 'Request origin is not trusted'))

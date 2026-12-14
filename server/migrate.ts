@@ -7,7 +7,8 @@ const migrationDirectory = fileURLToPath(
   new URL('./migrations', import.meta.url),
 )
 
-async function migrate() {
+export async function runMigrations(options?: { closePool?: boolean }) {
+  const closePool = options?.closePool ?? true
   const client = await pool.connect()
   try {
     await client.query(`
@@ -45,11 +46,19 @@ async function migrate() {
     }
   } finally {
     client.release()
-    await pool.end()
+    if (closePool) {
+      await pool.end()
+    }
   }
 }
 
-migrate().catch((error) => {
-  console.error('Migration failed', error)
-  process.exitCode = 1
-})
+const isDirectRun =
+  process.argv[1] !== undefined &&
+  import.meta.url.endsWith(process.argv[1].replace(/\\/g, '/').split('/').pop() ?? '')
+
+if (isDirectRun) {
+  runMigrations().catch((error) => {
+    console.error('Migration failed', error)
+    process.exitCode = 1
+  })
+}

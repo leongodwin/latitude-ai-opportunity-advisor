@@ -1,7 +1,9 @@
 import { createServer } from 'node:http'
 import { createApp } from './app'
 import { config } from './config'
-import { pool } from './db'
+import { pool, recreatePoolWithConnectionString } from './db'
+import { runMigrations } from './migrate'
+import { startEmbeddedPostgres } from './lib/pglite-server'
 import { reclaimExpiredReportJobs } from './services/report-jobs'
 import { refreshWatchedPacks } from './services/working-pack'
 
@@ -20,11 +22,25 @@ const refreshTimer = setInterval(async () => {
 }, 30_000)
 refreshTimer.unref()
 
-server.listen(config.port, '0.0.0.0', () => {
-  console.log(`Latitude API listening on port ${config.port}`)
-  reclaimExpiredReportJobs().catch((err) => {
-    console.error('Failed to reclaim expired report jobs on startup', err)
+async function bootstrap() {
+  if (!process.env.DATABASE_URL) {
+    const embeddedUrl = await startEmbeddedPostgres()
+    process.env.DATABASE_URL = embeddedUrl
+    recreatePoolWithConnectionString(embeddedUrl)
+  }
+  await runMigrations({ closePool: false })
+
+  server.listen(config.port, '0.0.0.0', () => {
+    console.log(`Latitude API listening on port ${config.port}`)
+    reclaimExpiredReportJobs().catch((err) => {
+      console.error('Failed to reclaim expired report jobs on startup', err)
+    })
   })
+}
+
+void bootstrap().catch((error) => {
+  console.error('Server bootstrap failed', error)
+  process.exit(1)
 })
 
 async function shutdown(signal: string) {

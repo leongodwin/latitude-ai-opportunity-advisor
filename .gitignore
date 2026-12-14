@@ -9,3 +9,11 @@ graph api.txt
 .DS_Store
 .tmp/
 
+
+pgdata-latitude*/
+*.dump
+*.sql.gz
+.env.*
+!.env.example
+supabase/.temp/
+supabase/.branches/

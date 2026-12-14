@@ -34,7 +34,7 @@ type Props = Pick<ChartProps, 'onSelect' | 'selectedId' | 'canEdit'> & {
 
 export function ChartLab({ path, saved, stage, data, canEdit, selectedId, onSelect, refresh }: Props) {
   const { session } = useAuth()
-  const draft = useRecoverableDraft<ChartPlan>(`latitude-draft:${session.user.id}:${path}:charts`, saved.plan, saved.version)
+  const draft = useRecoverableDraft<ChartPlan>(`latitude-draft:${session.user.id}:${path}:charts`, saved.plan, saved.version, mergeChartPlan)
   const merged = draft.conflict ? mergeChartPlan(draft.baseline, draft.value, saved.plan) : null
   const [saving, setSaving] = useState(false)
   const [error, setError] = useState('')

@@ -1,14 +1,7 @@
 import { registerOpenDraft } from '../lib/api'
 import { useCallback, useEffect, useState, type SetStateAction } from 'react'
 
-interface Draft<T> {
-  key: string
-  baseline: T
-  value: T
-  revision: number
-}
-
-const equal = (left: unknown, right: unknown) => JSON.stringify(left) === JSON.stringify(right)
+import { acknowledge, equal, type Draft } from '../lib/draftSync'
 
 function readDraft<T>(key: string, baseline: T, revision: number): Draft<T> {
   try {
@@ -27,7 +20,8 @@ function readDraft<T>(key: string, baseline: T, revision: number): Draft<T> {
 }
 
 /** Drafts stay in this browser tab and are scoped by user, organisation and record. */
-export function useRecoverableDraft<T>(key: string, initialValue: T, revision = 0) {
+export function useRecoverableDraft<T>(key: string, initialValue: T, revision = 0,
+  merge?: (base: T, local: T, latest: T) => { value: T, conflicts: string[] }) {
   const [state, setState] = useState(() => readDraft(key, initialValue, revision))
   const [storageError, setStorageError] = useState(false)
   const dirty = !equal(state.value, state.baseline)
@@ -35,6 +29,12 @@ export function useRecoverableDraft<T>(key: string, initialValue: T, revision = 
   if (state.key !== key) setState(readDraft(key, initialValue, revision))
   else if (!dirty && state.revision !== revision)
     setState({ key, baseline: initialValue, value: initialValue, revision })
+
+  else if (conflict && merge) {
+    const result = merge(state.baseline, state.value, initialValue)
+    if (!result.conflicts.length)
+      setState({ key, baseline: initialValue, value: result.value, revision })
+  }
 
   useEffect(() => {
     if (dirty && state.key === key) return registerOpenDraft(conflict)
@@ -79,7 +79,23 @@ export function useRecoverableDraft<T>(key: string, initialValue: T, revision = 
   )
 
   const discard = () => setState({ key, baseline: initialValue, value: initialValue, revision })
-  const markSaved = (submitted: T) => setState((current) => ({ ...current, baseline: submitted }))
+  const markSaved = (submitted: T) => {
+    // The editor may already have unmounted. Also acknowledge its stored copy.
+    try {
+      const raw = sessionStorage.getItem(key)
+      if (raw) {
+        const stored = JSON.parse(raw) as Draft<T>
+        const next = acknowledge(stored, state, submitted)
+        if (stored !== next) {
+          if (equal(next.value, submitted)) sessionStorage.removeItem(key)
+          else sessionStorage.setItem(key, JSON.stringify(next))
+        }
+      }
+    } catch {
+      // The mounted editor handles storage errors in its persistence effect.
+    }
+    setState((current) => acknowledge(current, state, submitted))
+  }
   // Rebase preserves only locally edited fields. The user explicitly reviews conflicts first.
   const changedFields =
     typeof state.value === 'object' && state.value !== null

@@ -21,6 +21,7 @@
 - Entire Express app ported into one Supabase edge function named `api` via an Express→fetch shim; protected server-side DB access (session-mode pool, private-schema search path), transactions, auth, and organisation access preserved.
 - Sessions: secure cookie (`SameSite=None` for cross-origin) plus `Authorization: Bearer` token header fallback (Safari blocks third-party cookies); frontend stores token and sends the header.
 - Routing centralized through the function including file exports; PDF export uses edge-compatible font loading. Audio transcription degrades to a deterministic "unavailable" answer at the edge.
+- Trusted origin handling: `supabase/functions/api/origins.ts` holds allowed origins (includes custom domain `https://latitude.graspai.co.uk`) and the entry point imports `trustedOrigin` from `server/config.ts` — keep both in the deployed bundle.
 - Secrets: server-only for privileged keys; OpenRouter optional with deterministic fallback when no key. No client secrets, no fake/local-only data, no public data policies.
 - Constraints: do not publish frontend (user does it), don't touch other projects or `main`, no paid external services, never print credentials. User may request commit-verified deploys (check a specific file/comment against a bolt commit before deploying, deploy as-is).
 - Sandbox limits: outbound HTTPS to the project's Supabase subdomain is blocked; deploy tooling has a per-session cap — deploys may be deferred to a later session/turn.
@@ -30,7 +31,8 @@
 
 ## Open questions & assumptions
 
-- `api` function redeployed as-is (dispatch fall-through + origin-header fix; verified pre-deploy via commit-verified check). `…/functions/v1/api/api/health` should return `{"status":"ok"}` — needs user-side confirmation.
+- `api` function most recently redeployed as-is (commit-verified: origins.ts origin + trustedOrigin import confirmed against commit 1f78fc2; origins.ts included). Health check `…/functions/v1/api/api/health` should return `{"status":"ok"}` — needs user-side confirmation.
+- Custom domain `https://latitude.graspai.co.uk` is now a trusted origin; verify the site works end-to-end on that domain once published.
 - User asked to make the site public; assistant explained Bolt publish flow (Publish → public visibility default) — user-side publish + first-load verification on the public site pending.
 - Live registration round-trip against the deployed instance not yet run from the sandbox (network block); user-side verification pending.
 - Assumed edge function instance recycling resets in-browser rate limiting — acceptable, but watch for user reports.

@@ -6,7 +6,7 @@ import type {
   Response,
 } from '../../shims/express.ts'
 import { ZodError } from 'zod'
-import { config } from '../config.ts'
+import { trustedOrigin } from '../config.ts'
 import { AppError } from './errors.ts'
 
 type AsyncHandler = (
@@ -27,12 +27,13 @@ export const asyncHandler = (handler: AsyncHandler): RequestHandler => (
 // SameSite=None, so the origin check plus credential mode carry the protection.
 export const allowAppOrigin: RequestHandler = (request, response, next) => {
   response.vary('Origin')
-  if (request.get('origin') === config.appOrigin) {
-    response.set('Access-Control-Allow-Origin', config.appOrigin)
+  const origin = request.get('origin')
+  if (trustedOrigin(origin)) {
+    response.set('Access-Control-Allow-Origin', origin)
     response.set('Access-Control-Allow-Credentials', 'true')
     if (request.method === 'OPTIONS') {
       response.set('Access-Control-Allow-Methods', 'GET, HEAD, POST, PATCH, PUT, DELETE')
-      response.set('Access-Control-Allow-Headers', 'Content-Type')
+      response.set('Access-Control-Allow-Headers', 'Content-Type, Authorization')
       response.sendStatus(204)
       return
     }
@@ -51,7 +52,7 @@ export const requireTrustedOrigin: RequestHandler = (
   }
 
   const origin = request.get('origin')
-  const isTrusted = origin === config.appOrigin
+  const isTrusted = trustedOrigin(origin)
 
   if (!isTrusted) {
     next(new AppError(403, 'untrusted_origin', 'Request origin is not trusted'))

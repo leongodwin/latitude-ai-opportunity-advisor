@@ -1,6 +1,6 @@
 // Supabase Edge Function entry: bridges fetch requests onto the ported
 // Latitude Express application with mandatory CORS on every response.
-import { config } from './server/config.ts'
+import { trustedOrigin } from './server/config.ts'
 import { parseCookieHeader } from './shims/express.ts'
 import { createApp } from './server/app.ts'
 
@@ -17,7 +17,7 @@ function withCors(origin: string | null, headers: Headers) {
   headers.set('Vary', 'Origin')
   headers.set('Cache-Control', 'private, no-store')
   headers.set('Access-Control-Expose-Headers', 'X-Session-Token, Content-Disposition')
-  if (origin === config.appOrigin) headers.set('Access-Control-Allow-Origin', origin)
+  if (trustedOrigin(origin)) headers.set('Access-Control-Allow-Origin', origin)
   for (const [name, value] of Object.entries(corsHeaders)) headers.set(name, value)
   return headers
 }
@@ -43,7 +43,7 @@ interface BridgeRequest {
 
 Deno.serve(async (request: Request) => {
   const origin = request.headers.get('origin')
-  if (origin && origin !== config.appOrigin) return new Response(null, { status: 403 })
+  if (origin !== null && !trustedOrigin(origin)) return new Response(null, { status: 403 })
   if (request.method === 'OPTIONS') {
     return new Response(null, { status: 204, headers: withCors(origin, new Headers()) })
   }

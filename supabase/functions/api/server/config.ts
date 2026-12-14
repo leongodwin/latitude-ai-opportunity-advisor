@@ -1,3 +1,4 @@
+import { primaryOrigin, isLatitudeOrigin } from '../origins.ts'
 import { createHash } from 'node:crypto'
 
 // Edge runtime configuration. Privileged values come from server-only secrets;
@@ -7,13 +8,17 @@ const serviceKey = Deno.env.get('SUPABASE_SERVICE_ROLE_KEY') ?? ''
 const openRouterKey = Deno.env.get('OPENROUTER_API_KEY') ?? ''
 const openRouterModel = Deno.env.get('OPENROUTER_MODEL') ?? ''
 
+const appOrigin = Deno.env.get('FRONTEND_ORIGIN')?.replace(/\/$/, '') || primaryOrigin
+export const trustedOrigin = (origin: string | null | undefined): origin is string =>
+  isLatitudeOrigin(origin, appOrigin)
+
 export const config = {
   nodeEnv: 'production',
   port: 8787,
   databaseSchema: 'latitude' as const,
   databaseCa: undefined,
   databaseUrl: Deno.env.get('SUPABASE_DB_URL') ?? '',
-  appOrigin: Deno.env.get('FRONTEND_ORIGIN') ?? 'https://latitude-ai-opportun-uzcm.bolt.host',
+  appOrigin,
   sessionCookieName: 'latitude_session',
   sessionTtlDays: 14,
   ipHashSecret: Deno.env.get('IP_HASH_SECRET') ??

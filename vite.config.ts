@@ -7,7 +7,6 @@ function applicationServer(): Plugin {
     name: 'latitude-application-server',
     apply: 'serve',
     async configureServer(viteServer) {
-      if (process.env.LATITUDE_API_PROXY_TARGET) return
       const application = await viteServer.ssrLoadModule('/server/index.ts')
       closeApplication = application.closeApplication
       try {
@@ -39,9 +38,6 @@ export default defineConfig({
     // PDF/Office render checks can hold exclusive file locks on Windows.
     watch: { ignored: ['**/.tmp/**', '**/pgdata-latitude*/**'] },
     fs: { deny: ['.env', '.env.*', '*.{crt,pem}', '**/.git/**', '**/.tmp/**'] },
-    proxy: process.env.LATITUDE_API_PROXY_TARGET
-      ? { '/api': process.env.LATITUDE_API_PROXY_TARGET }
-      : undefined,
   },
   build: {
     // Match tsconfig.app.json so PDF.js can keep native private fields and methods.

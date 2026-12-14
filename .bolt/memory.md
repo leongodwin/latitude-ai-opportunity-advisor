@@ -2,28 +2,28 @@
 
 ## Product intent & audience
 
-- Full-stack web app: React (Vite) frontend + Node/Express API with sign-up/sign-in and an AI assistant feature.
-- User's goal this session: make the existing repo runnable in the Bolt environment.
+- Multi-user app with accounts tied to organisations; a single registration creates account + organisation + owner role together.
+- Authentication is a core flow: register, sign in, session validation, sign out.
 
 ## Brand personality & voice
 
-- No explicit brand signals yet.
+- Not yet inferred from user input.
 
 ## Visual design & UX direction
 
-- No visual/UX details inferred yet; auth screens (sign-up/sign-in) exist as primary flows.
+- Not yet inferred from user input.
 
 ## Decisions, constraints & rationale
 
-- Bolt cannot run Docker Postgres, so the API now self-hosts an embedded Postgres (PGlite + socket server) when no `DATABASE_URL` is set; data persists on disk across reloads.
-- Migrations refactored: `migrate.ts` exposes reusable `runMigrations`, called by the API at boot; standalone `db:migrate` script still works. All 25 migrations apply on first start.
-- Three previously required env vars now fall back to safe dev defaults; one of them remains required in production mode.
-- DB pool initialization made lazy (was at import time) because pool creation must wait until PGlite is running; dynamic-import caching was rejected.
-- API origin check relaxed to accept Bolt's preview origin (different from API origin) while still rejecting genuinely malicious cross-site requests.
-- API dev port pinned in start script to avoid collision with the platform-reserved web port (Bolt pre-sets a web port env var).
-- Verified working: stack boots, health check, account creation, sign-in from preview-style address, full production build passes.
+- Stack: Vite + React frontend; backend API server with an embedded database.
+- Embedded database persists to disk (verified across multiple server restarts without re-running migrations).
+- Embedded DB accepts only a single connection held by the app; external/inspection connections cannot complete handshake. Persistence and data checks must go through the app's API/connection layer, not direct DB queries.
+- Sessions are cookie-based; logout invalidates only the calling session (concurrent sessions are independent).
+- Auth rules observed in implementation: duplicate emails rejected on registration; wrong passwords rejected with "invalid credentials" and no session issued; unauthenticated requests to session endpoint are refused.
+- No credentials, tokens, or recovery values are stored in memory; test accounts' secrets must never be recorded here.
 
 ## Open questions & assumptions
 
-- AI assistant feature requires a provider key added via environment settings before it will respond; user hasn't provided one yet.
-- Assumes embedded Postgres fallback is acceptable for development; external Postgres config path remains intact for production.
+- Test server processes are ephemeral (time-limited); restarting is routine and data survives, but long-running hosting behaviour is unverified.
+- Whether additional roles beyond "owner" exist, and how organisation membership/invitations work beyond the creating user, is unexplored.
+- Password policies, email verification, and password reset flows have not been tested.

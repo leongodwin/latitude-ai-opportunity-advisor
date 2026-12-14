@@ -445,6 +445,12 @@ function App() {
     window.setTimeout(() => setToast(null), 2600)
   }
 
+  if (mode === 'demo' && !activeAssessment) {
+    return <main className="auth-loading" role="status">
+      {toast || 'Opening the Northstar demonstration…'}
+      <button className="secondary-button" onClick={() => void signOut()}>Exit demonstration</button>
+    </main>
+  }
   if(entry)return <main className="page" aria-live="polite"><h1>{linkError || 'Opening your assessment…'}</h1>
     {linkError&&<button className="primary-button" onClick={()=>{setLinkError('');setEntry(null);navigate('dashboard')}}>Return to client portfolio</button>}
   </main>

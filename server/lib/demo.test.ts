@@ -21,6 +21,7 @@ test('synthetic charts, evidence and reports belong to one isolated assessment',
   const { validations } = await read(base + '/validations')
   assert.equal(opportunities.length, 5)
   assert.equal(initiatives.length, 4)
+  assert.deepEqual(await read(base + '/delivery/pilots'), { pilots: [] })
   for (const item of opportunities) {
     assert.ok(operationalValueMatches(item))
     assert.ok(plan.maturity.readiness['fn:' + item.functionName.toLowerCase()])

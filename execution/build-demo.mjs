@@ -396,6 +396,7 @@ for (const path of [
     'decision-state',
     'collaboration',
     'accelerators',
+    'delivery/pilots',
   ].map((k) => base + '/' + k),
 ]) {
   data[path.split('?')[0]] = check(await api.get(root + path))

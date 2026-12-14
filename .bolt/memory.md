@@ -2,26 +2,28 @@
 
 ## Product intent & audience
 
-- App includes a built-in AI assistant used for: assessment assistance, discovery suggestions, and executive decision drafting.
-- AI assistant is optional at runtime: falls back to a built-in deterministic advisor if the AI service is unreachable.
+- App is a workspace platform with per-organisation settings, featuring an AI assistant that powers discovery suggestions, an assessment assistant, and executive decision drafting.
+- Includes a fallback rule-based advisor so reports generate even when AI calls fail.
+- AI mode is enabled per organisation via Workspace administration (integrations area) — deliberate in-app switch, not a key issue.
 
 ## Brand personality & voice
 
-- Assistant-facing copy is helpful and step-by-step (guides users through setup actions like adding an API key).
+- Assistant communication is practical and confident, with clear "what to expect" framing.
 
 ## Visual design & UX direction
 
-- Bolt's Secrets panel (lock icon) is used for storing sensitive environment values so they stay hidden from code/collaborators.
+- No explicit design direction inferred yet.
+- Graceful degradation pattern preferred: silent fallback to rule-based advisor on AI failure.
 
 ## Decisions, constraints & rationale
 
-- AI provider: OpenRouter, via server-side key read from environment (`OPENROUTER_API_KEY`).
-- Model: `openai/gpt-5.6-luna`, with a cheaper fallback model when the primary is busy.
-- Key must never be hardcoded; stored in `.env` or Bolt Secrets; server restart required after adding.
-- One AI call per assistant request; free OpenRouter tier has limited usage — noted as a constraint for heavy testing.
-- API keys are credentials and must be kept in secure storage (env secrets), never written into code or memory.
+- Stack: Vite + React frontend with a server component.
+- AI served via OpenRouter with a primary model and a fallback model kept in reserve (primary observed: an OpenAI-hosted model).
+- `.env` holds OpenRouter credentials; the key is read by the server, never exposed in client code. Never store or echo actual key values in memory or code.
+- Legacy `.env` Docker database setting was commented out; app uses its built-in embedded database by default. Uncomment for local Docker setups.
+- Both website and server code compile cleanly as of last check.
 
 ## Open questions & assumptions
 
-- Key value not yet provided by user; assistant remains inactive until they add `OPENROUTER_API_KEY` and restart the preview.
-- Assumed user will use OpenRouter free tier; actual usage volume unknown.
+- Primary/fallback model choices are assumed intentional; confirm if the user wants different models.
+- No explicit visual design system confirmed yet — infer from code before proposing styling changes.

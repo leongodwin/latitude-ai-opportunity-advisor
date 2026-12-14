@@ -1,37 +1,49 @@
 import { PGlite } from '@electric-sql/pglite'
 import { citext } from '@electric-sql/pglite/contrib/citext'
 import { pgcrypto } from '@electric-sql/pglite/contrib/pgcrypto'
-import { PGLiteSocketServer } from '@electric-sql/pglite-socket'
+import { Duplex } from 'node:stream'
+import { mkdir } from 'node:fs/promises'
+import { dirname } from 'node:path'
 
 const PGDATA_PATH = process.env.PGLITE_DATA_DIR ?? './.tmp/bolt-preview/pgdata'
-const PGHOST = '127.0.0.1'
-const PGPORT = Number(process.env.PGLITE_PORT ?? 54329)
+let embedded: PGlite | undefined
 
-let stopEmbeddedPostgres: (() => Promise<void>) | null = null
-
-async function createDatabase() {
-  // A locked or damaged preview must never silently replace the user's database.
-  return PGlite.create(PGDATA_PATH, { extensions: { citext, pgcrypto } })
+// pg normally sends protocol messages over TCP. In a WebContainer pass them
+// straight to the WASM engine so the preview never needs a second listening port.
+class PreviewStream extends Duplex {
+  constructor(private readonly db: PGlite) { super() }
+  connect() { queueMicrotask(() => this.emit('connect')) }
+  setNoDelay() { return this }
+  setKeepAlive() { return this }
+  ref() { return this }
+  unref() { return this }
+  _read() { /* Responses arrive when pg writes a query. */ }
+  _write(chunk: Buffer, _: BufferEncoding, done: (err?: Error | null) => void) {
+    // Terminate closes the client stream, while the engine lives until preview shutdown.
+    if (chunk.length === 5 && chunk[0] === 0x58) {
+      this.push(null)
+      done()
+      return
+    }
+    this.db.runExclusive(() => this.db.execProtocolRawStream(chunk, {
+      onRawData: bytes => { this.push(Buffer.from(bytes)) },
+    })).then(() => done(), done)
+  }
+  _final(done: () => void) {
+    this.push(null)
+    done()
+  }
 }
 
-export async function startEmbeddedPostgres(): Promise<string> {
-  const { mkdir } = await import('node:fs/promises')
-  const { dirname } = await import('node:path')
+export async function startEmbeddedPostgres() {
   await mkdir(dirname(PGDATA_PATH), { recursive: true })
-  const db = await createDatabase()
-  const server = new PGLiteSocketServer({ db, host: PGHOST, port: PGPORT })
-  await server.start()
-
-  stopEmbeddedPostgres = async () => {
-    await server.stop()
-    await db.close()
-    stopEmbeddedPostgres = null
-  }
-
-  console.log(`Embedded Postgres (PGlite) listening on ${PGHOST}:${PGPORT}`)
-  return `postgres://latitude:latitude@${PGHOST}:${PGPORT}/latitude`
+  const db = await PGlite.create(PGDATA_PATH, { extensions: { citext, pgcrypto } })
+  embedded = db
+  console.log('Latitude embedded preview database ready')
+  return () => new PreviewStream(db)
 }
 
 export async function closeEmbeddedPostgres() {
-  await stopEmbeddedPostgres?.()
+  await embedded?.close()
+  embedded = undefined
 }

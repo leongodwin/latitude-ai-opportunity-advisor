@@ -11,7 +11,7 @@ const email = randomUUID() + '@example.org'
 const password = randomUUID()
 Object.assign(process.env, {
   NODE_ENV: 'development', DATABASE_URL: '', DATABASE_SCHEMA: 'public', OPENROUTER_API_KEY: '',
-  VITE_API_ORIGIN: '', PGLITE_DATA_DIR: join(root, 'pgdata'), PGLITE_PORT: '55469',
+  VITE_API_ORIGIN: '', PGLITE_DATA_DIR: join(root, 'pgdata'),
   LOG_LEVEL: 'error', APP_ORIGIN: 'http://localhost:5173',
 })
 try {

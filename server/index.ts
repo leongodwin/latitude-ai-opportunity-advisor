@@ -2,7 +2,7 @@ import { createServer } from 'node:http'
 import { basename } from 'node:path'
 import { createApp } from './app'
 import { config } from './config'
-import { pool, recreatePoolWithConnectionString } from './db'
+import { pool, usePreviewDatabase } from './db'
 import { runMigrations } from './migrate'
 import { closeEmbeddedPostgres, startEmbeddedPostgres } from './lib/pglite-server'
 import { reclaimExpiredReportJobs } from './services/report-jobs'
@@ -26,8 +26,7 @@ refreshTimer.unref()
 
 export async function startApplication(options: { listen?: boolean } = {}) {
   if (config.databaseUrl === 'embedded-pglite') {
-    const embeddedUrl = await startEmbeddedPostgres()
-    recreatePoolWithConnectionString(embeddedUrl)
+    usePreviewDatabase(await startEmbeddedPostgres())
   }
   if (config.nodeEnv !== 'production') await runMigrations({ closePool: false })
   else {

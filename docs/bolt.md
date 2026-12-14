@@ -8,7 +8,7 @@ This branch keeps the complete Node API, login, organisation permissions, schedu
 2. Leave `DATABASE_URL` and `VITE_API_ORIGIN` blank for this preview. Use synthetic data. Never put production credentials in a WebContainer or Git.
 3. Run `npm ci` and `npm run dev`. Wait for the server readiness message. Open the Vite preview, register a test user and check sign out and sign in.
 4. Preview uses an isolated PGlite database in `.tmp/bolt-preview/pgdata`. A new workspace may start empty. The server leaves unreadable databases intact. To test with another empty store, set `PGLITE_DATA_DIR` to a fresh directory under `.tmp` before restarting.
-5. Run `npm run test:bolt` locally to exercise registration, session checks and sign in across a Vite restart on ports 5186 and 55469. It creates a disposable store and disables OpenRouter.
+5. Run `npm run test:bolt` locally to exercise registration, session checks and sign in across a Vite restart on port 5186. It creates a disposable store and disables OpenRouter.
 
 The preview never imports previous pgdata directories. The repository history and main branch may still contain older database files. Review access and arrange any history cleanup separately.
 

@@ -20,15 +20,10 @@ export let pool = new Pool({
   ssl: config.nodeEnv === 'production' ? { rejectUnauthorized: true, ca: config.databaseCa } : false,
 })
 
-export function recreatePoolWithConnectionString(connectionString: string) {
+export function usePreviewDatabase(stream: () => import('node:stream').Duplex) {
   const oldPool = pool
-  pool = new Pool({
-    connectionString,
-    max: 15,
-    idleTimeoutMillis: 30_000,
-    connectionTimeoutMillis: 5_000,
-    ssl: config.nodeEnv === 'production' ? { rejectUnauthorized: true, ca: config.databaseCa } : false,
-  })
+  // PGlite has one session. Serialise clients to keep transactions isolated.
+  pool = new Pool({ stream, max: 1, idleTimeoutMillis: 0, ssl: false, user: 'postgres', database: 'postgres' })
   attachPoolErrorHandler(pool)
   void oldPool.end().catch(() => undefined)
 }

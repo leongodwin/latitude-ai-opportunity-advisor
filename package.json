@@ -20,7 +20,6 @@
   },
   "dependencies": {
     "@electric-sql/pglite": "^0.6.3",
-    "@electric-sql/pglite-socket": "^0.3.3",
     "@fontsource/noto-sans": "^5.3.1",
     "cookie-parser": "^1.4.7",
     "dotenv": "^17.4.2",

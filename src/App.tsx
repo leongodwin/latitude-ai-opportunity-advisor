@@ -41,7 +41,7 @@ interface ReportErrorBoundaryState {
   error: Error | null
 }
 
-class ReportErrorBoundary extends Component<{ children: ReactNode }, ReportErrorBoundaryState> {
+export class ReportErrorBoundary extends Component<{ children: ReactNode, workspace?: boolean }, ReportErrorBoundaryState> {
   state: ReportErrorBoundaryState = { error: null }
 
   static getDerivedStateFromError(error: Error): ReportErrorBoundaryState {
@@ -49,7 +49,7 @@ class ReportErrorBoundary extends Component<{ children: ReactNode }, ReportError
   }
 
   componentDidCatch(error: Error, info: ErrorInfo) {
-    console.error('Executive report failed to render', error, info)
+    console.error('Latitude failed to render', error, info)
   }
 
   render() {
@@ -57,8 +57,9 @@ class ReportErrorBoundary extends Component<{ children: ReactNode }, ReportError
       return (
         <section className="shared-report-placeholder" role="alert">
           <CircleAlert size={24} />
-          <h2>Executive report could not be displayed</h2>
+          <h2>{this.props.workspace ? 'Workspace could not be displayed' : 'Executive report could not be displayed'}</h2>
           <p>{this.state.error.message}</p>
+          <button className="primary-button" onClick={() => window.location.reload()}>Reload Latitude</button>
         </section>
       )
     }

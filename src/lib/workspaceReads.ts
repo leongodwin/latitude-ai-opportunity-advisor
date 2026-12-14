@@ -70,3 +70,24 @@ export function viewReads(scope: string) {
   }
   return { invalidate, read }
 }
+
+// A stage can unmount before its PATCH settles. Hold the next assessment read
+// until the save has invalidated any older in-flight GETs, even on failure.
+export function opportunityWrites() {
+  const pending = new Map<Promise<unknown>, string>()
+  function track<T>(path: string, task: Promise<T>) {
+    const scope = path.match(/^(.*\/assessments\/[^/]+)\/opportunities(?:\/|$)/)?.[1]
+    if (!scope) return task
+    pending.set(task, scope)
+    return task.finally(() => pending.delete(task))
+  }
+  async function beforeRead<T>(path: string, read: () => Promise<T>): Promise<T> {
+    while (pending.size) {
+      const writes = [...pending].filter(([, scope]) => path.startsWith(scope + '/'))
+      if (!writes.length) break
+      await Promise.allSettled(writes.map(([task]) => task))
+    }
+    return read()
+  }
+  return { track, beforeRead }
+}

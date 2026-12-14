@@ -4,7 +4,7 @@ import { changedReads, viewReads } from '../lib/workspaceReads'
 
 // A snapshot belongs only to the currently mounted stage and assessment.
 // Navigation always checks the server. Returning from another tab revalidates too.
-export function useWorkspaceReads(scope: string) {
+export function useWorkspaceReads(scope: string, refreshOnOpportunitySave = false) {
   const [refreshKey, setRefreshKey] = useState(0)
   const source = useMemo(() => {
     const { read, invalidate } = viewReads(scope)
@@ -17,7 +17,9 @@ export function useWorkspaceReads(scope: string) {
   useEffect(() => {
     let timer: number | undefined
     function local(event: Event) {
-      source.invalidate((event as CustomEvent<string>).detail)
+      const path = (event as CustomEvent<string>).detail
+      if (source.invalidate(path) && refreshOnOpportunitySave && path.startsWith(scope + '/opportunities/'))
+        setRefreshKey(n => n + 1)
     }
     function external(event: Event) {
       const path = event.type === 'latitude:external-save' ? (event as CustomEvent<string>).detail : scope
@@ -36,7 +38,7 @@ export function useWorkspaceReads(scope: string) {
       window.removeEventListener('focus', external)
       document.removeEventListener('visibilitychange', external)
     }
-  }, [source, scope])
+  }, [source, scope, refreshOnOpportunitySave])
 
   return { load: source.load, refreshKey, setRefreshKey }
 }

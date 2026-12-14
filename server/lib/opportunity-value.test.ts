@@ -199,3 +199,11 @@ test('strategic exceptions distinguish a known first year loss or no payback fro
   assert.equal(hasStrategicJustification({ valueDriverInputs: { strategicJustification: ' ' } }), false)
   assert.equal(hasStrategicJustification({ valueDriverInputs: { strategicJustification: 'Comply with audit requirements' } }), true)
 })
+
+test('current time excludes savings and targets but preserves actual contradictions', () => {
+  const times = (s: string) => extractOperationalDrivers(s).filter(x => x.key === 'minutesPerItem').map(x => x.value)
+  assert.deepEqual(times('Each ticket takes 10 minutes today. Save 5 minutes per ticket.'), [10])
+  assert.deepEqual(times('Each invoice takes 8 minutes. Saving 3 minutes per invoice.'), [8])
+  assert.deepEqual(times('Target 4 minutes each. 2 minutes per ticket saved.'), [])
+  assert.deepEqual(times('10 minutes per ticket. Audit measured 12 minutes per ticket.'), [10, 12])
+})

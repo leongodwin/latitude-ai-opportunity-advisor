@@ -1,7 +1,8 @@
 import { apiTransport, storeSessionToken } from './apiTransport'
-import { sharedReads } from './workspaceReads'
+import { opportunityWrites, sharedReads } from './workspaceReads'
 
 const inFlight = sharedReads()
+const writes = opportunityWrites()
 const channel = typeof window !== 'undefined' && typeof BroadcastChannel !== 'undefined'
   ? new BroadcastChannel('latitude:workspace') : null
 channel?.addEventListener('message', ({ data }) => {
@@ -109,9 +110,10 @@ interface ErrorResponse {
 
 export function apiRequest<T>(path: string, options: RequestInit = {}): Promise<T> {
   if (Object.keys(options).length === 0) {
-    return inFlight.get(path, () => request<T>(path, options))
+    return writes.beforeRead(path, () => inFlight.get(path, () => request<T>(path, options)))
   }
-  return request<T>(path, options)
+  const task = request<T>(path, options)
+  return options.method && !/^(GET|HEAD)$/i.test(options.method) ? writes.track(path, task) : task
 }
 
 /** Session tokens are set on login/register and cleared on logout so the

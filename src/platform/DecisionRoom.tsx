@@ -107,7 +107,7 @@ export function DecisionRoom({
   const [loading, setLoading] = useState(true)
   const [working, setWorking] = useState(false)
   const path = pathFor(organisationId, assessment.id)
-  const { load, refreshKey, setRefreshKey } = useWorkspaceReads(path)
+  const { load, refreshKey, setRefreshKey } = useWorkspaceReads(path, true)
   const [showAccelerators, setShowAccelerators] = useState(false)
   const [artifactTitle, setArtifactTitle] = useState('')
   const [artifactKind, setArtifactKind] = useState<SourceArtifact['kind']>('document')

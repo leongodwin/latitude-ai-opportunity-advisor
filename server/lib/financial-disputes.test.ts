@@ -157,3 +157,9 @@ test('review applies only explicit changes, preserving manual values and valid r
   assert.equal(manual.annualValue,undefined)
   assert.equal(item.valueDriverInputs.operationalDrivers.cashableShare,0.6)
 })
+
+test('a confirmed baseline plus a target saving does not reopen a dispute', () => {
+  const note = { ...record, status: 'confirmed', response: 'Each ticket takes 10 minutes today. Save 5 minutes per ticket.' }
+  assert.deepEqual(findFinancialDisputes([item], [note]), [])
+  assert.equal(findFinancialDisputes([item], [{ ...note, response: 'Each ticket takes 12 minutes.' }]).length, 1)
+})

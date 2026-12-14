@@ -95,6 +95,15 @@ export function extractOperationalDrivers(text: string, currency = 'GBP'): Opera
   const money = '(GBP|USD|EUR|CAD|AUD|£|€|\\$)\\s*(' + amount + ')(?!\\w|[.,]\\d)'
   const run = (pattern: string, key: DriverKey, unit: string, convert: (match: RegExpMatchArray) => number | null) => {
     for (const match of text.matchAll(new RegExp(pattern, 'gi'))) {
+      if (key === 'minutesPerItem') {
+        // A saving or future target is not a second measurement of current time.
+        const start = match.index ?? 0
+        const before = text.slice(Math.max(0, start - 90), start)
+        const after = text.slice(start + match[0].length, start + match[0].length + 48)
+        if (/\b(?:sav(?:e[sd]?|ing[s]?)|reduction|reduce(?:d)? by|cut by|target(?:ing)?|aim for|down to|reduce to|goal)(?:\s+(?:of|is|to|about|approximately|up to|around|an estimated))?\s*[:=]?\s*$/i.test(before)
+          || /^\s*(?:of\s+)?(?:saved|savings?|reduction|faster|less|avoided|time saved)\b/i.test(after)
+          || /\bfrom\s+\d+(?:\.\d+)?\s*(?:min(?:ute)?s?)?\s+to\s*$/i.test(before)) continue
+      }
       const value = convert(match)
       if (value === null || !Number.isFinite(value) || value < 0 || value > Number.MAX_SAFE_INTEGER) continue
       if (unit === 'fraction' && value > 1) continue

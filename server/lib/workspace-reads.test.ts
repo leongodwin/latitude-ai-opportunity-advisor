@@ -1,6 +1,6 @@
 import test from 'node:test'
 import assert from 'node:assert/strict'
-import { changedReads, sharedReads, viewReads } from '../../src/lib/workspaceReads'
+import { opportunityWrites, changedReads, sharedReads, viewReads } from '../../src/lib/workspaceReads'
 
 const org = '/api/organisations/north'
 const scope = org + '/assessments/pilot'
@@ -65,4 +65,27 @@ test('unrelated scopes stay isolated and unknown writes fail safe', () => {
   assert.ok(changedReads(scope, scope + '/validations/123/attest').includes('progress'))
   assert.equal(changedReads(scope, scope + '/new-route'), 'all')
   assert.equal(changedReads(scope, scope), 'all')
+})
+
+test('decision reads wait for the latest case save without blocking other assessments', async () => {
+  const writes = opportunityWrites()
+  let finish!: () => void
+  let version = 3
+  const save = writes.track(scope + '/opportunities/a', new Promise<void>(resolve => {
+    finish = () => { version++; resolve() }
+  }))
+  const read = (path: string) => writes.beforeRead(path, async () => version)
+  const decision = read(scope + '/opportunities')
+  assert.equal(await read(org + '/assessments/other/opportunities'), 3)
+  finish()
+  await save
+  assert.equal(await decision, 4)
+})
+
+test('a rejected write releases the decision read and still reports the error', async () => {
+  const writes = opportunityWrites()
+  const save = writes.track(scope + '/opportunities/b', Promise.reject(new Error('conflict')))
+  const read = writes.beforeRead(scope + '/cockpit', async () => 'latest')
+  await assert.rejects(save, /conflict/)
+  assert.equal(await read, 'latest')
 })
